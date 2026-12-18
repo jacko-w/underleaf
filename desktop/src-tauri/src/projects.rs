@@ -37,7 +37,11 @@ fn valid_name(name: &str) -> CmdResult<&str> {
 
 /// Renames the project folder in place. Returns the new absolute path.
 #[tauri::command]
-pub fn rename_project_folder(state: State<'_, AppState>, root: String, new_name: String) -> CmdResult<String> {
+pub fn rename_project_folder(
+    state: State<'_, AppState>,
+    root: String,
+    new_name: String,
+) -> CmdResult<String> {
     let src = checked_project_dir(&state, &root)?;
     rename_dir(&src, &new_name)
 }
@@ -60,9 +64,15 @@ pub(crate) fn rename_dir(src: &Path, new_name: &str) -> CmdResult<String> {
 /// Moves the project folder into `destination` (a parent directory), removing it from the
 /// old location. Uses a rename when possible, otherwise copies, verifies and then deletes.
 #[tauri::command]
-pub async fn move_project_folder(state: State<'_, AppState>, root: String, destination: String) -> CmdResult<String> {
+pub async fn move_project_folder(
+    state: State<'_, AppState>,
+    root: String,
+    destination: String,
+) -> CmdResult<String> {
     let src = checked_project_dir(&state, &root)?;
-    tokio::task::spawn_blocking(move || move_dir(&src, &destination, false)).await.map_err(err)?
+    tokio::task::spawn_blocking(move || move_dir(&src, &destination, false))
+        .await
+        .map_err(err)?
 }
 
 /// `force_copy` exercises the cross-volume path in tests.
@@ -85,25 +95,32 @@ fn move_dir(src: &Path, destination: &str, force_copy: bool) -> CmdResult<String
     }
 
     let (from, to) = (src.to_path_buf(), dst.clone());
-    let renamed = if force_copy { Err(std::io::Error::other("forced copy")) } else { std::fs::rename(&from, &to) };
+    let renamed = if force_copy {
+        Err(std::io::Error::other("forced copy"))
+    } else {
+        std::fs::rename(&from, &to)
+    };
     match renamed {
-            Ok(()) => {}
-            // Different volume: copy everything, check it arrived, then remove the original.
-            Err(_) => {
-                let copied = copy_dir(&from, &to).and_then(|n| {
-                    let arrived = count_files(&to)?;
-                    if arrived == n {
-                        Ok(())
-                    } else {
-                        Err(std::io::Error::other(format!("copied {arrived} of {n} files")))
-                    }
-                });
-                if let Err(e) = copied {
-                    let _ = std::fs::remove_dir_all(&to);
-                    return Err(format!("move failed, the original was left untouched: {e}"));
+        Ok(()) => {}
+        // Different volume: copy everything, check it arrived, then remove the original.
+        Err(_) => {
+            let copied = copy_dir(&from, &to).and_then(|n| {
+                let arrived = count_files(&to)?;
+                if arrived == n {
+                    Ok(())
+                } else {
+                    Err(std::io::Error::other(format!(
+                        "copied {arrived} of {n} files"
+                    )))
                 }
-                std::fs::remove_dir_all(&from).map_err(|e| format!("copied, but could not remove the old folder: {e}"))?;
+            });
+            if let Err(e) = copied {
+                let _ = std::fs::remove_dir_all(&to);
+                return Err(format!("move failed, the original was left untouched: {e}"));
             }
+            std::fs::remove_dir_all(&from)
+                .map_err(|e| format!("copied, but could not remove the old folder: {e}"))?;
+        }
     }
     Ok(dst.to_string_lossy().into_owned())
 }
@@ -141,7 +158,11 @@ fn count_files(dir: &Path) -> std::io::Result<usize> {
     let mut n = 0;
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
-        n += if entry.file_type()?.is_dir() { count_files(&entry.path())? } else { 1 };
+        n += if entry.file_type()?.is_dir() {
+            count_files(&entry.path())?
+        } else {
+            1
+        };
     }
     Ok(n)
 }
@@ -155,7 +176,8 @@ mod tests {
             .join(format!("localleaf-test-{tag}-{}", std::process::id()))
             .canonicalize()
             .unwrap_or_else(|_| {
-                let d = std::env::temp_dir().join(format!("localleaf-test-{tag}-{}", std::process::id()));
+                let d = std::env::temp_dir()
+                    .join(format!("localleaf-test-{tag}-{}", std::process::id()));
                 std::fs::create_dir_all(&d).unwrap();
                 d.canonicalize().unwrap()
             });
@@ -174,7 +196,10 @@ mod tests {
         assert!(Path::new(&new).join("chapters/intro.tex").is_file());
         assert!(!dir.join("thesis").exists());
         assert!(rename_dir(&dir.join("tesi-finale"), "../escape").is_err());
-        assert!(rename_dir(&dir.join("tesi-finale"), "archive").is_err(), "must not overwrite");
+        assert!(
+            rename_dir(&dir.join("tesi-finale"), "archive").is_err(),
+            "must not overwrite"
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -182,9 +207,17 @@ mod tests {
     fn moves_project_by_rename_and_by_copy() {
         for force_copy in [false, true] {
             let dir = sandbox(if force_copy { "copy" } else { "move" });
-            let new = move_dir(&dir.join("thesis"), dir.join("archive").to_str().unwrap(), force_copy).unwrap();
+            let new = move_dir(
+                &dir.join("thesis"),
+                dir.join("archive").to_str().unwrap(),
+                force_copy,
+            )
+            .unwrap();
             assert_eq!(Path::new(&new), dir.join("archive/thesis"));
-            assert_eq!(std::fs::read_to_string(dir.join("archive/thesis/chapters/intro.tex")).unwrap(), "intro");
+            assert_eq!(
+                std::fs::read_to_string(dir.join("archive/thesis/chapters/intro.tex")).unwrap(),
+                "intro"
+            );
             assert!(!dir.join("thesis").exists(), "old location must be removed");
             std::fs::remove_dir_all(dir).unwrap();
         }
@@ -194,8 +227,14 @@ mod tests {
     fn refuses_dangerous_targets() {
         let dir = sandbox("guard");
         let thesis = dir.join("thesis");
-        assert!(move_dir(&thesis, thesis.join("chapters").to_str().unwrap(), false).is_err(), "into itself");
-        assert!(checked_dir(Some(&thesis), thesis.to_str().unwrap()).is_err(), "project is open");
+        assert!(
+            move_dir(&thesis, thesis.join("chapters").to_str().unwrap(), false).is_err(),
+            "into itself"
+        );
+        assert!(
+            checked_dir(Some(&thesis), thesis.to_str().unwrap()).is_err(),
+            "project is open"
+        );
         assert!(checked_dir(None, "/").is_err());
         if let Some(home) = std::env::var_os("HOME") {
             assert!(checked_dir(None, &home.to_string_lossy()).is_err());

@@ -110,10 +110,11 @@ impl Project {
             bail!("path '{rel}' is outside the project root");
         }
         if let Ok(inner) = resolved.strip_prefix(&self.root) {
-            if inner
-                .components()
-                .any(|c| FORBIDDEN_DIRS.iter().any(|d| c.as_os_str().eq_ignore_ascii_case(d)))
-            {
+            if inner.components().any(|c| {
+                FORBIDDEN_DIRS
+                    .iter()
+                    .any(|d| c.as_os_str().eq_ignore_ascii_case(d))
+            }) {
                 bail!("access to '{rel}' is not allowed (files inside .git are protected)");
             }
         }
@@ -138,7 +139,10 @@ impl Project {
             bail!("{rel} is not a regular file");
         }
         if meta.len() > MAX_TEXT_FILE_BYTES {
-            bail!("{rel} is too large ({} bytes, limit {MAX_TEXT_FILE_BYTES})", meta.len());
+            bail!(
+                "{rel} is too large ({} bytes, limit {MAX_TEXT_FILE_BYTES})",
+                meta.len()
+            );
         }
         let bytes = tokio::fs::read(&path).await?;
         String::from_utf8(bytes).map_err(|_| anyhow!("{rel} is not a UTF-8 text file"))
@@ -252,7 +256,9 @@ impl Project {
         }
         let entries = match std::fs::read_dir(dir) {
             Ok(entries) => entries,
-            Err(e) if depth == 0 => return Err(e).with_context(|| format!("cannot read {}", dir.display())),
+            Err(e) if depth == 0 => {
+                return Err(e).with_context(|| format!("cannot read {}", dir.display()))
+            }
             // An unreadable subfolder (permissions, broken mount) must not hide the whole project.
             Err(e) => {
                 tracing::warn!(dir = %dir.display(), "skipping unreadable folder: {e}");
@@ -262,12 +268,15 @@ impl Project {
         let mut nodes = Vec::new();
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
-            let Ok(file_type) = entry.file_type() else { continue };
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
             if name == ".DS_Store" || name.ends_with(".texcraft-tmp") {
                 continue;
             }
             if file_type.is_dir()
-                && (HIDDEN_DIRS.contains(&name.as_str()) || (depth == 0 && exclude.contains(&name.as_str())))
+                && (HIDDEN_DIRS.contains(&name.as_str())
+                    || (depth == 0 && exclude.contains(&name.as_str())))
             {
                 continue;
             }
@@ -278,7 +287,11 @@ impl Project {
                 name,
                 path: self.relative(&path),
                 is_dir,
-                children: if is_dir { Some(self.walk(&path, exclude, depth + 1)?) } else { None },
+                children: if is_dir {
+                    Some(self.walk(&path, exclude, depth + 1)?)
+                } else {
+                    None
+                },
             });
         }
         nodes.sort_by(|a, b| {
@@ -408,7 +421,9 @@ mod tests {
         let tasks: Vec<_> = (0..32)
             .map(|i| {
                 let p = project.clone();
-                tokio::spawn(async move { p.write("main.tex", format!("version {i}").as_bytes()).await })
+                tokio::spawn(
+                    async move { p.write("main.tex", format!("version {i}").as_bytes()).await },
+                )
             })
             .collect();
         for t in tasks {
@@ -416,7 +431,11 @@ mod tests {
         }
         let text = project.read_text("main.tex").await.unwrap();
         assert!(text.starts_with("version "));
-        let leftovers = std::fs::read_dir(&dir).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".texcraft-tmp")).count();
+        let leftovers = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".texcraft-tmp"))
+            .count();
         assert_eq!(leftovers, 0);
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -426,10 +445,17 @@ mod tests {
         let (dir, project) = temp_project();
         project.write("Main.tex", b"x").await.unwrap();
         project.rename("Main.tex", "main.tex").await.unwrap();
-        let names: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        let names: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
         assert_eq!(names, vec!["main.tex".to_string()]);
         project.write("other.tex", b"y").await.unwrap();
-        assert!(project.rename("main.tex", "other.tex").await.is_err(), "must not overwrite another file");
+        assert!(
+            project.rename("main.tex", "other.tex").await.is_err(),
+            "must not overwrite another file"
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -440,9 +466,11 @@ mod tests {
         let (dir, project) = temp_project();
         std::fs::write(dir.join("main.tex"), "x").unwrap();
         std::fs::create_dir_all(dir.join("locked")).unwrap();
-        std::fs::set_permissions(dir.join("locked"), std::fs::Permissions::from_mode(0o000)).unwrap();
+        std::fs::set_permissions(dir.join("locked"), std::fs::Permissions::from_mode(0o000))
+            .unwrap();
         let tree = project.tree(&[]);
-        std::fs::set_permissions(dir.join("locked"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(dir.join("locked"), std::fs::Permissions::from_mode(0o755))
+            .unwrap();
         let tree = tree.expect("tree must still load");
         assert!(tree.iter().any(|n| n.path == "main.tex"));
         std::fs::remove_dir_all(dir).unwrap();
@@ -464,16 +492,29 @@ mod tests {
         assert_eq!(project.load_settings(), Some(settings));
         assert_eq!(project.main_document().as_deref(), Some("thesis.tex"));
         std::fs::remove_file(dir.join("thesis.tex")).unwrap();
-        assert_eq!(project.main_document().as_deref(), Some("other.tex"), "stale setting ignored");
+        assert_eq!(
+            project.main_document().as_deref(),
+            Some("other.tex"),
+            "stale setting ignored"
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[tokio::test]
     async fn file_operations_round_trip() {
         let (dir, project) = temp_project();
-        project.write("chapters/intro.tex", b"\\section{Intro}").await.unwrap();
-        assert_eq!(project.read_text("chapters/intro.tex").await.unwrap(), "\\section{Intro}");
-        project.rename("chapters/intro.tex", "intro.tex").await.unwrap();
+        project
+            .write("chapters/intro.tex", b"\\section{Intro}")
+            .await
+            .unwrap();
+        assert_eq!(
+            project.read_text("chapters/intro.tex").await.unwrap(),
+            "\\section{Intro}"
+        );
+        project
+            .rename("chapters/intro.tex", "intro.tex")
+            .await
+            .unwrap();
         project.create_dir("figures").await.unwrap();
         let tree = project.tree(&[]).unwrap();
         let names: Vec<_> = tree.iter().map(|n| n.path.as_str()).collect();

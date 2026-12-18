@@ -29,7 +29,9 @@ Logs go to stderr; set RUST_LOG=debug for more detail.";
 async fn main() -> Result<()> {
     // stdout belongs to the MCP protocol, so logs must always go to stderr.
     tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
         .with_writer(std::io::stderr)
         .with_ansi(false)
         .init();
@@ -65,7 +67,10 @@ async fn main() -> Result<()> {
 }
 
 fn system_check() {
-    println!("texcraft-core {} — system check\n", env!("CARGO_PKG_VERSION"));
+    println!(
+        "texcraft-core {} — system check\n",
+        env!("CARGO_PKG_VERSION")
+    );
     println!("TeX engines:");
     let mut found = 0;
     for engine in compiler::TeXEngine::ALL {

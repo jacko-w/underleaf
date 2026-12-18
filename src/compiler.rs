@@ -80,7 +80,13 @@ impl TeXEngine {
         TeXEngine::PREFERENCE.into_iter().find(installed)
     }
 
-    fn args(self, entry_file: &Path, stem: &str, output_dir: &Path, opts: &CompileOptions) -> Vec<String> {
+    fn args(
+        self,
+        entry_file: &Path,
+        stem: &str,
+        output_dir: &Path,
+        opts: &CompileOptions,
+    ) -> Vec<String> {
         let entry = entry_file.to_string_lossy().into_owned();
         let out = output_dir.to_string_lossy().into_owned();
         match self {
@@ -107,7 +113,9 @@ impl TeXEngine {
                 }
                 if opts.draft {
                     // Same trick as Overleaf's "fast [draft]" mode: images become placeholders.
-                    args.push(format!("\\PassOptionsToPackage{{draft}}{{graphicx}}\\input{{{entry}}}"));
+                    args.push(format!(
+                        "\\PassOptionsToPackage{{draft}}{{graphicx}}\\input{{{entry}}}"
+                    ));
                 } else {
                     args.push(entry);
                 }
@@ -152,7 +160,11 @@ pub struct CompileOptions {
 
 impl Default for CompileOptions {
     fn default() -> Self {
-        Self { synctex: false, draft: false, stop_on_first_error: true }
+        Self {
+            synctex: false,
+            draft: false,
+            stop_on_first_error: true,
+        }
     }
 }
 
@@ -220,7 +232,11 @@ pub async fn compile_with(
         .parent()
         .context("entry point has no parent directory")?
         .to_path_buf();
-    let entry_name = PathBuf::from(entry_abs.file_name().context("entry point has no file name")?);
+    let entry_name = PathBuf::from(
+        entry_abs
+            .file_name()
+            .context("entry point has no file name")?,
+    );
     let stem = entry_abs
         .file_stem()
         .context("entry point has no file stem")?
@@ -291,7 +307,11 @@ pub async fn compile_with(
     };
 
     // Prefer the .log file (most complete), fall back to the console streams.
-    let source = if log_text.is_empty() { format!("{stdout}\n{stderr}") } else { log_text };
+    let source = if log_text.is_empty() {
+        format!("{stdout}\n{stderr}")
+    } else {
+        log_text
+    };
     let (mut errors, warnings) = parse_tex_log(&source);
     if errors.is_empty() {
         errors = parse_tex_log(&format!("{stdout}\n{stderr}")).0;
@@ -302,7 +322,10 @@ pub async fn compile_with(
     if !success && errors.is_empty() {
         errors.push(TeXError {
             kind: DiagnosticKind::Error,
-            message: format!("{engine} exited with status {} without producing a PDF", output.status),
+            message: format!(
+                "{engine} exited with status {} without producing a PDF",
+                output.status
+            ),
             file: None,
             line: None,
         });
@@ -339,7 +362,12 @@ async fn lock_output_dir(output_dir: &Path) -> Result<std::fs::File> {
         .context("cannot lock the build folder")
 }
 
-async fn run_tool(binary: &Path, args: &[String], cwd: &Path, env: &[(&str, String)]) -> Result<Output> {
+async fn run_tool(
+    binary: &Path,
+    args: &[String],
+    cwd: &Path,
+    env: &[(&str, String)],
+) -> Result<Output> {
     let mut cmd = Command::new(binary);
     cmd.args(args)
         .current_dir(cwd)
@@ -368,7 +396,11 @@ async fn run_bibliography(workdir: &Path, output_dir: &Path, stem: &str) -> Resu
     let (tool, args) = if bcf.is_file() {
         (
             "biber",
-            vec!["--input-directory".to_string(), workdir.to_string_lossy().into_owned(), stem.to_string()],
+            vec![
+                "--input-directory".to_string(),
+                workdir.to_string_lossy().into_owned(),
+                stem.to_string(),
+            ],
         )
     } else if tokio::fs::read_to_string(&aux)
         .await
@@ -398,7 +430,9 @@ async fn run_bibliography(workdir: &Path, output_dir: &Path, stem: &str) -> Resu
 }
 
 async fn needs_rerun(log_file: &Path) -> bool {
-    let Ok(bytes) = tokio::fs::read(log_file).await else { return false };
+    let Ok(bytes) = tokio::fs::read(log_file).await else {
+        return false;
+    };
     let log = String::from_utf8_lossy(&bytes);
     log.contains("Rerun to get")
         || log.contains("Label(s) may have changed")
@@ -410,7 +444,9 @@ fn mirror_dirs(src: &Path, dst: &Path, skip: &Path, depth: usize) {
     if depth > 8 {
         return;
     }
-    let Ok(entries) = std::fs::read_dir(src) else { return };
+    let Ok(entries) = std::fs::read_dir(src) else {
+        return;
+    };
     for entry in entries.flatten() {
         let path = entry.path();
         let name = entry.file_name();
@@ -464,16 +500,18 @@ pub fn parse_tex_errors(text: &str) -> Vec<TeXError> {
 /// Duplicates are removed, order is preserved.
 pub fn parse_tex_log(text: &str) -> (Vec<TeXError>, Vec<TeXError>) {
     static RES: OnceLock<[Regex; 6]> = OnceLock::new();
-    let [l_line, file_line, input_line, box_lines, pkg_warning, pkg_error] = RES.get_or_init(|| {
-        [
-            Regex::new(r"^l\.(\d+)").unwrap(),
-            Regex::new(r"^(.+?\.(?:tex|sty|cls|bib|ltx|dtx|bbl|def|cfg|clo)):(\d+): (.+)$").unwrap(),
-            Regex::new(r"on input line (\d+)").unwrap(),
-            Regex::new(r"at lines? (\d+)").unwrap(),
-            Regex::new(r"^(?:LaTeX|Package|Class) ?(\S*) Warning: (.+)$").unwrap(),
-            Regex::new(r"(?:Package|Class) (\S+) Error:").unwrap(),
-        ]
-    });
+    let [l_line, file_line, input_line, box_lines, pkg_warning, pkg_error] =
+        RES.get_or_init(|| {
+            [
+                Regex::new(r"^l\.(\d+)").unwrap(),
+                Regex::new(r"^(.+?\.(?:tex|sty|cls|bib|ltx|dtx|bbl|def|cfg|clo)):(\d+): (.+)$")
+                    .unwrap(),
+                Regex::new(r"on input line (\d+)").unwrap(),
+                Regex::new(r"at lines? (\d+)").unwrap(),
+                Regex::new(r"^(?:LaTeX|Package|Class) ?(\S*) Warning: (.+)$").unwrap(),
+                Regex::new(r"(?:Package|Class) (\S+) Error:").unwrap(),
+            ]
+        });
 
     let lines = unwrap_log_lines(text);
     let mut errors: Vec<TeXError> = Vec::new();
@@ -501,7 +539,9 @@ pub fn parse_tex_log(text: &str) -> (Vec<TeXError>, Vec<TeXError>) {
         if let Some(c) = pkg_error.captures(&message) {
             let prefix = format!("({})", &c[1]);
             for next in lines.iter().skip(from + 1).take(10) {
-                let Some(rest) = next.strip_prefix(&prefix) else { break };
+                let Some(rest) = next.strip_prefix(&prefix) else {
+                    break;
+                };
                 message.push(' ');
                 message.push_str(rest.trim());
             }
@@ -513,24 +553,33 @@ pub fn parse_tex_log(text: &str) -> (Vec<TeXError>, Vec<TeXError>) {
         let line = raw.trim_end();
 
         if let Some(c) = file_line.captures(line) {
-            push(&mut errors, TeXError {
-                kind: DiagnosticKind::Error,
-                message: with_continuation(i, &c[3]),
-                file: Some(c[1].to_string()),
-                line: c[2].parse().ok(),
-            });
+            push(
+                &mut errors,
+                TeXError {
+                    kind: DiagnosticKind::Error,
+                    message: with_continuation(i, &c[3]),
+                    file: Some(c[1].to_string()),
+                    line: c[2].parse().ok(),
+                },
+            );
             continue;
         }
 
-        if let Some(msg) = line.strip_prefix("! ").or_else(|| line.strip_prefix("error: ")) {
+        if let Some(msg) = line
+            .strip_prefix("! ")
+            .or_else(|| line.strip_prefix("error: "))
+        {
             let msg = msg.trim();
             if !msg.is_empty() {
-                push(&mut errors, TeXError {
-                    kind: DiagnosticKind::Error,
-                    message: with_continuation(i, msg),
-                    file: None,
-                    line: find_l_line(i),
-                });
+                push(
+                    &mut errors,
+                    TeXError {
+                        kind: DiagnosticKind::Error,
+                        message: with_continuation(i, msg),
+                        file: None,
+                        line: find_l_line(i),
+                    },
+                );
             }
             continue;
         }
@@ -548,23 +597,31 @@ pub fn parse_tex_log(text: &str) -> (Vec<TeXError>, Vec<TeXError>) {
                     _ => break,
                 }
             }
-            let line_no = input_line.captures(&message).and_then(|c| c[1].parse().ok());
-            push(&mut warnings, TeXError {
-                kind: DiagnosticKind::Warning,
-                message,
-                file: None,
-                line: line_no,
-            });
+            let line_no = input_line
+                .captures(&message)
+                .and_then(|c| c[1].parse().ok());
+            push(
+                &mut warnings,
+                TeXError {
+                    kind: DiagnosticKind::Warning,
+                    message,
+                    file: None,
+                    line: line_no,
+                },
+            );
             continue;
         }
 
         if line.starts_with("Overfull \\") || line.starts_with("Underfull \\") {
-            push(&mut warnings, TeXError {
-                kind: DiagnosticKind::BadBox,
-                message: line.to_string(),
-                file: None,
-                line: box_lines.captures(line).and_then(|c| c[1].parse().ok()),
-            });
+            push(
+                &mut warnings,
+                TeXError {
+                    kind: DiagnosticKind::BadBox,
+                    message: line.to_string(),
+                    file: None,
+                    line: box_lines.captures(line).and_then(|c| c[1].parse().ok()),
+                },
+            );
         }
     }
     (errors, warnings)
@@ -598,7 +655,11 @@ pub fn detect_engines() -> Vec<(TeXEngine, PathBuf)> {
 /// Finds an executable in `PATH` (with the `.exe` suffix on Windows).
 pub fn find_in_path(binary: &str) -> Option<PathBuf> {
     let path_var = std::env::var_os("PATH")?;
-    let file_name = if cfg!(windows) { format!("{binary}.exe") } else { binary.to_string() };
+    let file_name = if cfg!(windows) {
+        format!("{binary}.exe")
+    } else {
+        binary.to_string()
+    };
     std::env::split_paths(&path_var)
         .map(|dir| dir.join(&file_name))
         .find(|candidate| is_executable(candidate))
@@ -622,7 +683,12 @@ mod tests {
     use super::*;
 
     fn err(message: &str, file: Option<&str>, line: Option<u32>) -> TeXError {
-        TeXError { kind: DiagnosticKind::Error, message: message.into(), file: file.map(Into::into), line }
+        TeXError {
+            kind: DiagnosticKind::Error,
+            message: message.into(),
+            file: file.map(Into::into),
+            line,
+        }
     }
 
     #[test]
@@ -651,7 +717,11 @@ l.12 x
         let log = "(./main.tex\n./chapters/intro.tex:7: Undefined control sequence.\nl.7 \\oops\n";
         assert_eq!(
             parse_tex_errors(log),
-            vec![err("Undefined control sequence.", Some("./chapters/intro.tex"), Some(7))]
+            vec![err(
+                "Undefined control sequence.",
+                Some("./chapters/intro.tex"),
+                Some(7)
+            )]
         );
     }
 
@@ -675,7 +745,9 @@ For immediate help type H <return>.
 
     #[test]
     fn parses_tectonic_errors() {
-        let errs = parse_tex_errors("note: Running TeX ...\nerror: halted on potentially-recoverable error\n");
+        let errs = parse_tex_errors(
+            "note: Running TeX ...\nerror: halted on potentially-recoverable error\n",
+        );
         assert_eq!(errs.len(), 1);
         assert_eq!(errs[0].line, None);
     }
@@ -707,11 +779,26 @@ Overfull \\hbox (12.0pt too wide) in paragraph at lines 30--32
 
     #[test]
     fn detects_required_engine() {
-        assert_eq!(required_engine("\\documentclass{article}\\usepackage{amsmath}"), None);
-        assert_eq!(required_engine("\\usepackage{fontspec}"), Some(TeXEngine::XeLaTeX));
-        assert_eq!(required_engine("\\usepackage[T1]{fontenc,unicode-math}"), Some(TeXEngine::XeLaTeX));
-        assert_eq!(required_engine("\\babelprovide[import, onchar=ids fonts]{italian}"), Some(TeXEngine::LuaLaTeX));
-        assert_eq!(required_engine("% \\usepackage{fontspec}\n\\begin{document}"), None);
+        assert_eq!(
+            required_engine("\\documentclass{article}\\usepackage{amsmath}"),
+            None
+        );
+        assert_eq!(
+            required_engine("\\usepackage{fontspec}"),
+            Some(TeXEngine::XeLaTeX)
+        );
+        assert_eq!(
+            required_engine("\\usepackage[T1]{fontenc,unicode-math}"),
+            Some(TeXEngine::XeLaTeX)
+        );
+        assert_eq!(
+            required_engine("\\babelprovide[import, onchar=ids fonts]{italian}"),
+            Some(TeXEngine::LuaLaTeX)
+        );
+        assert_eq!(
+            required_engine("% \\usepackage{fontspec}\n\\begin{document}"),
+            None
+        );
     }
 
     #[tokio::test]
@@ -724,9 +811,16 @@ Overfull \\hbox (12.0pt too wide) in paragraph at lines 30--32
             async move { lock_output_dir(&dir).await.map(|_| ()) }
         });
         tokio::time::sleep(Duration::from_millis(150)).await;
-        assert!(!waiting.is_finished(), "second lock must wait while the first is held");
+        assert!(
+            !waiting.is_finished(),
+            "second lock must wait while the first is held"
+        );
         drop(first);
-        tokio::time::timeout(Duration::from_secs(2), waiting).await.unwrap().unwrap().unwrap();
+        tokio::time::timeout(Duration::from_secs(2), waiting)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
         std::fs::remove_dir_all(dir).unwrap();
     }
 

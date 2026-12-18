@@ -11,13 +11,25 @@ async fn main() -> anyhow::Result<()> {
     let engine: compiler::TeXEngine = args.next().as_deref().unwrap_or("pdflatex").parse()?;
 
     let project = Project::open(&root)?;
-    let opts = compiler::CompileOptions { synctex: true, ..Default::default() };
-    let result = compiler::compile_with(engine, project.resolve(&main)?, project.resolve("build")?, &opts).await?;
+    let opts = compiler::CompileOptions {
+        synctex: true,
+        ..Default::default()
+    };
+    let result = compiler::compile_with(
+        engine,
+        project.resolve(&main)?,
+        project.resolve("build")?,
+        &opts,
+    )
+    .await?;
     println!(
         "success={} pdf={:?} synctex={:?} {}ms",
         result.success, result.pdf_path, result.synctex_path, result.duration_ms
     );
-    println!("errors={:#?}\nwarnings={:#?}", result.errors, result.warnings);
+    println!(
+        "errors={:#?}\nwarnings={:#?}",
+        result.errors, result.warnings
+    );
 
     if let Some(pdf) = &result.pdf_path {
         let boxes = synctex::forward(pdf, &project.resolve(&main)?, 3, 1).await?;

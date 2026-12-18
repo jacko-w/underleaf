@@ -1,3 +1,6 @@
 /target
 .texcraft/
 .DS_Store
+spec.md
+.env*
+/local-test-projects/

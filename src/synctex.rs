@@ -29,7 +29,12 @@ pub fn is_available() -> bool {
 }
 
 /// Forward search: source position → PDF boxes.
-pub async fn forward(pdf: &Path, source: &Path, line: u32, column: u32) -> Result<Vec<PdfLocation>> {
+pub async fn forward(
+    pdf: &Path,
+    source: &Path,
+    line: u32,
+    column: u32,
+) -> Result<Vec<PdfLocation>> {
     let input = format!("{line}:{column}:{}", source.display());
     let out = run(&["view", "-i", &input, "-o", &pdf.to_string_lossy()], pdf).await?;
     Ok(parse_view(&out))
@@ -54,7 +59,10 @@ async fn run(args: &[&str], pdf: &Path) -> Result<String> {
         .await
         .context("failed to run synctex")?;
     if !output.status.success() {
-        bail!("synctex failed: {}", String::from_utf8_lossy(&output.stderr).trim());
+        bail!(
+            "synctex failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
@@ -63,7 +71,9 @@ fn parse_view(out: &str) -> Vec<PdfLocation> {
     let mut results = Vec::new();
     let mut current: Option<PdfLocation> = None;
     for line in out.lines() {
-        let Some((key, value)) = line.split_once(':') else { continue };
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
         let num = || value.trim().parse::<f64>().ok();
         match key {
             "Page" => {
@@ -79,10 +89,26 @@ fn parse_view(out: &str) -> Vec<PdfLocation> {
                 });
             }
             // `h`/`v` locate the box's baseline origin; `W`/`H` its size above the baseline.
-            "h" => if let (Some(c), Some(n)) = (current.as_mut(), num()) { c.h = n },
-            "v" => if let (Some(c), Some(n)) = (current.as_mut(), num()) { c.v = n },
-            "W" => if let (Some(c), Some(n)) = (current.as_mut(), num()) { c.width = n },
-            "H" => if let (Some(c), Some(n)) = (current.as_mut(), num()) { c.height = n },
+            "h" => {
+                if let (Some(c), Some(n)) = (current.as_mut(), num()) {
+                    c.h = n
+                }
+            }
+            "v" => {
+                if let (Some(c), Some(n)) = (current.as_mut(), num()) {
+                    c.v = n
+                }
+            }
+            "W" => {
+                if let (Some(c), Some(n)) = (current.as_mut(), num()) {
+                    c.width = n
+                }
+            }
+            "H" => {
+                if let (Some(c), Some(n)) = (current.as_mut(), num()) {
+                    c.height = n
+                }
+            }
             _ => {}
         }
     }
@@ -100,10 +126,19 @@ fn parse_edit(out: &str) -> Option<SourceLocation> {
         } else if let Some(v) = l.strip_prefix("Line:") {
             line = line.or_else(|| v.trim().parse().ok());
         } else if let Some(v) = l.strip_prefix("Column:") {
-            column = column.or_else(|| v.trim().parse::<i64>().ok().and_then(|c| u32::try_from(c).ok()));
+            column = column.or_else(|| {
+                v.trim()
+                    .parse::<i64>()
+                    .ok()
+                    .and_then(|c| u32::try_from(c).ok())
+            });
         }
     }
-    Some(SourceLocation { file: file?, line: line?, column })
+    Some(SourceLocation {
+        file: file?,
+        line: line?,
+        column,
+    })
 }
 
 #[cfg(test)]
@@ -115,7 +150,13 @@ mod tests {
         let out = "SyncTeX result begin\nOutput:/p/main.pdf\nPage:1\nx:148.0\ny:136.1\nh:133.77\nv:139.08\nW:343.71\nH:9.96\nbefore:\noffset:0\nmiddle:\nafter:\nSyncTeX result end\n";
         assert_eq!(
             parse_view(out),
-            vec![PdfLocation { page: 1, h: 133.77, v: 139.08, width: 343.71, height: 9.96 }]
+            vec![PdfLocation {
+                page: 1,
+                h: 133.77,
+                v: 139.08,
+                width: 343.71,
+                height: 9.96
+            }]
         );
     }
 
