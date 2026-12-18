@@ -10,6 +10,7 @@ import HeaderBar from "./HeaderBar.vue";
 import Icon from "./Icon.vue";
 import PdfPane from "./PdfPane.vue";
 import ResizeHandle from "./ResizeHandle.vue";
+import ReviewPanel from "./ReviewPanel.vue";
 import Sidebar from "./Sidebar.vue";
 
 // Panel sizes, remembered across sessions.
@@ -83,12 +84,12 @@ onBeforeUnmount(() => {
 
     <div class="relative flex min-h-0 flex-1">
       <!-- B. Sidebar -->
-      <template v-if="!state.ui.sidebarCollapsed">
+      <template v-if="!state.ui.showReview && !state.ui.sidebarCollapsed">
         <Sidebar :style="{ width: `${sidebarWidth}px` }" class="shrink-0" />
         <ResizeHandle title="Drag to resize, double-click to hide" @drag="dragSidebar" @toggle="state.ui.sidebarCollapsed = true" />
       </template>
       <!-- Collapsed sidebar: a slim strip with the arrow to bring it back -->
-      <div v-else class="flex w-9 shrink-0 flex-col items-center border-r border-divider bg-sidebar text-sidebar-fg">
+      <div v-else-if="!state.ui.showReview" class="flex w-9 shrink-0 flex-col items-center border-r border-divider bg-sidebar text-sidebar-fg">
         <button
           class="mt-1 flex h-7 w-7 items-center justify-center rounded hover:bg-sidebar-hover"
           title="Show sidebar (⌥⌘B)"
@@ -135,6 +136,12 @@ onBeforeUnmount(() => {
           <PdfPane />
         </section>
       </div>
+
+      <ReviewPanel
+        v-if="state.ui.showReview && state.info?.overleafName"
+        :key="state.info.root"
+        @close="state.ui.showReview = false"
+      />
 
       <div
         v-if="dropping"

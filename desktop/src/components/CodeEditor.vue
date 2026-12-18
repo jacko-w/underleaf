@@ -132,13 +132,13 @@ function setContent(text: string) {
 }
 
 let flashTimer: ReturnType<typeof setTimeout> | undefined;
-function goto(lineNumber: number, column = 1) {
+function goto(lineNumber: number, column = 1, length = 0) {
   if (!view) return;
   const doc = view.state.doc;
   const line = doc.line(Math.min(Math.max(1, lineNumber), doc.lines));
   const pos = Math.min(line.from + Math.max(0, column - 1), line.to);
   view.dispatch({
-    selection: { anchor: pos },
+    selection: { anchor: pos, head: Math.min(pos + length, doc.length) },
     effects: [EditorView.scrollIntoView(pos, { y: "center" }), flashEffect.of(line.from)],
   });
   clearTimeout(flashTimer);

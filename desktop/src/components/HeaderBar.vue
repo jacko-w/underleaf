@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
-import { closeProject, diagnostics, renameProject, state } from "../lib/store";
+import { closeProject, diagnostics, renameProject, state, toggleOutline } from "../lib/store";
 import { revealProject } from "../lib/actions";
 import Icon from "./Icon.vue";
 import Logo from "./Logo.vue";
@@ -113,7 +113,15 @@ function toggleLogs() {
       :badge-kind="counts.errors ? 'error' : 'warning'"
       @click="toggleLogs"
     />
-    <ToolbarButton icon="toc" label="Outline" :active="state.ui.showOutline" @click="state.ui.showOutline = !state.ui.showOutline" />
+    <ToolbarButton
+      v-if="state.info?.overleafName"
+      icon="forum"
+      label="Review"
+      :active="state.ui.showReview"
+      :aria-pressed="state.ui.showReview"
+      @click="state.ui.showReview = !state.ui.showReview"
+    />
+    <ToolbarButton icon="toc" label="Outline" :active="!state.ui.showReview && state.ui.showOutline" @click="toggleOutline" />
 
   </header>
 </template>

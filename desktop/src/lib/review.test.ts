@@ -1,0 +1,62 @@
+import { describe, expect, it } from "vitest";
+import { authorName, diagnostic, reviewTarget } from "./review";
+import type { CommentThread, TrackedChange } from "./overleaf";
+
+const location = {
+  docId: "doc",
+  path: "chapter.tex",
+  position: 10,
+  line: 2,
+  column: 5,
+  context: { startLine: 1, endLine: 3, before: ["Intro"], line: "The sky is blue.", after: ["End"] },
+};
+const thread: CommentThread = {
+  ...location,
+  threadId: "thread",
+  selectedText: "sky",
+  resolved: false,
+  messages: [],
+};
+const change: TrackedChange = {
+  ...location,
+  id: "change",
+  kind: "insert",
+  text: "sky",
+  author: { name: "Sam", first_name: null, last_name: null },
+};
+
+describe("review navigation", () => {
+  it("uses one-based coordinates for comments and insertions", () => {
+    for (const item of [thread, change]) {
+      expect(reviewTarget(item, "Intro\nThe sky is blue.")).toEqual({ line: 2, column: 5, length: 3 });
+    }
+  });
+
+  it("finds a unique shifted line and normalises multiline selections", () => {
+    const item = { ...thread, selectedText: "sky is blue.\r\nEnd" };
+    expect(reviewTarget(item, "Title\nIntro\nThe sky is blue.\nEnd")).toEqual({ line: 3, column: 5, length: 16 });
+  });
+
+  it("does not guess when local edits remove or duplicate the passage", () => {
+    expect(reviewTarget(thread, "Intro\nThe sea is blue.")).toBeNull();
+    expect(reviewTarget(thread, "The sky is blue.\nIntro\nThe sky is blue.")).toBeNull();
+    expect(reviewTarget({ ...thread, selectedText: "" }, "Intro\nThe sky is blue.")).toBeNull();
+    expect(reviewTarget({ ...thread, context: null, column: 1 }, "Intro\nThe sky is blue.")).toBeNull();
+  });
+
+  it("places the cursor at a verified deletion point without selecting nearby words", () => {
+    const deletion = { ...change, kind: "delete" as const, text: "bright " };
+    expect(reviewTarget(deletion, "Intro\nThe sky is blue.")).toEqual({ line: 2, column: 5, length: 0 });
+    expect(reviewTarget({ ...deletion, context: null }, "Intro\nThe sky is blue.")).toBeNull();
+  });
+});
+
+it("handles partial and missing author names", () => {
+  expect(authorName({ first_name: "Sam", last_name: null, name: null })).toBe("Sam");
+  expect(authorName(null)).toBe("Reviewer");
+});
+
+it("only copies the known diagnostic fields", () => {
+  const error = { kind: "invalidResponse" as const, version: "1.3.0", command: "comments list", code: 0, line: 1, column: 2, stdout: "private" };
+  expect(diagnostic(error)).toBe("olcli 1.3.0\nCommand: olcli comments list\nExit code: 0\nInvalid response at line 1, column 2");
+});
