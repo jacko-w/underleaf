@@ -227,7 +227,10 @@ await page.mouse.move(lb.x + 4, lb.y + lb.height / 2);
 await page.mouse.down();
 await page.mouse.move(lb.x + 160, lb.y + lb.height / 2, { steps: 6 });
 await page.mouse.up();
-if (!(await page.locator(".cm-selectionBackground").count())) throw new Error("mouse drag did not select text");
+await page.locator(".cm-selectionBackground").first().waitFor();
+if (!(await page.evaluate(() => window.getSelection().toString())).includes("world")) throw new Error("mouse drag did not select text");
+const lineBackground = await textLine.evaluate((line) => getComputedStyle(line).backgroundColor);
+if (lineBackground !== "rgba(0, 0, 0, 0)") throw new Error("active line obscures the selection");
 console.log("ok  mouse drag selects text");
 
 // Our own autosave echoed by the file watcher must not look like an external edit.

@@ -97,6 +97,11 @@ export function editorTheme(id: EditorThemeId, fontSize: number, fontFamily: str
       "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection":
         { backgroundColor: p.selection },
       ".cm-activeLine": { backgroundColor: p.activeLine },
+      // CodeMirror paints selections behind the line backgrounds.
+      ".cm-scroller:has(.cm-selectionBackground) :is(.cm-activeLine, .cm-texcraft-flash)": {
+        backgroundColor: "transparent",
+        transition: "none",
+      },
       ".cm-gutters": { backgroundColor: p.gutterBg, color: p.gutterFg, borderRight: `1px solid ${p.gutterBorder}` },
       ".cm-activeLineGutter": { backgroundColor: p.activeGutter, color: p.fg },
       ".cm-lineNumbers .cm-gutterElement": { padding: "0 8px 0 12px", minWidth: "36px" },
