@@ -170,7 +170,7 @@ export function updateContent(text: string) {
 }
 
 /**
- * Contents LocalLeaf itself wrote recently, per file. The file watcher reports our own
+ * Contents Underleaf itself wrote recently, per file. The file watcher reports our own
  * autosaves too; matching them here keeps those echoes from looking like external edits.
  */
 const ownWrites = new Map<string, string[]>();

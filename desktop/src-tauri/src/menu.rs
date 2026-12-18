@@ -117,14 +117,17 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
     let pkg = app.package_info();
 
     let about = AboutMetadataBuilder::new()
-        .name(Some("LocalLeaf"))
+        .name(Some("Underleaf"))
+        .copyright(Some(
+            "© 2026 Underleaf contributors and leoaliperti. Based on LocalLeaf (MIT).",
+        ))
         .version(Some(pkg.version.to_string()))
         .comments(Some(
             "Local-first LaTeX editor. Uses the TeX engines installed on this Mac.",
         ))
         .build();
 
-    let app_menu = SubmenuBuilder::new(app, "LocalLeaf")
+    let app_menu = SubmenuBuilder::new(app, "Underleaf")
         .about(Some(about))
         .separator()
         .item(&b.item("app.settings", "Settings…", Some("CmdOrCtrl+,"))?)
@@ -137,7 +140,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         .separator()
         // Our own Quit (not the predefined one): on macOS the predefined item terminates the
         // app before the UI can save, so this one lets the UI flush pending edits first.
-        .item(&b.item("app.quit", "Quit LocalLeaf", Some("CmdOrCtrl+Q"))?)
+        .item(&b.item("app.quit", "Quit Underleaf", Some("CmdOrCtrl+Q"))?)
         .build()?;
 
     let file = SubmenuBuilder::new(app, "File")

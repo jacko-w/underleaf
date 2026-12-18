@@ -4,7 +4,7 @@ version = "1.0.1"
 edition = "2021"
 description = "Native Rust, local-first, agent-ready LaTeX build core with a built-in MCP server"
 license = "MIT"
-repository = "https://github.com/leoaliperti/LocalLeaf"
+repository = "https://github.com/jacko-w/underleaf"
 
 [dependencies]
 tokio = { version = "1", features = ["full"] }

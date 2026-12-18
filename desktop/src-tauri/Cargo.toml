@@ -1,10 +1,10 @@
 [package]
-name = "localleaf"
+name = "underleaf"
 version = "1.0.1"
 edition = "2021"
-description = "LocalLeaf: Overleaf-style local-first LaTeX editor built on texcraft-core"
+description = "Underleaf: Overleaf-style local-first LaTeX editor built on texcraft-core"
 license = "MIT"
-repository = "https://github.com/leoaliperti/LocalLeaf"
+repository = "https://github.com/jacko-w/underleaf"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

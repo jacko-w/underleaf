@@ -46,11 +46,11 @@ const fontSizes = [10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24];
 
 const mcpJson = computed(() => {
   const [command, ...args] = state.info?.mcpCommand ?? ["texcraft-core", "--mcp"];
-  return JSON.stringify({ mcpServers: { localleaf: { command, args } } }, null, 2);
+  return JSON.stringify({ mcpServers: { underleaf: { command, args } } }, null, 2);
 });
 const claudeCommand = computed(() => {
   const cmd = state.info?.mcpCommand ?? [];
-  return `claude mcp add localleaf -- ${cmd.map((c) => (/\s/.test(c) ? `"${c}"` : c)).join(" ")}`;
+  return `claude mcp add underleaf -- ${cmd.map((c) => (/\s/.test(c) ? `"${c}"` : c)).join(" ")}`;
 });
 
 async function copy(text: string) {
@@ -181,7 +181,7 @@ async function copy(text: string) {
 
         <template v-else>
           <p class="py-3 text-[13px] leading-relaxed">
-            LocalLeaf doubles as a native MCP server. Connect an AI agent to this project and it can compile, read and edit
+            Underleaf doubles as a native MCP server. Connect an AI agent to this project and it can compile, read and edit
             files; changes appear here live and the PDF refreshes when the agent recompiles.
           </p>
           <div class="mb-1 text-[12px] font-semibold tracking-wide text-surface-muted uppercase">Claude Code</div>

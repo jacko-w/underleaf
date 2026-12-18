@@ -21,7 +21,7 @@ MCP TOOLS:
     list_available_engines  {}
 
 Connect an agent, e.g. with Claude Code:
-    claude mcp add localleaf -- /path/to/texcraft-core --mcp --root /path/to/project
+    claude mcp add underleaf -- /path/to/texcraft-core --mcp --root /path/to/project
 
 Logs go to stderr; set RUST_LOG=debug for more detail.";
 

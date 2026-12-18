@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "LocalLeaf",
+  "productName": "Underleaf",
   "version": "1.0.1",
-  "identifier": "me.aliperti.texcraft",
+  "identifier": "io.github.jacko-w.underleaf",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "LocalLeaf",
+        "title": "Underleaf",
         "width": 1440,
         "height": 900,
         "minWidth": 900,
@@ -37,10 +37,10 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "copyright": "Copyright © 2026 leoaliperti. MIT License.",
-    "publisher": "leoaliperti",
-    "homepage": "https://github.com/leoaliperti/LocalLeaf",
-    "longDescription": "LocalLeaf is a local-first LaTeX editor with an Overleaf-style interface. It compiles with the TeX engines installed on your computer, keeps projects as plain folders, and doubles as an MCP server for AI agents.",
+    "copyright": "Copyright © 2026 Underleaf contributors and leoaliperti. MIT License.",
+    "publisher": "jacko-w",
+    "homepage": "https://github.com/jacko-w/underleaf",
+    "longDescription": "Underleaf is a local-first LaTeX editor with an Overleaf-style interface. It compiles with the TeX engines installed on your computer, keeps projects as plain folders, and doubles as an MCP server for AI agents.",
     "macOS": {
       "minimumSystemVersion": "11.0"
     }

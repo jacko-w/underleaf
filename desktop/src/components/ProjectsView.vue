@@ -91,7 +91,7 @@ function shortPath(root: string) {
   <div class="flex h-full flex-col bg-app text-surface-fg">
     <header class="flex h-12 shrink-0 items-center gap-2 border-b border-header-border bg-header px-4 text-header-fg">
       <Logo :size="26" />
-      <span class="text-[17px] font-semibold tracking-tight">Local<span class="text-accent">Leaf</span></span>
+      <span class="text-[17px] font-semibold tracking-tight">Under<span class="text-accent">leaf</span></span>
       <span class="ml-2 rounded-full border border-header-muted/40 px-2 py-px text-[11px] text-header-muted">local-first</span>
     </header>
 
@@ -117,7 +117,7 @@ function shortPath(root: string) {
         </nav>
         <div class="flex-1" />
         <p class="text-[11.5px] leading-relaxed text-sidebar-muted">
-          Editing, saving and compilation happen on your Mac. Changes stay local.
+          Editing, saving and compilation happen on your Mac. Sync only when you choose.
         </p>
       </aside>
 
@@ -136,7 +136,7 @@ function shortPath(root: string) {
 
         <div v-if="!state.recent.length" class="mx-auto mt-16 max-w-md text-center">
           <Logo :size="64" class="mx-auto" />
-          <h2 class="mt-4 text-[20px] font-semibold">Welcome to LocalLeaf</h2>
+          <h2 class="mt-4 text-[20px] font-semibold">Welcome to Underleaf</h2>
           <p class="mt-2 text-[14px] text-surface-muted">Create a new LaTeX project or open an existing folder to get started.</p>
           <div class="mt-6 flex justify-center gap-3">
             <button class="rounded-full bg-accent px-5 py-2 text-[14px] font-semibold text-white hover:bg-accent-hover" @click="naming = true">

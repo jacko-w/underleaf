@@ -1,9 +1,9 @@
 # Architecture
 
-LocalLeaf has two parts: **texcraft-core**, a Rust library and CLI that knows how to compile LaTeX projects, and the **desktop app**, a Tauri v2 shell with a Vue 3 interface built on that library.
+Underleaf has two parts: **texcraft-core**, a Rust library and CLI that knows how to compile LaTeX projects, and the **desktop app**, a Tauri v2 shell with a Vue 3 interface built on that library.
 
 ```
-┌─────────────────────────────── LocalLeaf app ───────────────────────────────┐
+┌─────────────────────────────── Underleaf app ───────────────────────────────┐
 │  Vue 3 UI (desktop/src)                                                     │
 │   CodeMirror 6 editor · PDF.js viewer · file tree · logs · dashboard        │
 │        │  invoke("compile_tex", …)               ▲ events: compile://*,     │
@@ -47,7 +47,7 @@ Build artifacts go to `.texcraft/build/` inside the project (the `DEFAULT_OUTPUT
   - `lib/compile.ts`: compilation, compile queueing, auto-compile and the PDF;
   - `lib/sync.ts`: navigation and SyncTeX.
   A `session.generation` counter drops async results that belong to a project that is no longer open.
-- `lib/storage.ts`: per-machine UI preferences in localStorage (`localleaf:` keys).
+- `lib/storage.ts`: per-machine UI preferences in localStorage (`underleaf:` keys).
 - `lib/editor.ts`: CodeMirror configuration: LaTeX language (legacy `stex` mode), themes, autocompletion sources and Overleaf shortcuts.
 - `lib/latex.ts`: source analysis without TeX: outline, labels, BibTeX keys, includes, word count, engine detection and log hints.
 - `lib/menu.ts`: handlers for every menu-bar action.

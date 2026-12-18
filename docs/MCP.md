@@ -1,21 +1,21 @@
-# Using LocalLeaf with AI agents (MCP)
+# Using Underleaf with AI agents (MCP)
 
-LocalLeaf includes a native [Model Context Protocol](https://modelcontextprotocol.io) server. It speaks JSON-RPC 2.0 over stdio and gives an agent four tools to work on **one** LaTeX project folder: compile it, read files, write files and list the TeX engines on the machine.
+Underleaf includes a native [Model Context Protocol](https://modelcontextprotocol.io) server. It speaks JSON-RPC 2.0 over stdio and gives an agent four tools to work on **one** LaTeX project folder: compile it, read files, write files and list the TeX engines on the machine.
 
 There are two ways to run it:
 
 | Server | Command |
 |---|---|
-| The LocalLeaf app itself | `<path to LocalLeaf executable> --mcp --root <project folder>` |
+| The Underleaf app itself | `<path to Underleaf executable> --mcp --root <project folder>` |
 | The standalone CLI (from the `texcraft-core-*` release archive, or `cargo build --release -p texcraft-core`) | `texcraft-core --mcp --root <project folder>` |
 
 Both behave the same way. Using the app's executable means nothing extra to install, and the exact command for the open project is shown in **Help → Connect an AI Agent** (with a copy button). Typical locations:
 
-| Platform | LocalLeaf executable |
+| Platform | Underleaf executable |
 |---|---|
-| macOS | `/Applications/LocalLeaf.app/Contents/MacOS/localleaf` |
-| Linux (`.deb`/`.rpm`) | `/usr/bin/localleaf` |
-| Windows | `localleaf.exe` in the folder chosen during installation |
+| macOS | `/Applications/Underleaf.app/Contents/MacOS/underleaf` (or the same path under your home directory for a per-user installation) |
+| Linux (`.deb`/`.rpm`) | `/usr/bin/underleaf` |
+| Windows | `underleaf.exe` in the folder chosen during installation |
 
 `--root` defaults to the current working directory. Every path an agent passes is resolved inside that folder; anything that escapes it (`..`, absolute paths elsewhere, symlinks pointing outside) is rejected, and files inside `.git/` can be neither read nor written (git configuration and hooks can run commands).
 
@@ -26,7 +26,7 @@ Both servers recover your login-shell `PATH` at startup, so TeX is found even wh
 ### Claude Code
 
 ```sh
-claude mcp add localleaf -- /Applications/LocalLeaf.app/Contents/MacOS/localleaf --mcp --root ~/Documents/thesis
+claude mcp add underleaf -- /Applications/Underleaf.app/Contents/MacOS/underleaf --mcp --root ~/Documents/thesis
 ```
 
 Or commit a `.mcp.json` to the project so everyone working on it gets the server:
@@ -34,8 +34,8 @@ Or commit a `.mcp.json` to the project so everyone working on it gets the server
 ```json
 {
   "mcpServers": {
-    "localleaf": {
-      "command": "/Applications/LocalLeaf.app/Contents/MacOS/localleaf",
+    "underleaf": {
+      "command": "/Applications/Underleaf.app/Contents/MacOS/underleaf",
       "args": ["--mcp", "--root", "."]
     }
   }
@@ -49,8 +49,8 @@ Add an entry to the client's MCP configuration (for Claude Desktop, *Settings �
 ```json
 {
   "mcpServers": {
-    "localleaf": {
-      "command": "/Applications/LocalLeaf.app/Contents/MacOS/localleaf",
+    "underleaf": {
+      "command": "/Applications/Underleaf.app/Contents/MacOS/underleaf",
       "args": ["--mcp", "--root", "/Users/you/Documents/thesis"]
     }
   }
@@ -63,8 +63,8 @@ Any MCP client that launches stdio servers works the same way.
 
 The server and the app share the project folder, so you can keep the project open while an agent works on it:
 
-- Files written with `write_project_file` appear in the editor immediately. If you have unsaved edits in the same file, LocalLeaf pauses autosave and asks which version to keep.
-- The agent and the app share the project's settings (`.texcraft/settings.json`): `compile_tex` without arguments builds the same main document with the same engine you picked in LocalLeaf.
+- Files written with `write_project_file` appear in the editor immediately. If you have unsaved edits in the same file, Underleaf pauses autosave and asks which version to keep.
+- The agent and the app share the project's settings (`.texcraft/settings.json`): `compile_tex` without arguments builds the same main document with the same engine you picked in Underleaf.
 - `compile_tex` writes to the same `.texcraft/build/` folder the app uses, and the open app reloads the PDF when the agent recompiles. Compilations of the app and of agents never overlap: they take turns on a lock in the build folder.
 
 ## Tools
@@ -90,8 +90,8 @@ Compiles a document with a local engine, running `bibtex`/`biber` and extra LaTe
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `entry_point` | string | main document | Main `.tex` file, relative to the project root (e.g. `"main.tex"`). By default the project's main document: the one set in LocalLeaf, else the root `.tex` file with `\documentclass` (preferring `main.tex`). |
-| `engine` | `"pdflatex"` \| `"xelatex"` \| `"lualatex"` \| `"tectonic"` | see below | Engine to use. By default the engine chosen for the project in LocalLeaf; if none, the one the preamble needs (`fontspec`, `\babelfont` → XeLaTeX; LuaTeX-only features → LuaLaTeX), otherwise the first installed of pdfLaTeX, XeLaTeX, LuaLaTeX, Tectonic. |
+| `entry_point` | string | main document | Main `.tex` file, relative to the project root (e.g. `"main.tex"`). By default the project's main document: the one set in Underleaf, else the root `.tex` file with `\documentclass` (preferring `main.tex`). |
+| `engine` | `"pdflatex"` \| `"xelatex"` \| `"lualatex"` \| `"tectonic"` | see below | Engine to use. By default the engine chosen for the project in Underleaf; if none, the one the preamble needs (`fontspec`, `\babelfont` → XeLaTeX; LuaTeX-only features → LuaLaTeX), otherwise the first installed of pdfLaTeX, XeLaTeX, LuaLaTeX, Tectonic. |
 | `output_dir` | string | `".texcraft/build"` | Output folder, relative to the project root. |
 | `stop_on_first_error` | boolean | `false` | Halt at the first error. By default, as on Overleaf, compilation continues and a PDF is produced whenever possible. |
 | `draft` | boolean | `false` | Fast draft mode: images become placeholders (LaTeX engines). |

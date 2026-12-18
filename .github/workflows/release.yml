@@ -1,4 +1,4 @@
-# Builds LocalLeaf and the texcraft-core CLI for every platform and attaches the
+# Builds Underleaf and the texcraft-core CLI for every platform and attaches the
 # packages to the GitHub release. Runs when a release is published, or manually.
 name: Release builds
 
@@ -97,7 +97,7 @@ jobs:
             cp "$f" assets/
           done
           if [ "$RUNNER_OS" = "macOS" ]; then
-            tar czf "assets/LocalLeaf_${TAG#v}_universal.app.tar.gz" -C target/universal-apple-darwin/release/bundle/macos LocalLeaf.app
+            tar czf "assets/Underleaf_${TAG#v}_universal.app.tar.gz" -C target/universal-apple-darwin/release/bundle/macos Underleaf.app
           fi
           ls -la assets
 

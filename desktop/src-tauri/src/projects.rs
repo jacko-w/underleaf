@@ -173,11 +173,11 @@ mod tests {
 
     fn sandbox(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir()
-            .join(format!("localleaf-test-{tag}-{}", std::process::id()))
+            .join(format!("underleaf-test-{tag}-{}", std::process::id()))
             .canonicalize()
             .unwrap_or_else(|_| {
                 let d = std::env::temp_dir()
-                    .join(format!("localleaf-test-{tag}-{}", std::process::id()));
+                    .join(format!("underleaf-test-{tag}-{}", std::process::id()));
                 std::fs::create_dir_all(&d).unwrap();
                 d.canonicalize().unwrap()
             });

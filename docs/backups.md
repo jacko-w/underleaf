@@ -14,6 +14,6 @@ The app checks saved files on open and every five minutes while a project is ope
 
 ## Recovery without the app
 
-On macOS, use Finder's **Go to Folder** with `~/Library/Application Support/me.aliperti.texcraft/backups/`. Each project folder here has a separate history keyed by its original path and Overleaf link. Moving, renaming or relinking a project starts a new history. Earlier versions remain here.
+On macOS, use Finder's **Go to Folder** with `~/Library/Application Support/io.github.jacko-w.underleaf/backups/`. Projects with history from earlier builds continue using `~/Library/Application Support/me.aliperti.texcraft/backups/` in place, including cached reviews and pending sync drafts. Each project folder here has a separate history keyed by its original path and Overleaf link. Moving, renaming or relinking a project starts a new history. Earlier versions remain here.
 
 Look inside the numbered folders for `snapshot.json` (file list and dates in Unix milliseconds) and copy the matching `project` folder somewhere safe. The files are readable even if the app or Overleaf is unavailable. Local backups and cached reviews persist after sign-out. Use a separate disk or backup service for protection against losing the Mac.

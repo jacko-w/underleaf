@@ -1,6 +1,13 @@
 # Roadmap
 
-Planned features, roughly in order of priority. Ideas and contributions are welcome: please [open an issue](https://github.com/leoaliperti/LocalLeaf/issues) to discuss one before starting.
+## Editor design and performance
+
+- Rethink how writers move between source, PDF, errors, review, sync and recovery. Prototype the layout and keyboard navigation before polishing the controls. Highlight commented passages and tracked changes in the editor and connect them to Review.
+- Finish with a performance pass. Compare startup, typing, preview, sync, backups and memory use on the same large sample projects before and after changes. Retain all features and check offline workflows.
+
+## Longer-term ideas from LocalLeaf
+
+These are open for discussion. Please [open an issue](https://github.com/jacko-w/underleaf/issues) before starting work.
 
 ## 1. Git versioning in the interface
 
@@ -12,7 +19,7 @@ Save and sync a project with git without opening a terminal.
   - **Pull** and **Push** buttons, showing how many commits you are ahead of or behind the remote;
   - the commit history, with the option to view or restore an earlier version of a file.
 - **Setup**: for a project without git, "Enable versioning" creates the repository and a `.gitignore` covering `.texcraft/`, LaTeX's temporary files (`*.aux`, `*.log`, `*.synctex.gz`, …) and `.DS_Store`, and can connect a remote (GitHub, Forgejo/Gitea, GitLab…).
-- **How**: use the `git` command installed on the system, in keeping with LocalLeaf's approach (no reimplementations), so credentials go through the keychain or credential helper already configured.
+- **How**: use the `git` command installed on the system, in keeping with Underleaf's approach (no reimplementations), so credentials go through the keychain or credential helper already configured.
 - **Conflicts after a pull**: reuse the existing "keep my version / load the version on disk" dialog, or at least open the file with the `<<<<<<<` markers highlighted.
 - **Menu bar**: *File → Commit…*, *File → Pull* / *Push*.
 - **MCP**: `git_status` and `git_commit` tools for agents, with the user's confirmation before any push.
@@ -20,12 +27,12 @@ Save and sync a project with git without opening a terminal.
 
 ## 2. Guided installation of TeX and its packages
 
-Today LocalLeaf needs a TeX distribution that the user installs beforehand, usually from a terminal. A setup dialog would let anyone get a working installation without leaving the app.
+Today Underleaf needs a TeX distribution that the user installs beforehand, usually from a terminal. A setup dialog would let anyone get a working installation without leaving the app.
 
 - **When it appears**: on first launch, or whenever no engine is found (the system check already knows); also available any time from *Settings → Compiler → Manage TeX installation…*.
 - **Choosing a distribution**, with size, install time and a short explanation of each:
-  - **Tectonic** (recommended to get started): about 30 MB, downloads the packages a document needs on its own, no administrator rights. LocalLeaf can download the official binary into its own data folder;
-  - **TeX Live / MacTeX (full)**: everything Overleaf has, around 5–8 GB; LocalLeaf downloads the official installer and runs it (the OS asks for the administrator password);
+  - **Tectonic** (recommended to get started): about 30 MB, downloads the packages a document needs on its own, no administrator rights. Underleaf can download the official binary into its own data folder;
+  - **TeX Live / MacTeX (full)**: everything Overleaf has, around 5–8 GB; Underleaf downloads the official installer and runs it (the OS asks for the administrator password);
   - **A minimal TeX Live** (BasicTeX on macOS, `scheme-basic` elsewhere) plus only the packages the open project needs;
   - on Windows, **MiKTeX** or TeX Live (via `winget` or the official installer); on Linux, the distribution's packages (`apt`, `dnf`, `pacman`, through a graphical authentication prompt such as `pkexec`).
 - **Progress and outcome**: a progress bar with the current step, the option to cancel, and at the end the same engine check *Settings → Compiler* shows today, followed by a test compilation.
@@ -46,7 +53,7 @@ When a compilation fails with `! LaTeX Error: File 'xyz.sty' not found`, offer t
   - a system-wide TeX Live (MacTeX) needs administrator rights: ask for them with the OS's native prompt and show progress;
   - alternatively install into the user's own tree with `tlmgr --usermode` (no password; initialised once with `tlmgr init-usertree`).
 - **Interface**: an **"Install package xyz"** button in the error card, which opens the package manager of item 2 on that package, then recompiles automatically.
-- The same for **missing fonts** (today LocalLeaf only suggests a `brew install --cask font-…` command): one-click installation.
+- The same for **missing fonts** (today Underleaf only suggests a `brew install --cask font-…` command): one-click installation.
 - Possibly a check when a project opens: list the `\usepackage`s that are not installed (`kpsewhich xyz.sty`) before compiling.
 
 ## More Overleaf parity
