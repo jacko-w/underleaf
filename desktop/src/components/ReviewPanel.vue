@@ -143,7 +143,7 @@ async function jump(item: ReviewItem) {
 </script>
 
 <template>
-  <aside aria-label="Overleaf review" class="flex w-[clamp(300px,26vw,410px)] shrink-0 flex-col border-l border-divider bg-toolbar text-[13px] text-surface-fg">
+  <aside aria-label="Overleaf review" class="flex w-[clamp(300px,26vw,410px)] shrink-0 flex-col border-r border-divider bg-toolbar text-[13px] text-surface-fg">
     <header class="flex h-9 shrink-0 items-center gap-1 border-b border-divider px-3">
       <h2 class="flex-1 font-semibold">Overleaf review</h2>
       <button class="tool" title="Refresh reviews" aria-label="Refresh reviews" :disabled="busy" @click="refresh()">
