@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import SyncDialog from "./SyncDialog.vue";
 import VersionHistory from "./VersionHistory.vue";
 import { ipc } from "../lib/ipc";
 import { notify, closeProject, diagnostics, renameProject, state, toggleOutline } from "../lib/store";
@@ -138,6 +139,8 @@ function toggleLogs() {
       :aria-pressed="state.ui.showReview"
       @click="state.ui.showReview = !state.ui.showReview"
     />
+    <ToolbarButton v-if="state.info?.overleafName" icon="sync" label="Sync" @click="state.ui.syncOpen = true" />
+    <SyncDialog v-if="state.ui.syncOpen && state.info" :key="state.info.root" @close="state.ui.syncOpen = false" />
     <ToolbarButton icon="history" label="Version history" @click="historyOpen = true" />
     <VersionHistory v-if="historyOpen" @close="historyOpen = false" />
     <ToolbarButton icon="toc" label="Outline" :active="!state.ui.showReview && state.ui.showOutline" @click="toggleOutline" />

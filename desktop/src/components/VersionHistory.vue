@@ -119,7 +119,7 @@ onMounted(() => load());
           <span class="block font-semibold">{{ new Date(v.created).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) }}</span>
           <span class="tabular-nums">{{ new Date(v.created).toLocaleTimeString() }}</span>
           <span v-if="v.beforeRestore" class="block text-xs">Before restore</span>
-          <span v-if="v.pulled" class="block text-xs">Overleaf download</span>
+          <span v-if="v.pulled" class="block text-xs">Verified Overleaf copy</span>
         </button>
       </aside>
       <section ref="section" :key="selected?.created" class="min-w-0 flex-1 space-y-4 overflow-y-auto p-5">

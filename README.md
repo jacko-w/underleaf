@@ -21,7 +21,7 @@ Native Rust + Tauri, compiles with the TeX engines already on your computer, and
 
 ## Why LocalLeaf
 
-- **Your files stay yours.** A project is a plain folder on disk. No account, no upload, no sync service: works offline, on a plane, under NDA.
+- **Your files stay yours.** A project is a plain folder on disk. Editing, autosave and compilation work offline. Sending document edits to Overleaf requires explicit confirmation.
 - **The familiar workflow.** File tree, outline, code editor, PDF preview, green *Recompile* button, clickable logs: if you know Overleaf, you already know LocalLeaf.
 - **Real TeX, not a reimplementation.** LocalLeaf drives `pdflatex`, `xelatex`, `lualatex` or `tectonic` from your own installation, runs `bibtex`/`biber` and reruns LaTeX like `latexmk`, so documents compile the same way they do on Overleaf.
 - **Agent-ready.** The app (and the standalone `texcraft-core` CLI) speaks the [Model Context Protocol](https://modelcontextprotocol.io): an AI agent can compile, read and edit the project you have open, and you watch the changes arrive live.
@@ -92,6 +92,7 @@ SyncTeX navigation uses the `synctex` command that ships with TeX Live and MiKTe
 3. Press **Recompile** (<kbd>⌘↵</kbd>, or <kbd>Ctrl+Enter</kbd> on Windows/Linux). Build output goes to a hidden `.texcraft/build/` folder inside the project, so your sources stay clean (add `.texcraft/` to your `.gitignore`).
 4. Click an error in **Logs** to jump to it; use the SyncTeX arrows to move between code and PDF.
 5. Open **Version history** to compare changes, read saved comments and restore an earlier version. [Local recovery and offline review](docs/backups.md) explains what stays on disk.
+6. In a linked project, use **Sync** (<kbd>⇧⌘S</kbd>) to [compare and sync text with Overleaf](docs/sync.md). Download PDF now uses <kbd>⇧⌘D</kbd>.
 
 The main document is detected automatically (`main.tex`, or the first root file with `\documentclass`); change it with *Project → Set Current File as Main Document* or in *Settings → Compiler*. These per-project choices are saved in `.texcraft/settings.json`, where the MCP server reads them too. The full shortcut list is in *Help → Keyboard Shortcuts*.
 
@@ -183,7 +184,7 @@ Planned work, including git versioning in the interface, a guided installer for 
 
 ## Limitations
 
-LocalLeaf is a single-user, local editor. It does not have Overleaf's real-time collaboration, track changes, comments, project history or rich-text (visual) editor. Use git for history and sharing. Windows and Linux builds are produced by CI and have had less hands-on testing than macOS; please [open an issue](https://github.com/leoaliperti/LocalLeaf/issues) if something doesn't work.
+Underleaf edits local files. Overleaf integration uses [olcli](https://github.com/aloth/olcli) for explicit sync and review. Live co-editing and rich-text editing are unavailable. Binary files and deletions require separate handling.
 
 ## Contributing
 

@@ -155,9 +155,14 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         .separator()
         .item(&b.item("file.save", "Save", Some("CmdOrCtrl+S"))?)
         .item(&b.item(
+            "file.sync",
+            "Sync with Overleaf…",
+            Some("CmdOrCtrl+Shift+S"),
+        )?)
+        .item(&b.item(
             "file.download_pdf",
             "Download PDF…",
-            Some("CmdOrCtrl+Shift+S"),
+            Some("CmdOrCtrl+Shift+D"),
         )?)
         .item(&b.item(
             "file.reveal",
@@ -322,6 +327,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
 #[serde(rename_all = "camelCase")]
 pub struct MenuSync {
     project_open: bool,
+    linked: bool,
     has_pdf: bool,
     auto_compile: bool,
     draft: bool,
@@ -349,6 +355,9 @@ pub fn update_menu_state(menu: tauri::State<'_, MenuState>, sync: MenuSync) -> C
         }
     };
 
+    if let Some(item) = handles.items.get("file.sync") {
+        let _ = item.set_enabled(sync.linked);
+    }
     for id in PROJECT_ITEMS {
         if let Some(i) = handles.items.get(*id) {
             let _ = i.set_enabled(sync.project_open && (!PDF_ITEMS.contains(id) || sync.has_pdf));

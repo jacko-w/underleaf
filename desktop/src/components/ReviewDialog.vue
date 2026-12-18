@@ -66,7 +66,7 @@ async function submit() {
       </p>
       <p v-else class="text-surface-muted">Visible to collaborators on Overleaf. Local edits stay on this Mac.</p>
       <div v-if="error" role="alert" class="rounded bg-warning-light p-3">
-        <span v-if="error.kind === 'selectionMismatch'">The selected text doesn’t match Overleaf at this position. Nothing was posted.</span>
+        <span v-if="error.kind === 'selectionMismatch'">The selection differs from Overleaf. Sync your edits, then select the passage again. Nothing was posted.</span>
         <span v-else-if="error.kind === 'signInRequired'">Your session expired. Sign in, then confirm again.</span>
         <span v-else-if="error.kind === 'unlinked' || error.kind === 'noProject'">The project link changed. Reopen the review panel.</span>
         <span v-else>Couldn’t confirm the update. Check Overleaf before trying again.</span>

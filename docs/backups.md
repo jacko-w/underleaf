@@ -10,7 +10,7 @@ Restoring leaves the Overleaf link, online project and latest cached review alon
 
 ## What gets saved
 
-The app checks saved files on open and every five minutes while a project is open. **Save version now** saves pending edits first. It keeps the latest 20 changed versions plus the most recent Overleaf download made with this feature. Each version is a complete copy of the included files, so large figures can take up space. Hidden entries, symlinks, build directories, dependency folders and common key and credential files are skipped. Keep secrets outside your project.
+The app checks saved files on open and every five minutes while a project is open. **Save version now** saves pending edits first. It keeps the latest 20 changed versions plus the most recent verified Overleaf download or full sync. Each version is a complete copy of the included files, so large figures can take up space. Hidden entries, symlinks, build directories, dependency folders and common key and credential files are skipped. Keep secrets outside your project.
 
 ## Recovery without the app
 

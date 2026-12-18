@@ -119,6 +119,9 @@ async function handle(id: string) {
       if (recentlyRan("save")) return;
       await save();
       return compile();
+    case "file.sync":
+      if (state.info?.overleafName && !document.querySelector('[role="dialog"]')) state.ui.syncOpen = true;
+      return;
     case "file.download_pdf":
       return downloadPdf();
     case "file.reveal":
@@ -191,6 +194,7 @@ export async function installMenuBar() {
   watch(
     () => ({
       projectOpen: !!state.info,
+      linked: !!state.info?.overleafName,
       hasPdf: !!state.pdfData,
       autoCompile: state.autoCompile,
       draft: state.draft,

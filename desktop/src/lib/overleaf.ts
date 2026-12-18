@@ -63,6 +63,7 @@ export type ReviewAction =
   | { kind: "resolve" | "reopen" | "accept" | "reject"; id: string };
 
 export type OverleafError =
+  | { kind: "syncInterrupted"; completed: number; reason: OverleafError }
   | { kind: "setup" | "folder"; message: string }
   | { kind: "signInRequired" | "noProject" | "unlinked" | "timeout" | "selectionMismatch" }
   | { kind: "failed"; command: string; code: number | null }
@@ -72,7 +73,7 @@ export const overleaf = {
   status: () => invoke<AuthStatus>("overleaf_status"),
   signIn: () => invoke<AuthStatus>("overleaf_sign_in"),
   projects: () => invoke<OverleafProject[]>("overleaf_projects"),
-  checkout: (root: string, project: OverleafProject, action: "pull" | "link") =>
+  checkout: (root: string, project: Pick<OverleafProject, "id" | "name">, action: "pull" | "link") =>
     invoke<void>("overleaf_checkout", { root, link: { projectId: project.id, projectName: project.name }, action }),
   applyReview: (projectId: string, action: ReviewAction) =>
     invoke<void>("overleaf_review_action", { projectId, action }),

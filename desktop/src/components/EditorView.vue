@@ -47,7 +47,10 @@ const canSync = computed(() => state.synctexAvailable && !!state.pdfData);
 // Global shortcuts (also when the focus is in the PDF or the file tree).
 function onKey(e: KeyboardEvent) {
   const mod = e.metaKey || e.ctrlKey;
-  if (mod && e.key === "Enter") {
+  if (mod && e.shiftKey && e.key.toLowerCase() === "s" && state.info?.overleafName) {
+    e.preventDefault();
+    if (!document.querySelector('[role="dialog"]')) state.ui.syncOpen = true;
+  } else if (mod && e.key === "Enter") {
     e.preventDefault();
     void compile();
   } else if (mod && e.key.toLowerCase() === "s") {
