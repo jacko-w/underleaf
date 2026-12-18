@@ -298,3 +298,11 @@ missing or expired session.
 Example:
   olcli auth status --json > /dev/null || olcli auth --browser
   olcli pull "Paper"; case $? in 4) echo "sign in again";; esac
+Usage: olcli pull [options] [project] [dir]
+
+Download project files to local directory
+
+Options:
+  --force             Overwrite local files even if newer
+  --cookie <session>  Session cookie override
+  -h, --help          display help for command

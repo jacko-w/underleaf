@@ -6,7 +6,7 @@ use crate::{err, AppState, CmdResult};
 use tauri::State;
 
 /// Canonicalizes a project folder and refuses paths that must never be renamed/moved/trashed.
-fn checked_project_dir(state: &AppState, root: &str) -> CmdResult<PathBuf> {
+pub(crate) fn checked_project_dir(state: &AppState, root: &str) -> CmdResult<PathBuf> {
     checked_dir(state.open_root().as_deref(), root)
 }
 

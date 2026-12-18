@@ -1,4 +1,5 @@
 //! Fixed olcli commands. Authentication and session storage belong to olcli.
+pub(crate) mod checkout;
 use crate::AppState;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::env;
@@ -11,6 +12,9 @@ use tokio::time::timeout;
 #[derive(Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum BridgeError {
+    Folder {
+        message: &'static str,
+    },
     Setup {
         message: &'static str,
     },
@@ -160,7 +164,11 @@ fn check_exit(args: &[&str], code: Option<i32>) -> Result<()> {
         Some(0) => Ok(()),
         Some(4) => Err(BridgeError::SignInRequired),
         _ => Err(BridgeError::Failed {
-            command: args.join(" "),
+            command: if args.first() == Some(&"pull") {
+                "pull".into()
+            } else {
+                args.join(" ")
+            },
             code,
         }),
     }

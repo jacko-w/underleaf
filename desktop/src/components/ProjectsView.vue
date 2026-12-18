@@ -19,8 +19,10 @@ import Icon from "./Icon.vue";
 import Logo from "./Logo.vue";
 import MenuItem from "./MenuItem.vue";
 import PromptModal from "./PromptModal.vue";
+import OverleafModal from "./OverleafModal.vue";
 
 const search = ref("");
+const showOverleaf = ref(false);
 const naming = ref(false);
 const renaming = ref<RecentProject | null>(null);
 const trashing = ref<RecentProject | null>(null);
@@ -107,12 +109,15 @@ function shortPath(root: string) {
           <MenuItem icon="note_add" @select="naming = true">Blank project</MenuItem>
           <MenuItem icon="folder_open" @select="openFolder()">Open existing folder…</MenuItem>
         </Dropdown>
+        <button class="rounded-full border border-divider px-4 py-2 text-[14px] font-semibold hover:bg-sidebar-selected" @click="showOverleaf = true">
+          Open from Overleaf…
+        </button>
         <nav class="mt-2 flex flex-col">
           <span class="rounded bg-sidebar-selected px-3 py-2 text-[14px] font-semibold text-sidebar-selected-fg">All projects</span>
         </nav>
         <div class="flex-1" />
         <p class="text-[11.5px] leading-relaxed text-sidebar-muted">
-          Projects are plain folders on your disk. Nothing leaves this machine; compilation uses your local TeX installation.
+          Editing, saving and compilation happen on your Mac. Changes stay local.
         </p>
       </aside>
 
@@ -207,6 +212,7 @@ function shortPath(root: string) {
       @close="trashing = null"
       @confirm="confirmTrash"
     />
+    <OverleafModal v-if="showOverleaf" @close="showOverleaf = false" />
     <PromptModal v-if="naming" title="New project" label="Project name" confirm-label="Choose location…" @close="naming = false" @confirm="createBlank" />
   </div>
 </template>
