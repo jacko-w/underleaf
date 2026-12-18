@@ -108,6 +108,7 @@ export const state = reactive({
   ui: {
     showLogs: false,
     showOutline: true,
+    showReview: false,
     sidebarCollapsed: false,
     /** "New file"/"New folder" prompts, opened from the file tree or the menu bar. */
     fileModal: null as null | "file" | "folder",
@@ -131,7 +132,7 @@ export type EditorCommand = "find" | "replace" | "gotoLine" | "comment" | "bold"
 
 export const editorBridge: {
   setContent?: (text: string) => void;
-  goto?: (line: number, column?: number) => void;
+  goto?: (line: number, column?: number, length?: number) => void;
   focus?: () => void;
   /** Runs an editor command (menu bar). */
   command?: (cmd: EditorCommand) => void;
@@ -204,3 +205,8 @@ export function ancestors(path: string): string[] {
   return parts.map((_, i) => parts.slice(0, i + 1).join("/"));
 }
 
+export function toggleOutline() {
+  state.ui.showOutline = state.ui.showReview || !state.ui.showOutline;
+  state.ui.showReview = false;
+  if (state.ui.showOutline) state.ui.sidebarCollapsed = false;
+}

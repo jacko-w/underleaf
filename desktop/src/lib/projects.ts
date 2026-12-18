@@ -215,6 +215,7 @@ function resetProjectState() {
     conflict: null,
   });
   state.ui.showLogs = false;
+  state.ui.showReview = false;
 }
 
 export async function closeProject() {
