@@ -56,6 +56,10 @@ const handlers = {
     tree: tree(),
     mcpCommand: ["/Applications/LocalLeaf.app/Contents/MacOS/localleaf", "--mcp", "--root", displayRoot],
   }),
+  local_backups: () => [
+    { created: 1783501200000, reviewed: 1783500700000, files: ["chapters/method.tex", "figures/leaf.png", "main.tex", "refs.bib"] },
+    { created: 1783491000000, reviewed: null, files: ["main.tex"], pulled: true },
+  ],
   get_tree: () => tree().filter((n) => !deleted.has(n.path)),
   import_files: ({ targetDir, sources, overwrite }) => {
     imports.push({ targetDir, names: sources.map((s) => path.basename(s.path)), overwrite });
@@ -162,9 +166,13 @@ await page.addInitScript(() => {
         listeners.push({ event: args.event, handler: args.handler });
         return next++;
       }
+      if (cmd === "cached_review") return window.__cached ?? null;
       if (cmd === "overleaf_review") {
+        if (window.__offline) throw { kind: "timeout" };
         const thread = { threadId: "thread", path: "main.tex", line: 13, selectedText: "world", resolved: false, messages: [] };
-        return { projectId: "sample", comments: [thread], changes: [] };
+        thread.messages.push({ id: "note", content: "Could we define this term?", user: { name: "Sam" } });
+        window.__cached = { projectId: "sample", comments: [thread], changes: [], refreshed: 1783500700000 };
+        return window.__cached;
       }
       if (cmd === "overleaf_review_action") {
         window.__actions.push(args.action);
@@ -278,6 +286,25 @@ const reply = await page.evaluate(() => window.__actions[2]);
 if (reply.id !== "thread" || reply.body !== "Sample reply") throw new Error("reply draft lost");
 await page.getByTitle("Close review").click();
 console.log("ok  comment selection, cancellation and reply after sign-in");
+
+await page.evaluate(() => { window.__offline = true; });
+await page.getByTitle("Review", { exact: true }).click();
+await page.getByText("Read-only · Last refreshed", { exact: false }).waitFor();
+await page.getByText("Could we define this term?").waitFor();
+if (await page.getByRole("button", { name: "Reply", exact: true }).isEnabled()) throw new Error("offline reply enabled");
+await page.getByText("Updated on Overleaf").first().waitFor({ state: "hidden" });
+await shot("cached-review");
+await page.evaluate(() => { window.__offline = false; });
+await page.getByTitle("Refresh reviews").click();
+await page.getByText("Read-only · Last refreshed", { exact: false }).waitFor({ state: "hidden" });
+await page.getByTitle("Close review").click();
+await page.getByTitle("Backups", { exact: true }).click();
+await dialog.getByText("figures/leaf.png").waitFor();
+await shot("local-backups");
+await dialog.getByLabel("Backup version").selectOption({ index: 1 });
+await dialog.getByText("No review saved with this version.").waitFor();
+await confirm("Close");
+console.log("ok  read-only cached review, refresh and version browsing");
 
 // Our own autosave echoed by the file watcher must not look like an external edit.
 await newLine("autosaved text");

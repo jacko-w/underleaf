@@ -44,6 +44,11 @@ describe("review navigation", () => {
     expect(reviewTarget({ ...thread, context: null, column: 1 }, "Intro\nThe sky is blue.")).toBeNull();
   });
 
+  it("requires an unambiguous line for cached review even at the old coordinates", () => {
+    expect(reviewTarget(thread, "Intro\nThe sky is blue.\nThe sky is blue.", true)).toBeNull();
+    expect(reviewTarget(thread, "Title\nIntro\nThe sky is blue.", true)?.line).toBe(3);
+  });
+
   it("places the cursor at a verified deletion point without selecting nearby words", () => {
     const deletion = { ...change, kind: "delete" as const, text: "bright " };
     expect(reviewTarget(deletion, "Intro\nThe sky is blue.")).toEqual({ line: 2, column: 5, length: 0 });

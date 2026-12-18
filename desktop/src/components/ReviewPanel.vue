@@ -10,10 +10,12 @@ defineEmits<{ close: [] }>();
 
 const review = ref<Review>();
 const busy = ref(false);
+const cached = ref(false);
+const unplaced = ref(new Set<string>());
 const error = ref<OverleafError>();
 const active = ref("");
 const pending = ref<{ action: ReviewAction; quote: string; change?: "insert" | "delete" }>();
-const canAct = computed(() => !busy.value && !error.value && !!review.value);
+const canAct = computed(() => !busy.value && !error.value && !cached.value && !!review.value);
 const tabs = ["Open", "Resolved", "Changes"] as const;
 const tab = ref<(typeof tabs)[number]>("Open");
 const groups = computed(() => ({
@@ -46,11 +48,21 @@ async function refresh(signIn = false) {
   if (busy.value) return;
   busy.value = true;
   try {
+    if (!review.value) {
+      const saved = await overleaf.cachedReview().catch(() => null);
+      if (saved) {
+        review.value = saved;
+        cached.value = true;
+      }
+    }
     if (signIn) await overleaf.signIn();
     if (closed) return;
     review.value = await overleaf.review();
+    cached.value = false;
+    unplaced.value.clear();
     error.value = undefined;
   } catch (reason) {
+    cached.value = !!review.value;
     error.value = reason as OverleafError;
   } finally {
     busy.value = false;
@@ -119,6 +131,7 @@ async function jump(item: ReviewItem) {
   const path = item.path;
   const node = findNode(path);
   if (!node || node.isDir || fileKind(path) !== "text") {
+    unplaced.value.add(itemKey(item));
     notify("This file isn’t available in the local project.");
     return;
   }
@@ -128,13 +141,15 @@ async function jump(item: ReviewItem) {
     await openFile(path);
   }
   if (closed || state.openPath !== path) return;
-  const target = reviewTarget(item, state.content);
+  const target = reviewTarget(item, state.content, cached.value);
   if (!target) {
+    unplaced.value.add(itemKey(item));
     notify("Couldn’t match this passage in the local copy. The text may have changed.");
     return;
   }
   for (const dir of ancestors(path)) state.expanded[dir] = true;
   if (state.ui.layout === "pdf") state.ui.layout = "split";
+  unplaced.value.delete(itemKey(item));
   active.value = itemKey(item);
   await nextTick();
   editorBridge.goto?.(target.line, target.column, target.length);
@@ -157,8 +172,11 @@ async function jump(item: ReviewItem) {
       {{ problem }}
       <button v-if="error.kind === 'signInRequired'" class="rounded-full bg-accent px-2 py-1 font-semibold text-white" :disabled="busy" @click="refresh(true)">Sign in</button>
       <button v-if="error.kind === 'invalidResponse'" class="block font-semibold underline" @click="copyReport">Copy diagnostic report</button>
-      <p v-if="review" class="mt-1">Showing the last successful refresh.</p>
     </div>
+    <p v-if="review && cached" role="status" class="border-b border-divider p-3 text-surface-muted">
+      Read-only · Last refreshed {{ new Date(review.refreshed).toLocaleString() }}
+    </p>
+    <p v-if="review?.cacheFailed" role="alert" class="p-3 text-danger">Couldn’t save this review for offline use.</p>
     <button v-if="review" class="mx-3 my-2 flex items-center justify-center gap-2 rounded-full bg-accent py-1.5 font-semibold text-white hover:bg-accent-hover disabled:opacity-50" :disabled="!canAct" @click="newComment">
       <Icon name="add_comment" :size="16" /> Comment on selection
     </button>
@@ -188,7 +206,8 @@ async function jump(item: ReviewItem) {
           <span class="flex items-center gap-1 text-[12px] text-surface-muted hover:underline">
             <Icon name="description" :size="15" />
             <span class="truncate">{{ item.path }}</span>
-            <span class="shrink-0">· Line {{ item.line }}</span>
+            <span v-if="unplaced.has(itemKey(item))" class="shrink-0">· Unplaced</span>
+            <span v-else class="shrink-0">· Line {{ item.line }}</span>
             <Icon name="arrow_forward" :size="16" class="ml-auto" />
           </span>
           <template v-if="'messages' in item">

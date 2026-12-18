@@ -21,3 +21,5 @@ notify = "8"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 trash = "5"
+sha2 = "0.10"
+walkdir = "2"

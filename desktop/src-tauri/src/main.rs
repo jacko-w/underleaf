@@ -7,6 +7,7 @@
 //! can drive the very project that is open in the editor. Edits the agent makes are
 //! picked up by the file watcher and pushed to the UI as events.
 
+mod backups;
 mod menu;
 mod overleaf_bridge;
 mod projects;
@@ -672,6 +673,9 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            backups::local_backups,
+            backups::restore_backup,
+            backups::cached_review,
             overleaf_bridge::overleaf_status,
             overleaf_bridge::overleaf_sign_in,
             overleaf_bridge::overleaf_projects,

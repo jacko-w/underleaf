@@ -59,10 +59,22 @@ pub(crate) struct Project {
 
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct Review {
-    #[serde(skip_deserializing, rename = "projectId")]
+    #[serde(default, rename = "projectId")]
     project_id: String,
+    #[serde(default)]
+    pub(crate) refreshed: u64,
+    #[serde(skip_deserializing, rename = "cacheFailed")]
+    cache_failed: bool,
     comments: Vec<Comment>,
     changes: Vec<Change>,
+}
+
+impl Review {
+    pub(crate) fn content_digest(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let data = serde_json::to_vec(&(&self.comments, &self.changes)).unwrap();
+        format!("{:x}", Sha256::digest(data))
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -98,7 +110,15 @@ struct Comment {
 }
 
 #[derive(Debug, Deserialize, Serialize)]
+#[serde(untagged)]
+enum Timestamp {
+    Text(String),
+    Number(f64),
+}
+
+#[derive(Debug, Deserialize, Serialize)]
 struct Message {
+    timestamp: Option<Timestamp>,
     id: String,
     content: String,
     user: Option<Author>,
@@ -113,6 +133,7 @@ struct Author {
 
 #[derive(Debug, Deserialize, Serialize)]
 struct Change {
+    timestamp: Option<String>,
     id: String,
     #[serde(flatten)]
     location: Location,
@@ -268,11 +289,21 @@ pub(crate) async fn overleaf_projects() -> Result<Vec<Project>> {
 }
 
 #[tauri::command]
-pub(crate) async fn overleaf_review(state: tauri::State<'_, AppState>) -> Result<Review> {
+pub(crate) async fn overleaf_review(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<Review> {
     let root = state.open_root().ok_or(BridgeError::NoProject)?;
     let project_id = checkout::linked_id(&root)?;
     let mut review: Review = read_json(REVIEW, Some(&root)).await?;
+    if checkout::linked_id(&root)? != project_id {
+        return Err(BridgeError::Unlinked);
+    }
     review.project_id = project_id;
+    review.refreshed = crate::backups::now();
+    review.cache_failed = crate::backups::History::open(&app, &root)
+        .and_then(|history| history.cache(&review))
+        .is_err();
     Ok(review)
 }
 

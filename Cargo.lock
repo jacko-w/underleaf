@@ -1783,6 +1783,7 @@ dependencies = [
  "notify",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
@@ -1791,6 +1792,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "trash",
+ "walkdir",
 ]
 
 [[package]]

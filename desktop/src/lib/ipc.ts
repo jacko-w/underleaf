@@ -79,7 +79,16 @@ export interface PdfLocation {
   height: number;
 }
 
+export interface Backup {
+  created: number;
+  reviewed: number | null;
+  files: string[];
+  pulled: boolean;
+}
+
 export const ipc = {
+  backups: (capture: boolean) => invoke<Backup[]>("local_backups", { capture }),
+  restoreBackup: (id: number, parent: string) => invoke<string>("restore_backup", { id, parent }),
   openProject: (path: string) => invoke<ProjectInfo>("open_project", { path }),
   createProject: (parent: string, name: string) => invoke<ProjectInfo>("create_project", { parent, name }),
   closeProject: () => invoke<void>("close_project"),
