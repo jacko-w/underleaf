@@ -674,7 +674,9 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             backups::local_backups,
-            backups::restore_backup,
+            backups::export_backup,
+            backups::history::preview_version,
+            backups::history::restore_version,
             backups::cached_review,
             overleaf_bridge::overleaf_status,
             overleaf_bridge::overleaf_sign_in,

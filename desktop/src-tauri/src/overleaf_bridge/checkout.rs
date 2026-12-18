@@ -136,7 +136,7 @@ pub(crate) async fn overleaf_checkout(
             pull(&root, &link.project_id).await?;
             tokio::task::spawn_blocking(move || crate::backups::History::open(&app, &root)?.capture(true))
                 .await.map_err(|_| FOLDER_ERROR)?.map_err(|_| BridgeError::Folder {
-                    message: "Project downloaded, but the initial backup failed. Open the local folder and retry in Backups.",
+                    message: "Project downloaded, but the initial backup failed. Open the local folder and retry in Version history.",
                 })
         }
         Action::Link => link_existing(&root, &link),

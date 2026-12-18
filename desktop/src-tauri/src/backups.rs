@@ -1,4 +1,6 @@
 //! Private, readable snapshots. Only published numeric directories are versions.
+pub(crate) mod history;
+
 use crate::overleaf_bridge::{checkout, Review};
 use crate::{err, AppState, CmdResult};
 use anyhow::{ensure, Result};
@@ -31,6 +33,8 @@ pub(crate) struct Version {
     digest: String,
     review_digest: Option<String>,
     pulled: bool,
+    #[serde(default)]
+    before_restore: bool,
 }
 
 pub(crate) struct History {
@@ -107,13 +111,22 @@ impl History {
 
     pub(crate) fn capture(&self, pulled: bool) -> Result<()> {
         let _lock = WRITER.lock().unwrap();
+        self.save_version(pulled, None)
+    }
+
+    fn save_version(&self, pulled: bool, before_restore: Option<&str>) -> Result<()> {
         let versions = self.versions()?;
         let review = self.review().unwrap_or_default();
         let reviewed = review.as_ref().map(|r| r.refreshed);
         // A focus refresh alone shouldn't displace an older manuscript.
         let review_digest = review.as_ref().map(Review::content_digest);
         let (files, digest) = contents(&self.root)?;
-        if !pulled
+        if let Some(expected) = before_restore {
+            ensure!(
+                digest == expected,
+                "Your files changed. Reopen version history to compare again."
+            );
+        } else if !pulled
             && versions
                 .first()
                 .is_some_and(|v| v.digest == digest && v.review_digest == review_digest)
@@ -128,6 +141,7 @@ impl History {
             files,
             digest,
             pulled,
+            before_restore: before_restore.is_some(),
         };
         let stage = self.dir.join(".pending");
         if stage.try_exists()? {
@@ -159,31 +173,20 @@ impl History {
         Ok(())
     }
 
-    fn restore(&self, id: u64, parent: &Path) -> Result<PathBuf> {
+    fn export(&self, id: u64, parent: &Path) -> Result<PathBuf> {
         let _lock = WRITER.lock().unwrap();
         let parent = parent.canonicalize()?;
         ensure!(
             !parent.starts_with(&self.root) && !parent.starts_with(self.dir.parent().unwrap()),
             "Choose a folder outside the project and backup storage."
         );
-        let version = self
-            .versions()?
-            .into_iter()
-            .find(|v| v.created == id)
-            .ok_or_else(|| anyhow::anyhow!("Backup no longer available."))?;
+        let version = self.version(id)?;
         let source = self.dir.join(id.to_string());
         let dest = parent.join(format!("Recovered-{id}"));
         fs::create_dir(&dest)?;
         let result = (|| -> Result<()> {
             copy_project(&source.join("project"), &dest, &version)?;
-            if version.reviewed.is_some() {
-                let review: Review =
-                    serde_json::from_slice(&fs::read(source.join("review.json"))?)?;
-                ensure!(
-                    Some(review.content_digest()) == version.review_digest
-                        && Some(review.refreshed) == version.reviewed,
-                    "Review history is damaged."
-                );
+            if let Some(review) = self.saved_review(&version)? {
                 fs::write(
                     dest.join("review.json"),
                     serde_json::to_vec_pretty(&review)?,
@@ -257,7 +260,7 @@ fn copy_project(root: &Path, dest: &Path, version: &Version) -> Result<()> {
         fs::copy(from, to)?;
     }
     ensure!(
-        contents(&project)?.1 == version.digest,
+        contents(&project)? == (version.files.clone(), version.digest.clone()),
         "Files changed during backup or recovery. Try again."
     );
     Ok(())
@@ -294,14 +297,14 @@ pub(crate) async fn local_backups(
 }
 
 #[tauri::command]
-pub(crate) async fn restore_backup(
+pub(crate) async fn export_backup(
     app: AppHandle,
     state: State<'_, AppState>,
     id: u64,
     parent: PathBuf,
 ) -> CmdResult<PathBuf> {
     let history = current(&app, &state)?;
-    tokio::task::spawn_blocking(move || history.restore(id, &parent).map_err(err))
+    tokio::task::spawn_blocking(move || history.export(id, &parent).map_err(err))
         .await
         .map_err(err)?
 }
@@ -310,7 +313,7 @@ pub(crate) async fn restore_backup(
 mod tests {
     use super::*;
 
-    fn sample(name: &str) -> (PathBuf, History) {
+    pub(super) fn sample(name: &str) -> (PathBuf, History) {
         let temp =
             std::env::temp_dir().join(format!("underleaf-{name}-{}-{}", std::process::id(), now()));
         let root = temp.join("paper");
@@ -354,9 +357,9 @@ mod tests {
         assert!(local.review().unwrap().is_none());
         let old = &reopened.versions().unwrap()[0];
         assert_eq!(old.files.len(), 3);
-        assert!(reopened.restore(old.created, root).is_err());
-        let restored = reopened.restore(old.created, &temp).unwrap();
-        assert!(reopened.restore(old.created, &temp).is_err());
+        assert!(reopened.export(old.created, root).is_err());
+        let restored = reopened.export(old.created, &temp).unwrap();
+        assert!(reopened.export(old.created, &temp).is_err());
         let project = restored.join("project");
         assert_eq!(fs::read(project.join("figures/data")).unwrap(), [0, 255]);
         assert_eq!(fs::read(project.join("main.tex")).unwrap(), b"first");
@@ -388,8 +391,8 @@ mod tests {
             "damaged",
         )
         .unwrap();
-        assert!(history.restore(latest, &temp).is_err());
-        assert!(history.restore(versions[1].created, &temp).is_ok());
+        assert!(history.export(latest, &temp).is_err());
+        assert!(history.export(versions[1].created, &temp).is_ok());
         fs::remove_dir_all(temp).unwrap();
     }
 
@@ -409,7 +412,7 @@ mod tests {
             fs::copy(fixture.join(file), dest)?;
         }
         history.capture(false)?;
-        let recovered = history.restore(history.versions()?[0].created, &temp)?;
+        let recovered = history.export(history.versions()?[0].created, &temp)?;
         let project = recovered.join("project");
         let output = std::process::Command::new("pdflatex")
             .args([

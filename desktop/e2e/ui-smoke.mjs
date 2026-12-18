@@ -46,6 +46,7 @@ const written = new Map();
 let lastMenuSync = null;
 const errors = [];
 
+let restored = false;
 const handlers = {
   initial_project: () => (process.env.NO_PROJECT ? null : root),
   open_project: () => ({
@@ -60,6 +61,24 @@ const handlers = {
     { created: 1783501200000, reviewed: 1783500700000, files: ["chapters/method.tex", "figures/leaf.png", "main.tex", "refs.bib"] },
     { created: 1783491000000, reviewed: null, files: ["main.tex"], pulled: true },
   ],
+  preview_version: ({ id }) => ({
+    digest: "working-copy",
+    files: [
+      { path: "main.tex", action: "Replace", current: "Introduction\nWe measured the effect in all regions.\n", saved: "Introduction\nWe measured the effect in three regions.\n" },
+      { path: "figures/leaf.png", action: "Unchanged", saved: null, current: null },
+      { path: "notes.tex", action: "Remove", current: "Notes", saved: "" },
+    ],
+    review: id === 1783501200000 ? {
+      refreshed: 1783500700000, changes: [],
+      comments: [{ threadId: "thread", selectedText: "three regions", path: "main.tex", line: 13,
+        messages: [{ id: "comment", user: { name: "Sam" }, content: "Which regions did you include?" }] }],
+    } : null,
+  }),
+  restore_version: ({ id, digest }) => {
+    if (id !== 1783491000000 || digest !== "working-copy") throw new Error("wrong restore request");
+    restored = true;
+    written.set("main.tex", "% Restored sample\n" + fs.readFileSync(path.join(root, "main.tex"), "utf8"));
+  },
   get_tree: () => tree().filter((n) => !deleted.has(n.path)),
   import_files: ({ targetDir, sources, overwrite }) => {
     imports.push({ targetDir, names: sources.map((s) => path.basename(s.path)), overwrite });
@@ -298,13 +317,22 @@ await page.evaluate(() => { window.__offline = false; });
 await page.getByTitle("Refresh reviews").click();
 await page.getByText("Read-only · Last refreshed", { exact: false }).waitFor({ state: "hidden" });
 await page.getByTitle("Close review").click();
-await page.getByTitle("Backups", { exact: true }).click();
-await dialog.getByText("figures/leaf.png").waitFor();
-await shot("local-backups");
-await dialog.getByLabel("Backup version").selectOption({ index: 1 });
+await page.getByTitle("Version history", { exact: true }).click();
+await dialog.getByText("Which regions did you include?", { exact: false }).waitFor();
+await dialog.getByText("We measured the effect in three regions.").waitFor();
+await shot("version-history");
+await dialog.getByText("Overleaf download").click();
 await dialog.getByText("No review saved with this version.").waitFor();
-await confirm("Close");
-console.log("ok  read-only cached review, refresh and version browsing");
+await confirm("Restore this version");
+await dialog.getByText("notes.tex", { exact: false }).waitFor();
+await confirm("Cancel");
+if (restored) throw new Error("cancelled restore wrote files");
+await confirm("Restore this version");
+await confirm("Confirm restore");
+await dialog.waitFor({ state: "hidden" });
+await page.locator(".cm-line:has-text('Restored sample')").waitFor();
+if (!restored || await page.evaluate(() => window.__actions.length !== 3)) throw new Error("restore must be local");
+console.log("ok  cached review, version comparison, cancellation and local restore");
 
 // Our own autosave echoed by the file watcher must not look like an external edit.
 await newLine("autosaved text");
