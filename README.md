@@ -1,30 +1,22 @@
 <div align="center">
 
-<img src="desktop/src-tauri/icons/128x128@2x.png" width="96" alt="LocalLeaf logo" />
+<img src="desktop/src-tauri/icons/128x128@2x.png" width="96" alt="Underleaf logo" />
 
-# LocalLeaf
+# Underleaf
 
-[![M8ven Score](https://m8ven.ai/badge/mcp/leoaliperti-localleaf-1osh5g?v=582651fb0636648644fafd80c115e260)](https://m8ven.ai/mcp/leoaliperti-localleaf-1osh5g?s=readme)
+**A local-first LaTeX editor for macOS with optional Overleaf sync.**
 
-**A local-first LaTeX editor with an Overleaf-style interface.**
-Native Rust + Tauri, compiles with the TeX engines already on your computer, and doubles as an MCP server for AI agents.
+Write, compile and recover earlier versions offline. Review comments and compare changes before sending edits to Overleaf.
 
-[Download](https://github.com/leoaliperti/LocalLeaf/releases/latest) ·
+[Install](#installation) ·
 [Features](#features) ·
 [AI agents (MCP)](docs/MCP.md) ·
 [Build from source](#building-from-source) ·
 [Architecture](docs/ARCHITECTURE.md)
 
-<img src="docs/screenshots/synctex.png" alt="LocalLeaf editor with the PDF preview and a SyncTeX highlight" />
+<img src="docs/screenshots/synctex.png" alt="Underleaf editor with the PDF preview and a SyncTeX highlight" />
 
 </div>
-
-## Why LocalLeaf
-
-- **Your files stay yours.** A project is a plain folder on disk. Editing, autosave and compilation work offline. Sending document edits to Overleaf requires explicit confirmation.
-- **The familiar workflow.** File tree, outline, code editor, PDF preview, green *Recompile* button, clickable logs: if you know Overleaf, you already know LocalLeaf.
-- **Real TeX, not a reimplementation.** LocalLeaf drives `pdflatex`, `xelatex`, `lualatex` or `tectonic` from your own installation, runs `bibtex`/`biber` and reruns LaTeX like `latexmk`, so documents compile the same way they do on Overleaf.
-- **Agent-ready.** The app (and the standalone `texcraft-core` CLI) speaks the [Model Context Protocol](https://modelcontextprotocol.io): an AI agent can compile, read and edit the project you have open, and you watch the changes arrive live.
 
 ## Features
 
@@ -54,24 +46,23 @@ Native Rust + Tauri, compiles with the TeX engines already on your computer, and
 
 ## Installation
 
-Download the package for your system from the [latest release](https://github.com/leoaliperti/LocalLeaf/releases/latest).
+On macOS, install Xcode Command Line Tools, stable [Rust](https://rustup.rs/), [Node.js 22](https://nodejs.org/) and a TeX distribution. Then run
 
-| Platform | Package |
-|---|---|
-| macOS 11+ (Apple Silicon and Intel) | `LocalLeaf_<version>_universal.dmg` |
-| Windows 10/11 x64 | `LocalLeaf_<version>_x64-setup.exe` (or `.msi`) |
-| Linux x64 | `.AppImage`, `.deb` or `.rpm` |
-| Command-line MCP server only | `texcraft-core-<platform>.tar.gz` / `.zip` |
+```sh
+git clone https://github.com/jacko-w/underleaf.git
+cd underleaf
+./scripts/install.sh
+```
 
-> [!NOTE]
-> The builds are not code-signed yet, so the OS will warn you the first time.
-> **macOS:** right-click LocalLeaf in *Applications* → *Open* → *Open* (or run `xattr -dr com.apple.quarantine /Applications/LocalLeaf.app`).
-> **Windows:** in the SmartScreen dialog choose *More info* → *Run anyway*.
-> **Linux AppImage:** `chmod +x LocalLeaf_*.AppImage` before running it.
+The script builds a release for this Mac and signs it locally. It installs in `/Applications` when writable, or `~/Applications` for a standard account. An existing installation in `~/Applications` stays there on updates. Open **Underleaf** in Finder. To update, quit the app, pull the latest changes and rerun the script.
+
+If you used an earlier build, you may need to reopen your project folder and set global preferences again. Existing [version history](docs/backups.md) stays in place. Update any MCP configuration that points to the old executable.
+
+For Overleaf projects, install [olcli](https://github.com/aloth/olcli) separately with `npm install -g @aloth/olcli` and sign in with `olcli auth --browser`. Local projects work without it.
 
 ### You also need a TeX distribution
 
-LocalLeaf does not bundle TeX; it uses the one on your system.
+Underleaf does not bundle TeX; it uses the one on your system.
 
 | System | Recommended |
 |---|---|
@@ -80,7 +71,7 @@ LocalLeaf does not bundle TeX; it uses the one on your system.
 | Linux | `sudo apt install texlive-full` (Debian/Ubuntu) or `sudo dnf install texlive-scheme-full` (Fedora) |
 | Any | [Tectonic](https://tectonic-typesetting.github.io/) (`brew install tectonic`), a self-contained engine that downloads packages on demand |
 
-SyncTeX navigation uses the `synctex` command that ships with TeX Live and MiKTeX. *Settings → Compiler* shows which engines LocalLeaf found.
+SyncTeX navigation uses the `synctex` command that ships with TeX Live and MiKTeX. *Settings → Compiler* shows which engines Underleaf found.
 
 > [!TIP]
 > **Coming from Overleaf?** Download your project as a ZIP, unzip it and open the folder. If it doesn't compile, check *Project → Compiler* (Overleaf projects using `fontspec` usually need XeLaTeX or LuaLaTeX) and that the fonts the document uses are installed. The logs explain both cases.
@@ -117,21 +108,21 @@ The main document is detected automatically (`main.tex`, or the first root file 
 
 ## AI agents (MCP)
 
-LocalLeaf exposes a project to AI agents through the Model Context Protocol, with four tools: `compile_tex`, `read_project_file`, `write_project_file` and `list_available_engines`. The agent works on the same files and settings as the editor: `compile_tex` with no arguments builds your main document with the compiler you chose, and its compilations take turns with yours. Files inside `.git/` are off limits. With Claude Code, for example:
+Underleaf exposes a project to AI agents through the Model Context Protocol, with four tools: `compile_tex`, `read_project_file`, `write_project_file` and `list_available_engines`. The agent works on the same files and settings as the editor: `compile_tex` with no arguments builds your main document with the compiler you chose, and its compilations take turns with yours. Files inside `.git/` are off limits. With Claude Code, for example:
 
 ```sh
-claude mcp add localleaf -- /Applications/LocalLeaf.app/Contents/MacOS/localleaf --mcp --root ~/Documents/thesis
+claude mcp add underleaf -- /Applications/Underleaf.app/Contents/MacOS/underleaf --mcp --root ~/Documents/thesis
 ```
 
 The exact command for the open project is in *Help → Connect an AI Agent*. Edits made by the agent appear in the editor immediately, and the PDF refreshes when the agent recompiles. See **[docs/MCP.md](docs/MCP.md)** for the tool reference and setup for other clients.
 
 ## Building from source
 
-Requirements: [Rust](https://rustup.rs/) (stable), [Node.js](https://nodejs.org/) 20+, a TeX distribution, and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your OS (Xcode Command Line Tools on macOS, WebView2 and MSVC on Windows, `webkit2gtk-4.1` on Linux).
+Requirements: [Rust](https://rustup.rs/) (stable), [Node.js](https://nodejs.org/) 22, a TeX distribution, and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your OS (Xcode Command Line Tools on macOS, WebView2 and MSVC on Windows, `webkit2gtk-4.1` on Linux).
 
 ```sh
-git clone https://github.com/leoaliperti/LocalLeaf.git
-cd LocalLeaf
+git clone https://github.com/jacko-w/underleaf.git
+cd underleaf
 
 # Standalone CLI / MCP server
 cargo build --release -p texcraft-core
@@ -140,7 +131,7 @@ cargo build --release -p texcraft-core
 
 # Desktop app
 cd desktop
-npm install
+npm ci
 npm run app                               # development (tauri dev)
 npm run app -- -- ~/Documents/thesis      # development, opening a project directly
 npm run app:build                         # installers in target/release/bundle/
@@ -162,13 +153,13 @@ The [release workflow](.github/workflows/release.yml) builds and attaches the ma
 ## Project layout
 
 ```
-LocalLeaf/
+underleaf/
 ├── src/                    texcraft-core: library + CLI
 │   ├── compiler.rs         runs TeX engines, bibtex/biber, reruns; parses logs
 │   ├── project.rs          sandboxed file access inside a project folder
 │   ├── synctex.rs          source ↔ PDF lookups via the synctex CLI
 │   └── mcp_server.rs       MCP server (JSON-RPC 2.0 over stdio)
-├── desktop/                LocalLeaf desktop app
+├── desktop/                Underleaf desktop app
 │   ├── src/                Vue 3 + TypeScript + Tailwind UI (CodeMirror 6, PDF.js)
 │   ├── src-tauri/          Tauri v2 backend: IPC commands, menu bar, file watcher
 │   └── e2e/ui-smoke.mjs    WebKit UI smoke test
@@ -180,7 +171,7 @@ More detail in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Roadmap
 
-Planned work, including git versioning in the interface, a guided installer for TeX and its packages, and installing missing packages straight from the logs, is listed in [ROADMAP.md](ROADMAP.md).
+See the [roadmap](ROADMAP.md) for the editor redesign, performance work and longer-term ideas.
 
 ## Limitations
 
@@ -192,6 +183,8 @@ Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License and credits
 
-LocalLeaf is released under the [MIT License](LICENSE).
+Underleaf is based on [LocalLeaf by leoaliperti](https://github.com/leoaliperti/LocalLeaf) and retains its [MIT License](LICENSE). Overleaf integration uses the separately installed [aloth/olcli](https://github.com/aloth/olcli). The planned optional window treatment uses [hkandala/tauri-plugin-liquid-glass](https://github.com/hkandala/tauri-plugin-liquid-glass).
 
-The interface is inspired by [Overleaf](https://www.overleaf.com). LocalLeaf is an independent project, not affiliated with or endorsed by Overleaf. Built with [Tauri](https://tauri.app), [Vue](https://vuejs.org), [CodeMirror](https://codemirror.net), [PDF.js](https://mozilla.github.io/pdf.js/) (its text-layer stylesheet is included under the Apache-2.0 license), [Material Symbols](https://fonts.google.com/icons) and [JetBrains Mono](https://www.jetbrains.com/lp/mono/).
+Underleaf is an unofficial project and is not affiliated with or endorsed by Overleaf.
+
+Built with [Tauri](https://tauri.app), [Vue](https://vuejs.org), [CodeMirror](https://codemirror.net), [PDF.js](https://mozilla.github.io/pdf.js/) (its text-layer stylesheet is included under the Apache-2.0 license), [Material Symbols](https://fonts.google.com/icons) and [JetBrains Mono](https://www.jetbrains.com/lp/mono/).

@@ -20,11 +20,11 @@ const deleted = computed(() => state.conflict?.diskText === null);
   >
     <p class="px-5 py-4 text-[14px] leading-relaxed">
       <template v-if="deleted">
-        The file was deleted outside LocalLeaf while you had unsaved changes. Keep your version to save it again, or
+        The file was deleted outside Underleaf while you had unsaved changes. Keep your version to save it again, or
         discard your changes and close it.
       </template>
       <template v-else>
-        The file was changed outside LocalLeaf (another editor, git, or an AI agent) while you had unsaved changes.
+        The file was changed outside Underleaf (another editor, git, or an AI agent) while you had unsaved changes.
         Choose which version to keep; the other one is discarded.
       </template>
     </p>

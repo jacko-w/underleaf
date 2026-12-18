@@ -58,7 +58,7 @@ const handlers = {
     overleafName: process.env.DOCS ? null : "Sample",
     mainDocument: "main.tex",
     tree: tree(),
-    mcpCommand: ["/Applications/LocalLeaf.app/Contents/MacOS/localleaf", "--mcp", "--root", displayRoot],
+    mcpCommand: ["/Applications/Underleaf.app/Contents/MacOS/underleaf", "--mcp", "--root", displayRoot],
   }),
   sync_draft: ({ draft }) => {
     if (draft === null) return syncDraft ?? null;
@@ -563,6 +563,7 @@ if (!process.env.DOCS) {
 // Back to the project dashboard and open a project's ⋮ menu.
 await page.click('button[title^="All projects"]');
 await page.waitForSelector("text=All projects");
+await page.getByText("Underleaf", { exact: true }).waitFor();
 await page.click('button[title="Actions"]');
 await shot("12-projects-menu");
 

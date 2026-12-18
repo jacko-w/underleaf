@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "localleaf": {
+    "underleaf": {
       "command": "./target/release/texcraft-core",
       "args": ["--mcp"]
     }

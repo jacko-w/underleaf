@@ -1,12 +1,12 @@
-# Contributing to LocalLeaf
+# Contributing to Underleaf
 
 Thanks for your interest! Bug reports, ideas and pull requests are welcome.
 
 ## Reporting a problem
 
-Please [open an issue](https://github.com/leoaliperti/LocalLeaf/issues) with:
+Please [open an issue](https://github.com/jacko-w/underleaf/issues) with:
 
-- your OS and LocalLeaf version (*LocalLeaf → About*);
+- your OS and Underleaf version (*Underleaf → About*);
 - your TeX distribution and the engine selected (*Settings → Compiler* lists what was detected);
 - for compile problems, a minimal `.tex` file that reproduces it and the raw log (*Logs → View raw logs*). If the project compiles on Overleaf, mention the compiler it uses there.
 
@@ -37,8 +37,8 @@ node e2e/ui-smoke.mjs <project-folder> <out>   # or your own project
 
 Guidelines:
 
-- Keep the Overleaf-like layout and behaviour unless there is a good reason to differ.
-- LocalLeaf stays local-first: no network access except opening links the user clicks.
+- Keep editing, saving and compilation usable offline.
+- Use the external olcli command for Overleaf integration. Only write to Overleaf on explicit user action.
 - Never reimplement TeX: call the engines and tools installed on the system.
 - Any path that comes from the UI or from an agent must go through `Project::resolve`.
 - Match the style of the surrounding code; add tests for parser and file-system logic.

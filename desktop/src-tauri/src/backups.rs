@@ -44,19 +44,28 @@ pub(crate) struct History {
 
 impl History {
     pub(crate) fn open(app: &AppHandle, root: &Path) -> Result<Self> {
-        let base = app.path().app_local_data_dir()?.join("backups");
-        Self::at(&base, root)
+        Self::at(&app.path().app_local_data_dir()?, root)
     }
 
-    fn at(base: &Path, root: &Path) -> Result<Self> {
+    fn at(data: &Path, root: &Path) -> Result<Self> {
         let root = root.canonicalize()?;
-        ensure!(
-            !base.starts_with(&root) && !root.starts_with(base),
-            "Choose a project outside backup storage."
-        );
+        let current = data.join("backups");
+        let previous = data.with_file_name("me.aliperti.texcraft").join("backups");
+        for base in [&current, &previous] {
+            ensure!(
+                !base.starts_with(&root) && !root.starts_with(base),
+                "Choose a project outside backup storage."
+            );
+        }
         let id = checkout::linked_id(&root).ok();
         let key = Sha256::digest(serde_json::to_vec(&(&root, id))?);
-        let dir = base.join(format!("{key:x}"));
+        // Keep existing histories, cached reviews and pending sync drafts together.
+        let key = format!("{key:x}");
+        let mut dir = current.join(&key);
+        let legacy = previous.join(&key);
+        if !dir.try_exists()? && legacy.is_dir() && !legacy.is_symlink() {
+            dir = legacy;
+        }
         let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
         {
@@ -325,8 +334,31 @@ mod tests {
         let root = temp.join("paper");
         fs::create_dir_all(&root).unwrap();
         fs::write(root.join("main.tex"), "first").unwrap();
-        let history = History::at(&temp.join("backups"), &root).unwrap();
+        let history = History::at(&temp.join("underleaf"), &root).unwrap();
         (temp, history)
+    }
+
+    #[test]
+    fn rebrand_keeps_existing_history_and_starts_new_projects_separately() -> Result<()> {
+        let (temp, history) = sample("branding");
+        let current = temp.join("underleaf");
+        let legacy = temp.join("me.aliperti.texcraft");
+        fs::rename(&current, &legacy)?;
+        let reopened = History::at(&current, &history.root)?;
+        assert_eq!(
+            reopened.dir,
+            legacy
+                .join("backups")
+                .join(history.dir.file_name().unwrap())
+                .canonicalize()?
+        );
+        let other = temp.join("other");
+        fs::create_dir(&other)?;
+        assert!(History::at(&current, &other)?
+            .dir
+            .starts_with(current.canonicalize()?));
+        fs::remove_dir_all(temp)?;
+        Ok(())
     }
 
     #[test]
@@ -338,7 +370,7 @@ mod tests {
             r#"{"projectId":"test","projectName":"Example"}"#,
         )
         .unwrap();
-        let history = History::at(&temp.join("backups"), root).unwrap();
+        let history = History::at(&temp.join("underleaf"), root).unwrap();
         for dir in ["figures", ".texcraft", ".git", ".olcli-base"] {
             fs::create_dir(root.join(dir)).unwrap();
             fs::write(root.join(dir).join("data"), [0, 255]).unwrap();
@@ -358,7 +390,7 @@ mod tests {
         history.capture(false).unwrap();
         assert_eq!(history.versions().unwrap().len(), 1);
         fs::write(root.join("main.tex"), "new local edits").unwrap();
-        let reopened = History::at(&temp.join("backups"), root).unwrap();
+        let reopened = History::at(&temp.join("underleaf"), root).unwrap();
         assert_eq!(reopened.review().unwrap().unwrap().refreshed, 200);
         assert!(local.review().unwrap().is_none());
         let old = &reopened.versions().unwrap()[0];

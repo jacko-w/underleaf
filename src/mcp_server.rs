@@ -14,7 +14,7 @@ use tokio::sync::mpsc;
 use crate::compiler::{self, CompileOptions, TeXEngine};
 use crate::project::Project;
 
-const SERVER_NAME: &str = "localleaf";
+const SERVER_NAME: &str = "underleaf";
 const LATEST_PROTOCOL_VERSION: &str = "2025-06-18";
 const SUPPORTED_PROTOCOL_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
 
@@ -138,7 +138,7 @@ impl Server {
             "capabilities": { "tools": { "listChanged": false } },
             "serverInfo": { "name": SERVER_NAME, "version": env!("CARGO_PKG_VERSION") },
             "instructions": format!(
-                "LocalLeaf compiles LaTeX projects with the TeX engines installed on this machine. \
+                "Underleaf compiles LaTeX projects with the TeX engines installed on this machine. \
                  Project root: {}. All paths are relative to it. compile_tex without arguments builds the \
                  project's main document with its configured engine; use read_project_file / \
                  write_project_file to inspect and fix sources around reported error lines.",
@@ -206,7 +206,7 @@ impl Server {
         let entry = self.resolve(&entry_rel)?;
         let engine = match (args.engine.as_deref(), settings.engine) {
             (Some(name), _) => name.parse::<TeXEngine>()?,
-            // The engine chosen in LocalLeaf for this project, if any…
+            // The engine chosen in Underleaf for this project, if any…
             (None, Some(engine)) if engine.locate().is_some() => engine,
             // …else what the preamble needs, else pdfLaTeX first (same rule as the app).
             _ => {
@@ -331,8 +331,8 @@ fn tools_list() -> Value {
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "entry_point": { "type": "string", "description": "Main .tex file relative to the project root, e.g. \"main.tex\". Defaults to the project's main document (as set in LocalLeaf, else the root .tex file with \\documentclass, preferring main.tex)." },
-                        "engine": { "type": "string", "enum": engines, "description": "TeX engine to use. Defaults to the engine chosen for the project in LocalLeaf, else the one the preamble needs (fontspec → xelatex, LuaTeX features → lualatex), else the first installed of pdflatex, xelatex, lualatex, tectonic." },
+                        "entry_point": { "type": "string", "description": "Main .tex file relative to the project root, e.g. \"main.tex\". Defaults to the project's main document (as set in Underleaf, else the root .tex file with \\documentclass, preferring main.tex)." },
+                        "engine": { "type": "string", "enum": engines, "description": "TeX engine to use. Defaults to the engine chosen for the project in Underleaf, else the one the preamble needs (fontspec → xelatex, LuaTeX features → lualatex), else the first installed of pdflatex, xelatex, lualatex, tectonic." },
                         "output_dir": { "type": "string", "description": "Output directory relative to the project root. Defaults to \".texcraft/build\" (shared with the texcraft desktop app)." },
                         "stop_on_first_error": { "type": "boolean", "description": "Halt at the first error instead of producing a PDF despite errors (Overleaf's default is false)." },
                         "draft": { "type": "boolean", "description": "Fast draft mode: images are replaced by placeholders." }

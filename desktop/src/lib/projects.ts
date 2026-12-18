@@ -110,7 +110,7 @@ watch(
   () => [state.displayName, state.info] as const,
   ([name]) => {
     void getCurrentWindow()
-      .setTitle(state.info ? `${name} — LocalLeaf` : "LocalLeaf")
+      .setTitle(state.info ? `${name} — Underleaf` : "Underleaf")
       .catch(() => undefined);
   },
 );

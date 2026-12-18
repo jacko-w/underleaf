@@ -1,13 +1,17 @@
 // Per-machine UI preferences in the WebView's localStorage (theme, panel sizes, recents).
-// Keys are prefixed `localleaf:`; values saved by older versions under `texcraft:` are
+// Keys are prefixed `underleaf:`; values saved by older versions under `localleaf:` or `texcraft:` are
 // still read, and rewritten under the new prefix on the next save.
 
-const PREFIX = "localleaf:";
-const LEGACY_PREFIX = "texcraft:";
+const PREFIX = "underleaf:";
+const OLD_PREFIXES = ["localleaf:", "texcraft:"];
 
 export function readStored(key: string): string | null {
   try {
-    return localStorage.getItem(PREFIX + key) ?? localStorage.getItem(LEGACY_PREFIX + key);
+    for (const prefix of [PREFIX, ...OLD_PREFIXES]) {
+      const value = localStorage.getItem(prefix + key);
+      if (value !== null) return value;
+    }
+    return null;
   } catch {
     return null;
   }
@@ -16,7 +20,7 @@ export function readStored(key: string): string | null {
 export function writeStored(key: string, value: string) {
   try {
     localStorage.setItem(PREFIX + key, value);
-    localStorage.removeItem(LEGACY_PREFIX + key);
+    for (const prefix of OLD_PREFIXES) localStorage.removeItem(prefix + key);
   } catch {
     /* storage unavailable: the preference just isn't remembered */
   }
@@ -25,7 +29,7 @@ export function writeStored(key: string, value: string) {
 export function removeStored(key: string) {
   try {
     localStorage.removeItem(PREFIX + key);
-    localStorage.removeItem(LEGACY_PREFIX + key);
+    for (const prefix of OLD_PREFIXES) localStorage.removeItem(prefix + key);
   } catch {
     /* ignore */
   }

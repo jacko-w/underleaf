@@ -1,7 +1,7 @@
 // Prevents an extra console window on Windows in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-//! LocalLeaf desktop: an Overleaf-style UI on top of `texcraft-core`.
+//! Underleaf desktop: an Overleaf-style UI on top of `texcraft-core`.
 //!
 //! The same executable doubles as an MCP server (`--mcp [--root DIR]`), so an AI agent
 //! can drive the very project that is open in the editor. Edits the agent makes are
@@ -538,7 +538,7 @@ fn open_external(url: String) -> CmdResult<()> {
     open_with_system(&url)
 }
 
-/// Project folder passed on the command line (`LocalLeaf path/to/project`), if any.
+/// Project folder passed on the command line (`Underleaf path/to/project`), if any.
 #[tauri::command]
 fn initial_project() -> Option<String> {
     std::env::args()
@@ -646,7 +646,7 @@ fn main() {
         .init();
     texcraft_core::env::fix_path();
 
-    // `LocalLeaf --mcp [--root DIR]` runs the headless MCP server instead of the GUI.
+    // `Underleaf --mcp [--root DIR]` runs the headless MCP server instead of the GUI.
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--mcp") {
         let root = args
@@ -720,7 +720,7 @@ fn main() {
             frontend_log,
         ])
         .build(tauri::generate_context!())
-        .expect("error while building LocalLeaf")
+        .expect("error while building Underleaf")
         .run(|app, event| {
             // Quitting (⌘Q, Dock → Quit) would drop edits still waiting for autosave: let the
             // UI save first. It answers with `confirm_exit`; a timeout guards against a hung UI.

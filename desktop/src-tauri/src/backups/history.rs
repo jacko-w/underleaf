@@ -246,7 +246,7 @@ mod tests {
         let root = &history.root;
         let link = root.join(".olcli.json");
         fs::write(&link, r#"{"projectId":"test","projectName":"Sample"}"#)?;
-        let history = History::at(&temp.join("backups"), root)?;
+        let history = History::at(&temp.join("underleaf"), root)?;
         let mut review: Review = serde_json::from_str(include_str!(
             "../../../../fixtures/olcli/comments_list.json"
         ))?;
