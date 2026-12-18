@@ -91,6 +91,7 @@ SyncTeX navigation uses the `synctex` command that ships with TeX Live and MiKTe
 2. Write in the editor: files save automatically to disk.
 3. Press **Recompile** (<kbd>⌘↵</kbd>, or <kbd>Ctrl+Enter</kbd> on Windows/Linux). Build output goes to a hidden `.texcraft/build/` folder inside the project, so your sources stay clean (add `.texcraft/` to your `.gitignore`).
 4. Click an error in **Logs** to jump to it; use the SyncTeX arrows to move between code and PDF.
+5. Open **Version history** to compare changes, read saved comments and restore an earlier version. [Local recovery and offline review](docs/backups.md) explains what stays on disk.
 
 The main document is detected automatically (`main.tex`, or the first root file with `\documentclass`); change it with *Project → Set Current File as Main Document* or in *Settings → Compiler*. These per-project choices are saved in `.texcraft/settings.json`, where the MCP server reads them too. The full shortcut list is in *Help → Keyboard Shortcuts*.
 

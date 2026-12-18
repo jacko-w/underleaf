@@ -36,7 +36,7 @@ fn read_link(root: &Path) -> Result<Option<Link>> {
     }
 }
 
-pub(super) fn linked_id(root: &Path) -> Result<String> {
+pub(crate) fn linked_id(root: &Path) -> Result<String> {
     Ok(read_link(root)?.ok_or(BridgeError::Unlinked)?.project_id)
 }
 
@@ -122,6 +122,7 @@ async fn pull(root: &Path, id: &str) -> Result<()> {
 
 #[tauri::command]
 pub(crate) async fn overleaf_checkout(
+    app: tauri::AppHandle,
     state: tauri::State<'_, crate::AppState>,
     root: String,
     link: Link,
@@ -131,7 +132,13 @@ pub(crate) async fn overleaf_checkout(
         message: "Choose a project folder other than your home folder or the currently open project.",
     })?;
     match action {
-        Action::Pull => pull(&root, &link.project_id).await,
+        Action::Pull => {
+            pull(&root, &link.project_id).await?;
+            tokio::task::spawn_blocking(move || crate::backups::History::open(&app, &root)?.capture(true))
+                .await.map_err(|_| FOLDER_ERROR)?.map_err(|_| BridgeError::Folder {
+                    message: "Project downloaded, but the initial backup failed. Open the local folder and retry in Version history.",
+                })
+        }
         Action::Link => link_existing(&root, &link),
     }
 }

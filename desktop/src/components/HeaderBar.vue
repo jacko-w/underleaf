@@ -1,11 +1,28 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
-import { closeProject, diagnostics, renameProject, state, toggleOutline } from "../lib/store";
+import VersionHistory from "./VersionHistory.vue";
+import { ipc } from "../lib/ipc";
+import { notify, closeProject, diagnostics, renameProject, state, toggleOutline } from "../lib/store";
 import { revealProject } from "../lib/actions";
 import Icon from "./Icon.vue";
 import Logo from "./Logo.vue";
 import RecompileButton from "./RecompileButton.vue";
 import ToolbarButton from "./ToolbarButton.vue";
+
+const historyOpen = ref(false);
+let backupTimer: ReturnType<typeof setInterval>;
+async function backup() {
+  try {
+    if (!historyOpen.value) await ipc.backups(true);
+  } catch {
+    notify("Local backup failed. Open Version history to retry.", "error");
+  }
+}
+onMounted(() => {
+  void backup();
+  backupTimer = setInterval(backup, 5 * 60_000);
+});
+onBeforeUnmount(() => clearInterval(backupTimer));
 
 const editing = ref(false);
 const draft = ref("");
@@ -121,6 +138,8 @@ function toggleLogs() {
       :aria-pressed="state.ui.showReview"
       @click="state.ui.showReview = !state.ui.showReview"
     />
+    <ToolbarButton icon="history" label="Version history" @click="historyOpen = true" />
+    <VersionHistory v-if="historyOpen" @close="historyOpen = false" />
     <ToolbarButton icon="toc" label="Outline" :active="!state.ui.showReview && state.ui.showOutline" @click="toggleOutline" />
 
   </header>

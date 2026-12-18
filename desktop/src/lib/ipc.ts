@@ -79,7 +79,30 @@ export interface PdfLocation {
   height: number;
 }
 
+export interface VersionPreview {
+  digest: string;
+  files: {
+    path: string;
+    action: "Add" | "Remove" | "Replace" | "Unchanged";
+    current: string | null;
+    saved: string | null;
+  }[];
+  review: import("./overleaf").Review | null;
+}
+
+export interface Backup {
+  created: number;
+  reviewed: number | null;
+  files: string[];
+  pulled: boolean;
+  beforeRestore: boolean;
+}
+
 export const ipc = {
+  backups: (capture: boolean) => invoke<Backup[]>("local_backups", { capture }),
+  exportBackup: (id: number, parent: string) => invoke<string>("export_backup", { id, parent }),
+  previewVersion: (id: number) => invoke<VersionPreview>("preview_version", { id }),
+  restoreVersion: (id: number, digest: string) => invoke<void>("restore_version", { id, digest }),
   openProject: (path: string) => invoke<ProjectInfo>("open_project", { path }),
   createProject: (parent: string, name: string) => invoke<ProjectInfo>("create_project", { parent, name }),
   closeProject: () => invoke<void>("close_project"),

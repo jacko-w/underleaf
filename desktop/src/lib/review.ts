@@ -6,10 +6,11 @@ export function authorName(user: TrackedChange["author"] | null) {
   return user?.name || [user?.first_name, user?.last_name].filter(Boolean).join(" ") || "Reviewer";
 }
 
-export function reviewTarget(item: ReviewItem, source: string) {
+export function reviewTarget(item: ReviewItem, source: string, cached = false) {
   const text = source.replaceAll("\r\n", "\n");
   const lines = text.split("\n");
   const expected = item.context?.line.replace(/\r$/, "");
+  if (cached && (!expected || lines.indexOf(expected) !== lines.lastIndexOf(expected))) return null;
   let line = item.line;
   // A local edit above the passage may have shifted it. Only relocate a unique line.
   if (expected !== undefined && lines[line - 1] !== expected) {

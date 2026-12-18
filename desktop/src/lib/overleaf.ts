@@ -50,6 +50,8 @@ export interface TrackedChange extends ReviewLocation {
 }
 
 export interface Review {
+  refreshed: number;
+  cacheFailed: boolean;
   projectId: string;
   comments: CommentThread[];
   changes: TrackedChange[];
@@ -74,5 +76,6 @@ export const overleaf = {
     invoke<void>("overleaf_checkout", { root, link: { projectId: project.id, projectName: project.name }, action }),
   applyReview: (projectId: string, action: ReviewAction) =>
     invoke<void>("overleaf_review_action", { projectId, action }),
+  cachedReview: () => invoke<Review | null>("cached_review"),
   review: () => invoke<Review>("overleaf_review"),
 };
