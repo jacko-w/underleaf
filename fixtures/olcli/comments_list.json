@@ -1,0 +1,60 @@
+{
+  "comments": [
+    {
+      "threadId": "thread",
+      "docId": "doc",
+      "path": "main.tex",
+      "position": 17,
+      "line": 2,
+      "column": 5,
+      "context": {
+        "startLine": 1,
+        "endLine": 3,
+        "before": [
+          "Introduction"
+        ],
+        "line": "The sky is blue.",
+        "after": [
+          "Conclusion"
+        ]
+      },
+      "selectedText": "sky",
+      "resolved": false,
+      "messages": [
+        {
+          "id": "reply",
+          "content": "Which sky?",
+          "user": {
+            "first_name": "Sam"
+          }
+        }
+      ]
+    }
+  ],
+  "changes": [
+    {
+      "id": "edit",
+      "docId": "doc",
+      "path": "main.tex",
+      "position": 17,
+      "line": 2,
+      "column": 5,
+      "context": {
+        "startLine": 1,
+        "endLine": 3,
+        "before": [
+          "Introduction"
+        ],
+        "line": "The sky is blue.",
+        "after": [
+          "Conclusion"
+        ]
+      },
+      "kind": "insert",
+      "text": "sky",
+      "author": {
+        "id": null
+      }
+    }
+  ]
+}

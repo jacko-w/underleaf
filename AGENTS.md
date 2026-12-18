@@ -9,6 +9,7 @@ user action. Keep Overleaf integration behind the external olcli command.
 - Work on one change per branch. Target `jacko-w/underleaf:main` with a draft PR.
 - Use conventional commits and PR titles with a lowercase imperative subject
   under 72 characters. Leave review and squash merging to the maintainer.
+- Include `Co-authored-by: Codex <codex@openai.com>` on Codex-assisted commits.
 - Keep diffs focused. Preserve LocalLeaf's MIT notice and upstream credits.
   Only add dependencies licensed under MIT, Apache-2.0 or BSD.
 - Treat commits, PRs, screenshots and CI logs as public. Use synthetic fixtures.

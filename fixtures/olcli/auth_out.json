@@ -1,0 +1,12 @@
+{
+  "instance": "https://www.overleaf.com",
+  "account": null,
+  "credentialSource": "none",
+  "cookieName": "overleaf_session2",
+  "cookie": null,
+  "configFile": "config.json",
+  "passwordStored": false,
+  "signedIn": false,
+  "warnings": [],
+  "error": "Not signed in"
+}

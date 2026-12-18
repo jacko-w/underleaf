@@ -1,0 +1,68 @@
+import { invoke } from "@tauri-apps/api/core";
+
+export interface AuthStatus {
+  signedIn: boolean;
+  account: string | null;
+  projects: number | null;
+}
+
+export interface OverleafProject {
+  id: string;
+  name: string;
+  lastUpdated: string;
+  archived: boolean | null;
+  trashed: boolean | null;
+}
+
+interface Author {
+  name: string | null;
+  first_name: string | null;
+  last_name: string | null;
+}
+
+interface ReviewLocation {
+  docId: string;
+  path: string;
+  position: number;
+  line: number;
+  column: number;
+  context: {
+    startLine: number;
+    endLine: number;
+    before: string[];
+    line: string;
+    after: string[];
+  } | null;
+}
+
+export interface CommentThread extends ReviewLocation {
+  threadId: string;
+  selectedText: string;
+  resolved: boolean;
+  messages: { id: string; content: string; user: Author | null }[];
+}
+
+export interface TrackedChange extends ReviewLocation {
+  id: string;
+  kind: "insert" | "delete";
+  text: string;
+  author: Author;
+}
+
+export interface Review {
+  comments: CommentThread[];
+  changes: TrackedChange[];
+}
+
+export type OverleafError =
+  | { kind: "setup"; message: string }
+  | { kind: "signInRequired" | "noProject" | "unlinked" | "timeout" }
+  | { kind: "failed"; command: string; code: number | null }
+  | { kind: "invalidResponse"; command: string; version: string | null; code: number; line: number; column: number };
+
+export const overleaf = {
+  status: () => invoke<AuthStatus>("overleaf_status"),
+  signIn: () => invoke<AuthStatus>("overleaf_sign_in"),
+  projects: () => invoke<OverleafProject[]>("overleaf_projects"),
+  review: () => invoke<Review>("overleaf_review"),
+};
