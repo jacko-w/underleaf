@@ -39,7 +39,7 @@ pub(crate) struct Version {
 
 pub(crate) struct History {
     root: PathBuf,
-    dir: PathBuf,
+    pub(crate) dir: PathBuf,
 }
 
 impl History {
@@ -107,6 +107,12 @@ impl History {
         }
         versions.sort_by_key(|v| std::cmp::Reverse(v.created));
         Ok(versions)
+    }
+
+    pub(crate) async fn sync_snapshot(self, verified: bool) -> CmdResult<()> {
+        tokio::task::spawn_blocking(move || self.capture(verified).map_err(err))
+            .await
+            .map_err(err)?
     }
 
     pub(crate) fn capture(&self, pulled: bool) -> Result<()> {

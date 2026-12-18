@@ -287,3 +287,9 @@ export async function flushBeforeExit() {
   await flushSave();
 }
 
+
+/** A verified pull can match a previous autosave, which the watcher normally ignores. */
+export async function reloadSyncedFiles(paths: string[]) {
+  for (const path of paths) ownWrites.delete(path);
+  await onExternalChange(paths);
+}

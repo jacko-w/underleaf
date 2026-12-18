@@ -47,6 +47,9 @@ let lastMenuSync = null;
 const errors = [];
 
 let restored = false;
+let syncDraft;
+let syncCount = 0;
+let comparisons = 0;
 const handlers = {
   initial_project: () => (process.env.NO_PROJECT ? null : root),
   open_project: () => ({
@@ -57,6 +60,29 @@ const handlers = {
     tree: tree(),
     mcpCommand: ["/Applications/LocalLeaf.app/Contents/MacOS/localleaf", "--mcp", "--root", displayRoot],
   }),
+  sync_draft: ({ draft }) => {
+    if (draft === null) return syncDraft ?? null;
+    syncDraft = draft;
+    return null;
+  },
+  compare_overleaf: () => {
+    comparisons++;
+    return { projectId: "sample", files: [
+      { path: "main.tex", version: 7, blocked: null, hasRemote: true,
+        base: "The study covered two regions.\n", local: "The study covered three regions.\n",
+        remote: "The study covered two coastal regions.\n" },
+      { path: "refs.bib", version: 5, blocked: null, hasRemote: true,
+        base: "% First edition", local: "% Second edition", remote: "% First edition" },
+      { path: "figures/leaf.png", blocked: "Compare separate copies.", hasRemote: true },
+    ] };
+  },
+  sync_overleaf: ({ resolutions }) => {
+    if (resolutions.length !== 2 || resolutions[0].text !== "The study covered three coastal regions.\n") {
+      throw new Error("incorrect resolution");
+    }
+    syncCount++;
+    return null;
+  },
   local_backups: () => [
     { created: 1783501200000, reviewed: 1783500700000, files: ["chapters/method.tex", "figures/leaf.png", "main.tex", "refs.bib"] },
     { created: 1783491000000, reviewed: null, files: ["main.tex"], pulled: true },
@@ -321,7 +347,7 @@ await page.getByTitle("Version history", { exact: true }).click();
 await dialog.getByText("Which regions did you include?", { exact: false }).waitFor();
 await dialog.getByText("We measured the effect in three regions.").waitFor();
 await shot("version-history");
-await dialog.getByText("Overleaf download").click();
+await dialog.getByText("Verified Overleaf copy").click();
 await dialog.getByText("No review saved with this version.").waitFor();
 await confirm("Restore this version");
 await dialog.getByText("notes.tex", { exact: false }).waitFor();
@@ -333,6 +359,29 @@ await dialog.waitFor({ state: "hidden" });
 await page.locator(".cm-line:has-text('Restored sample')").waitFor();
 if (!restored || await page.evaluate(() => window.__actions.length !== 3)) throw new Error("restore must be local");
 console.log("ok  cached review, version comparison, cancellation and local restore");
+
+if (comparisons || syncCount) throw new Error("unexpected background sync");
+await page.getByTitle("Sync", { exact: true }).click();
+await dialog.getByText("Conflict 1 of 1").waitFor();
+if (await dialog.getByText("Review sync").isEnabled()) throw new Error("unresolved sync enabled");
+await confirm("Use local");
+await dialog.getByLabel("Resolution 1").fill("The study covered three coastal regions.\n");
+await page.getByText("Version restored locally.", { exact: false }).waitFor({ state: "hidden" });
+await shot("sync-conflict");
+await confirm("Save draft and close");
+await dialog.waitFor({ state: "hidden" });
+await menu("file.sync");
+await dialog.getByText("Local draft", { exact: false }).waitFor();
+if (comparisons !== 1 || syncCount) throw new Error("offline draft made a request");
+await confirm("Compare again");
+await confirm("Review sync");
+await confirm("Back");
+if (syncCount) throw new Error("preview sent edits");
+await confirm("Review sync");
+await confirm("Confirm sync");
+await dialog.waitFor({ state: "hidden" });
+if (syncCount !== 1 || syncDraft) throw new Error("sync not confirmed exactly once");
+console.log("ok  manual conflict resolution, offline draft and explicit sync");
 
 // Our own autosave echoed by the file watcher must not look like an external edit.
 await newLine("autosaved text");

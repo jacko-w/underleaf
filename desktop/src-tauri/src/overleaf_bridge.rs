@@ -1,6 +1,7 @@
 //! Fixed olcli commands. Authentication and session storage belong to olcli.
 pub(crate) mod actions;
 pub(crate) mod checkout;
+pub(crate) mod sync;
 use crate::AppState;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::env;
@@ -23,6 +24,10 @@ pub(crate) enum BridgeError {
     NoProject,
     Unlinked,
     SelectionMismatch,
+    SyncInterrupted {
+        completed: usize,
+        reason: Box<BridgeError>,
+    },
     Timeout,
     Failed {
         command: String,
@@ -187,7 +192,7 @@ const REVIEW: &[&str] = &["comments", "list", "--context", "2", "--changes", "--
 // Only fixed arguments are safe to include in diagnostics.
 fn command_label(args: &[&str]) -> String {
     match args {
-        ["pull" | "download", ..] => args[0].into(),
+        ["pull" | "download" | "edit" | "diff", ..] => args[0].into(),
         ["comments" | "changes", action, ..] if *action != "list" => args[..2].join(" "),
         _ => args.join(" "),
     }

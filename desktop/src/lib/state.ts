@@ -109,6 +109,7 @@ export const state = reactive({
     showLogs: false,
     showOutline: true,
     showReview: false,
+    syncOpen: false,
     sidebarCollapsed: false,
     /** "New file"/"New folder" prompts, opened from the file tree or the menu bar. */
     fileModal: null as null | "file" | "folder",

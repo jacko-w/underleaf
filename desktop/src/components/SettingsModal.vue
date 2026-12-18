@@ -33,7 +33,7 @@ const SHORTCUTS: { group: string; items: [string, string][] }[] = [
   },
   {
     group: "Files and view",
-    items: [["New file / New folder", "⌘N / ⌥⌘N"], ["Upload files", "⌘U"], ["Download PDF", "⇧⌘S"], ["Show project in Finder", "⌥⌘R"], ["Editor & PDF / Editor / PDF", "⌘1 / ⌘2 / ⌘3"], ["File tree / Outline / Logs", "⌥⌘B / ⇧⌘O / ⇧⌘L"], ["Editor font size", "⌘= / ⌘- / ⌘0"]],
+    items: [["New file / New folder", "⌘N / ⌥⌘N"], ["Upload files", "⌘U"], ["Sync with Overleaf", "⇧⌘S"], ["Download PDF", "⇧⌘D"], ["Show project in Finder", "⌥⌘R"], ["Editor & PDF / Editor / PDF", "⌘1 / ⌘2 / ⌘3"], ["File tree / Outline / Logs", "⌥⌘B / ⇧⌘O / ⇧⌘L"], ["Editor font size", "⌘= / ⌘- / ⌘0"]],
   },
   {
     group: "Projects",
