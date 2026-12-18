@@ -28,6 +28,7 @@ export interface ProjectSettings {
 }
 
 export interface ProjectInfo {
+  overleafName: string | null;
   root: string;
   name: string;
   mainDocument: string | null;

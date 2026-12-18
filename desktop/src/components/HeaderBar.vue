@@ -96,6 +96,7 @@ function toggleLogs() {
       <span class="flex shrink-0 items-center gap-1 text-[12px] text-header-muted" :title="state.info?.root">
         <Icon :name="saveStatus.icon" :size="15" :class="saveStatus.cls" />
         {{ saveStatus.text }}
+        <span v-if="state.info?.overleafName" class="ml-2" :title="state.info.overleafName">Linked to Overleaf</span>
       </span>
     </div>
 

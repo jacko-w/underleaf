@@ -75,6 +75,7 @@ struct ProjectInfo {
     root: String,
     name: String,
     main_document: Option<String>,
+    overleaf_name: Option<String>,
     /// Saved per-project settings (`.texcraft/settings.json`), if any.
     settings: Option<ProjectSettings>,
     tree: Vec<FileNode>,
@@ -236,6 +237,7 @@ fn project_info(project: &Project) -> CmdResult<ProjectInfo> {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "Project".into()),
         main_document: project.main_document(),
+        overleaf_name: overleaf_bridge::checkout::linked_name(root),
         settings: project.load_settings(),
         tree: project.tree(&[]).map_err(anyhow_err)?,
         mcp_command: vec![
@@ -673,6 +675,7 @@ fn main() {
             overleaf_bridge::overleaf_status,
             overleaf_bridge::overleaf_sign_in,
             overleaf_bridge::overleaf_projects,
+            overleaf_bridge::checkout::overleaf_checkout,
             overleaf_bridge::overleaf_review,
             open_project,
             create_project,

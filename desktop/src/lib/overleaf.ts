@@ -55,7 +55,7 @@ export interface Review {
 }
 
 export type OverleafError =
-  | { kind: "setup"; message: string }
+  | { kind: "setup" | "folder"; message: string }
   | { kind: "signInRequired" | "noProject" | "unlinked" | "timeout" }
   | { kind: "failed"; command: string; code: number | null }
   | { kind: "invalidResponse"; command: string; version: string | null; code: number; line: number; column: number };
@@ -64,5 +64,7 @@ export const overleaf = {
   status: () => invoke<AuthStatus>("overleaf_status"),
   signIn: () => invoke<AuthStatus>("overleaf_sign_in"),
   projects: () => invoke<OverleafProject[]>("overleaf_projects"),
+  checkout: (root: string, project: OverleafProject, action: "pull" | "link") =>
+    invoke<void>("overleaf_checkout", { root, link: { projectId: project.id, projectName: project.name }, action }),
   review: () => invoke<Review>("overleaf_review"),
 };
