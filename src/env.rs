@@ -30,9 +30,15 @@ pub fn fix_path() {
     #[cfg(unix)]
     {
         paths.extend(
-            ["/Library/TeX/texbin", "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
-                .into_iter()
-                .map(PathBuf::from),
+            [
+                "/Library/TeX/texbin",
+                "/opt/homebrew/bin",
+                "/usr/local/bin",
+                "/usr/bin",
+                "/bin",
+            ]
+            .into_iter()
+            .map(PathBuf::from),
         );
         // TeX Live installed with install-tl on Linux: /usr/local/texlive/<year>/bin/<arch>
         if let Ok(years) = std::fs::read_dir("/usr/local/texlive") {

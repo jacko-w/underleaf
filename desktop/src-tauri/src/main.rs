@@ -51,7 +51,11 @@ pub(crate) struct AppState {
 impl AppState {
     /// Root of the project currently open in the editor, if any.
     pub(crate) fn open_root(&self) -> Option<PathBuf> {
-        self.open.read().ok()?.as_ref().map(|o| o.project.root().to_path_buf())
+        self.open
+            .read()
+            .ok()?
+            .as_ref()
+            .map(|o| o.project.root().to_path_buf())
     }
 
     fn project(&self) -> CmdResult<Project> {
@@ -102,14 +106,19 @@ struct ImportSource {
 // ---------------------------------------------------------------------------
 
 /// Opens a project: scans it off the UI thread and starts watching it.
-async fn open_project_at(app: AppHandle, state: &AppState, path: PathBuf) -> CmdResult<ProjectInfo> {
-    let (project, info) = tokio::task::spawn_blocking(move || -> CmdResult<(Project, ProjectInfo)> {
-        let project = Project::open(&path).map_err(anyhow_err)?;
-        let info = project_info(&project)?;
-        Ok((project, info))
-    })
-    .await
-    .map_err(err)??;
+async fn open_project_at(
+    app: AppHandle,
+    state: &AppState,
+    path: PathBuf,
+) -> CmdResult<ProjectInfo> {
+    let (project, info) =
+        tokio::task::spawn_blocking(move || -> CmdResult<(Project, ProjectInfo)> {
+            let project = Project::open(&path).map_err(anyhow_err)?;
+            let info = project_info(&project)?;
+            Ok((project, info))
+        })
+        .await
+        .map_err(err)??;
     let watcher = match start_watcher(app, project.root().to_path_buf(), state.compiling.clone()) {
         Ok(w) => Some(w),
         Err(e) => {
@@ -117,12 +126,19 @@ async fn open_project_at(app: AppHandle, state: &AppState, path: PathBuf) -> Cmd
             None
         }
     };
-    *state.open.write().map_err(err)? = Some(OpenProject { project, _watcher: watcher });
+    *state.open.write().map_err(err)? = Some(OpenProject {
+        project,
+        _watcher: watcher,
+    });
     Ok(info)
 }
 
 #[tauri::command]
-async fn open_project(app: AppHandle, state: State<'_, AppState>, path: String) -> CmdResult<ProjectInfo> {
+async fn open_project(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+) -> CmdResult<ProjectInfo> {
     open_project_at(app, &state, PathBuf::from(path)).await
 }
 
@@ -148,13 +164,19 @@ async fn create_project(
          \\title{{{title}}}\n\\author{{}}\n\\date{{\\today}}\n\n\\begin{{document}}\n\n\\maketitle\n\n\
          \\section{{Introduction}}\n\nYour text here.\n\n\\end{{document}}\n"
     );
-    tokio::fs::write(dir.join("main.tex"), template).await.map_err(err)?;
+    tokio::fs::write(dir.join("main.tex"), template)
+        .await
+        .map_err(err)?;
     open_project_at(app, &state, dir).await
 }
 
 /// Renames the folder of the open project (and reopens it at the new path).
 #[tauri::command]
-async fn rename_open_project(app: AppHandle, state: State<'_, AppState>, new_name: String) -> CmdResult<ProjectInfo> {
+async fn rename_open_project(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    new_name: String,
+) -> CmdResult<ProjectInfo> {
     if state.compiling.load(Ordering::SeqCst) {
         return Err("wait for the compilation to finish before renaming the project".into());
     }
@@ -190,8 +212,15 @@ async fn get_tree(state: State<'_, AppState>) -> CmdResult<Vec<FileNode>> {
 }
 
 #[tauri::command]
-async fn save_project_settings(state: State<'_, AppState>, settings: ProjectSettings) -> CmdResult<()> {
-    state.project()?.save_settings(&settings).await.map_err(anyhow_err)
+async fn save_project_settings(
+    state: State<'_, AppState>,
+    settings: ProjectSettings,
+) -> CmdResult<()> {
+    state
+        .project()?
+        .save_settings(&settings)
+        .await
+        .map_err(anyhow_err)
 }
 
 fn project_info(project: &Project) -> CmdResult<ProjectInfo> {
@@ -208,7 +237,12 @@ fn project_info(project: &Project) -> CmdResult<ProjectInfo> {
         main_document: project.main_document(),
         settings: project.load_settings(),
         tree: project.tree(&[]).map_err(anyhow_err)?,
-        mcp_command: vec![exe, "--mcp".into(), "--root".into(), root.to_string_lossy().into_owned()],
+        mcp_command: vec![
+            exe,
+            "--mcp".into(),
+            "--root".into(),
+            root.to_string_lossy().into_owned(),
+        ],
     })
 }
 
@@ -222,19 +256,38 @@ async fn read_project_file(state: State<'_, AppState>, path: String) -> CmdResul
 }
 
 #[tauri::command]
-async fn read_binary_file(state: State<'_, AppState>, path: String) -> CmdResult<tauri::ipc::Response> {
-    let bytes = state.project()?.read_bytes(&path).await.map_err(anyhow_err)?;
+async fn read_binary_file(
+    state: State<'_, AppState>,
+    path: String,
+) -> CmdResult<tauri::ipc::Response> {
+    let bytes = state
+        .project()?
+        .read_bytes(&path)
+        .await
+        .map_err(anyhow_err)?;
     Ok(tauri::ipc::Response::new(bytes))
 }
 
 #[tauri::command]
-async fn write_project_file(state: State<'_, AppState>, path: String, content: String) -> CmdResult<()> {
-    state.project()?.write(&path, content.as_bytes()).await.map_err(anyhow_err)
+async fn write_project_file(
+    state: State<'_, AppState>,
+    path: String,
+    content: String,
+) -> CmdResult<()> {
+    state
+        .project()?
+        .write(&path, content.as_bytes())
+        .await
+        .map_err(anyhow_err)
 }
 
 #[tauri::command]
 async fn create_file(state: State<'_, AppState>, path: String) -> CmdResult<()> {
-    state.project()?.create_file(&path).await.map_err(anyhow_err)
+    state
+        .project()?
+        .create_file(&path)
+        .await
+        .map_err(anyhow_err)
 }
 
 #[tauri::command]
@@ -244,7 +297,11 @@ async fn create_folder(state: State<'_, AppState>, path: String) -> CmdResult<()
 
 #[tauri::command]
 async fn rename_path(state: State<'_, AppState>, from: String, to: String) -> CmdResult<()> {
-    state.project()?.rename(&from, &to).await.map_err(anyhow_err)
+    state
+        .project()?
+        .rename(&from, &to)
+        .await
+        .map_err(anyhow_err)
 }
 
 #[tauri::command]
@@ -273,7 +330,11 @@ async fn import_files(
         if src_path.is_dir() {
             return Err(format!("{name} is a folder; only files can be uploaded"));
         }
-        let rel = if target_dir.is_empty() { name } else { format!("{target_dir}/{name}") };
+        let rel = if target_dir.is_empty() {
+            name
+        } else {
+            format!("{target_dir}/{name}")
+        };
         if !overwrite.unwrap_or(false) && project.resolve(&rel).map_err(anyhow_err)?.exists() {
             return Err(format!("{rel} already exists"));
         }
@@ -286,7 +347,11 @@ async fn import_files(
 
 /// Copies a project file (typically the output PDF) to a location chosen by the user.
 #[tauri::command]
-async fn export_file(state: State<'_, AppState>, path: String, destination: String) -> CmdResult<()> {
+async fn export_file(
+    state: State<'_, AppState>,
+    path: String,
+    destination: String,
+) -> CmdResult<()> {
     let src = state.project()?.resolve(&path).map_err(anyhow_err)?;
     let bytes = tokio::fs::read(&src).await.map_err(err)?;
     // Write only the contents into a brand-new file. `fs::copy` would also carry over
@@ -337,7 +402,10 @@ async fn compile_tex(
 
     let _guard = state.compile_lock.lock().await;
     state.compiling.store(true, Ordering::SeqCst);
-    let _ = app.emit("compile://started", json!({ "entryPoint": entry_point, "engine": engine }));
+    let _ = app.emit(
+        "compile://started",
+        json!({ "entryPoint": entry_point, "engine": engine }),
+    );
 
     let outcome = compiler::compile_with(engine, &entry, &output_dir, &opts).await;
     state.compiling.store(false, Ordering::SeqCst);
@@ -356,7 +424,10 @@ async fn compile_tex(
 
 #[tauri::command]
 async fn clear_build_dir(state: State<'_, AppState>) -> CmdResult<()> {
-    let dir = state.project()?.resolve(DEFAULT_OUTPUT_DIR).map_err(anyhow_err)?;
+    let dir = state
+        .project()?
+        .resolve(DEFAULT_OUTPUT_DIR)
+        .map_err(anyhow_err)?;
     if dir.exists() {
         tokio::fs::remove_dir_all(&dir).await.map_err(err)?;
     }
@@ -393,7 +464,9 @@ async fn synctex_forward(
     let project = state.project()?;
     let pdf = output_pdf(&project, &main_document)?;
     let source = project.resolve(&file).map_err(anyhow_err)?;
-    synctex::forward(&pdf, &source, line, column).await.map_err(anyhow_err)
+    synctex::forward(&pdf, &source, line, column)
+        .await
+        .map_err(anyhow_err)
 }
 
 #[tauri::command]
@@ -406,7 +479,10 @@ async fn synctex_inverse(
 ) -> CmdResult<Option<SyncTexSource>> {
     let project = state.project()?;
     let pdf = output_pdf(&project, &main_document)?;
-    let Some(loc) = synctex::inverse(&pdf, page, x, y).await.map_err(anyhow_err)? else {
+    let Some(loc) = synctex::inverse(&pdf, page, x, y)
+        .await
+        .map_err(anyhow_err)?
+    else {
         return Ok(None);
     };
     // SyncTeX reports paths like `/root/./chapters/intro.tex`; only files inside the project are openable.
@@ -416,7 +492,10 @@ async fn synctex_inverse(
         .ok()
         .filter(|p| p.starts_with(project.root()))
         .map(|p| project.relative(&p));
-    Ok(file.map(|file| SyncTexSource { file, line: loc.line }))
+    Ok(file.map(|file| SyncTexSource {
+        file,
+        line: loc.line,
+    }))
 }
 
 #[tauri::command]
@@ -433,7 +512,10 @@ fn open_with_system(target: &str) -> CmdResult<()> {
     } else {
         "xdg-open"
     };
-    std::process::Command::new(opener).arg(target).spawn().map_err(err)?;
+    std::process::Command::new(opener)
+        .arg(target)
+        .spawn()
+        .map_err(err)?;
     Ok(())
 }
 
@@ -487,7 +569,11 @@ fn frontend_log(level: String, message: String) {
 /// Watches the project and emits debounced change events:
 /// - `project://changed` `{ paths }` for source edits (by the user elsewhere or by an MCP agent)
 /// - `project://pdf-changed` when a PDF is rebuilt outside this app (e.g. an agent ran `compile_tex`)
-fn start_watcher(app: AppHandle, root: PathBuf, compiling: Arc<AtomicBool>) -> notify::Result<RecommendedWatcher> {
+fn start_watcher(
+    app: AppHandle,
+    root: PathBuf,
+    compiling: Arc<AtomicBool>,
+) -> notify::Result<RecommendedWatcher> {
     let (tx, rx) = std::sync::mpsc::channel::<notify::Result<notify::Event>>();
     let mut watcher = notify::recommended_watcher(tx)?;
     watcher.watch(&root, RecursiveMode::Recursive)?;
@@ -508,7 +594,9 @@ fn start_watcher(app: AppHandle, root: PathBuf, compiling: Arc<AtomicBool>) -> n
                     continue;
                 }
                 for path in ev.paths {
-                    let Ok(rel) = path.strip_prefix(&root) else { continue };
+                    let Ok(rel) = path.strip_prefix(&root) else {
+                        continue;
+                    };
                     let rel = rel.to_string_lossy().replace('\\', "/");
                     if rel.starts_with(DEFAULT_OUTPUT_DIR) {
                         pdf_changed |= rel.ends_with(".pdf");
@@ -627,7 +715,10 @@ fn main() {
                 let handle = app.clone();
                 std::thread::spawn(move || {
                     std::thread::sleep(Duration::from_secs(3));
-                    handle.state::<AppState>().exit_allowed.store(true, Ordering::SeqCst);
+                    handle
+                        .state::<AppState>()
+                        .exit_allowed
+                        .store(true, Ordering::SeqCst);
                     handle.exit(0);
                 });
             }

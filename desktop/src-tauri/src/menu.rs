@@ -8,8 +8,8 @@ use std::sync::Mutex;
 
 use serde::Deserialize;
 use tauri::menu::{
-    AboutMetadataBuilder, CheckMenuItem, CheckMenuItemBuilder, IsMenuItem, MenuBuilder, MenuItem, MenuItemBuilder,
-    SubmenuBuilder,
+    AboutMetadataBuilder, CheckMenuItem, CheckMenuItemBuilder, IsMenuItem, MenuBuilder, MenuItem,
+    MenuItemBuilder, SubmenuBuilder,
 };
 use tauri::{AppHandle, Emitter, Manager, Wry};
 
@@ -24,17 +24,50 @@ const ENGINES: [(&str, &str); 4] = [
 
 /// Items that only make sense with a project open.
 const PROJECT_ITEMS: &[&str] = &[
-    "file.new_file", "file.new_folder", "file.upload", "file.save", "file.reveal", "file.close_project",
-    "edit.find", "edit.replace", "edit.goto_line", "edit.comment", "edit.bold", "edit.italic",
-    "insert.section", "insert.subsection", "insert.subsubsection", "insert.itemize", "insert.enumerate",
-    "insert.figure", "insert.table", "insert.equation", "insert.align", "insert.cite", "insert.ref",
-    "insert.label", "insert.footnote", "insert.link",
-    "view.font_bigger", "view.font_smaller", "view.font_reset",
-    "build.compile", "build.compile_scratch", "build.sync_to_pdf", "build.sync_to_code", "build.word_count",
-    "build.set_main", "build.clear_cache", "help.mcp",
+    "file.new_file",
+    "file.new_folder",
+    "file.upload",
+    "file.save",
+    "file.reveal",
+    "file.close_project",
+    "edit.find",
+    "edit.replace",
+    "edit.goto_line",
+    "edit.comment",
+    "edit.bold",
+    "edit.italic",
+    "insert.section",
+    "insert.subsection",
+    "insert.subsubsection",
+    "insert.itemize",
+    "insert.enumerate",
+    "insert.figure",
+    "insert.table",
+    "insert.equation",
+    "insert.align",
+    "insert.cite",
+    "insert.ref",
+    "insert.label",
+    "insert.footnote",
+    "insert.link",
+    "view.font_bigger",
+    "view.font_smaller",
+    "view.font_reset",
+    "build.compile",
+    "build.compile_scratch",
+    "build.sync_to_pdf",
+    "build.sync_to_code",
+    "build.word_count",
+    "build.set_main",
+    "build.clear_cache",
+    "help.mcp",
 ];
 /// Items that need a compiled PDF.
-const PDF_ITEMS: &[&str] = &["file.download_pdf", "build.sync_to_pdf", "build.sync_to_code"];
+const PDF_ITEMS: &[&str] = &[
+    "file.download_pdf",
+    "build.sync_to_pdf",
+    "build.sync_to_code",
+];
 
 #[derive(Default)]
 pub struct MenuHandles {
@@ -60,7 +93,12 @@ impl Builder<'_> {
         Ok(item)
     }
 
-    fn check(&mut self, id: &str, label: &str, accel: Option<&str>) -> tauri::Result<CheckMenuItem<Wry>> {
+    fn check(
+        &mut self,
+        id: &str,
+        label: &str,
+        accel: Option<&str>,
+    ) -> tauri::Result<CheckMenuItem<Wry>> {
         let mut b = CheckMenuItemBuilder::with_id(id, label);
         if let Some(a) = accel {
             b = b.accelerator(a);
@@ -72,13 +110,18 @@ impl Builder<'_> {
 }
 
 pub fn install(app: &AppHandle) -> tauri::Result<()> {
-    let mut b = Builder { app, handles: MenuHandles::default() };
+    let mut b = Builder {
+        app,
+        handles: MenuHandles::default(),
+    };
     let pkg = app.package_info();
 
     let about = AboutMetadataBuilder::new()
         .name(Some("LocalLeaf"))
         .version(Some(pkg.version.to_string()))
-        .comments(Some("Local-first LaTeX editor. Uses the TeX engines installed on this Mac."))
+        .comments(Some(
+            "Local-first LaTeX editor. Uses the TeX engines installed on this Mac.",
+        ))
         .build();
 
     let app_menu = SubmenuBuilder::new(app, "LocalLeaf")
@@ -98,7 +141,11 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         .build()?;
 
     let file = SubmenuBuilder::new(app, "File")
-        .item(&b.item("file.new_project", "New Project…", Some("CmdOrCtrl+Shift+N"))?)
+        .item(&b.item(
+            "file.new_project",
+            "New Project…",
+            Some("CmdOrCtrl+Shift+N"),
+        )?)
         .item(&b.item("file.open", "Open Folder…", Some("CmdOrCtrl+O"))?)
         .item(&b.item("file.projects", "All Projects", Some("CmdOrCtrl+Shift+P"))?)
         .separator()
@@ -107,10 +154,22 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         .item(&b.item("file.upload", "Upload Files…", Some("CmdOrCtrl+U"))?)
         .separator()
         .item(&b.item("file.save", "Save", Some("CmdOrCtrl+S"))?)
-        .item(&b.item("file.download_pdf", "Download PDF…", Some("CmdOrCtrl+Shift+S"))?)
-        .item(&b.item("file.reveal", "Show Project in Finder", Some("CmdOrCtrl+Alt+R"))?)
+        .item(&b.item(
+            "file.download_pdf",
+            "Download PDF…",
+            Some("CmdOrCtrl+Shift+S"),
+        )?)
+        .item(&b.item(
+            "file.reveal",
+            "Show Project in Finder",
+            Some("CmdOrCtrl+Alt+R"),
+        )?)
         .separator()
-        .item(&b.item("file.close_project", "Close Project", Some("CmdOrCtrl+Shift+W"))?)
+        .item(&b.item(
+            "file.close_project",
+            "Close Project",
+            Some("CmdOrCtrl+Shift+W"),
+        )?)
         .close_window()
         .build()?;
 
@@ -135,7 +194,11 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
     let insert = SubmenuBuilder::new(app, "Insert")
         .item(&b.item("insert.section", "Section", Some("CmdOrCtrl+Alt+1"))?)
         .item(&b.item("insert.subsection", "Subsection", Some("CmdOrCtrl+Alt+2"))?)
-        .item(&b.item("insert.subsubsection", "Subsubsection", Some("CmdOrCtrl+Alt+3"))?)
+        .item(&b.item(
+            "insert.subsubsection",
+            "Subsubsection",
+            Some("CmdOrCtrl+Alt+3"),
+        )?)
         .separator()
         .item(&b.item("insert.itemize", "Bulleted List", None)?)
         .item(&b.item("insert.enumerate", "Numbered List", None)?)
@@ -169,9 +232,21 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         .item(&b.check("view.outline", "File Outline", Some("CmdOrCtrl+Shift+O"))?)
         .item(&b.check("view.logs", "Logs and Errors", Some("CmdOrCtrl+Shift+L"))?)
         .separator()
-        .item(&b.item("view.font_bigger", "Bigger Editor Font", Some("CmdOrCtrl+="))?)
-        .item(&b.item("view.font_smaller", "Smaller Editor Font", Some("CmdOrCtrl+-"))?)
-        .item(&b.item("view.font_reset", "Default Editor Font Size", Some("CmdOrCtrl+0"))?)
+        .item(&b.item(
+            "view.font_bigger",
+            "Bigger Editor Font",
+            Some("CmdOrCtrl+="),
+        )?)
+        .item(&b.item(
+            "view.font_smaller",
+            "Smaller Editor Font",
+            Some("CmdOrCtrl+-"),
+        )?)
+        .item(&b.item(
+            "view.font_reset",
+            "Default Editor Font Size",
+            Some("CmdOrCtrl+0"),
+        )?)
         .separator()
         .item(&theme)
         .separator()
@@ -185,15 +260,27 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
     let compiler = compiler.build()?;
     let build = SubmenuBuilder::new(app, "Project")
         .item(&b.item("build.compile", "Recompile", Some("CmdOrCtrl+Enter"))?)
-        .item(&b.item("build.compile_scratch", "Recompile from Scratch", Some("CmdOrCtrl+Shift+Enter"))?)
+        .item(&b.item(
+            "build.compile_scratch",
+            "Recompile from Scratch",
+            Some("CmdOrCtrl+Shift+Enter"),
+        )?)
         .separator()
         .item(&compiler)
         .item(&b.check("build.auto_compile", "Auto Compile", None)?)
         .item(&b.check("build.draft", "Fast Draft Mode", None)?)
         .item(&b.check("build.stop_on_error", "Stop on First Error", None)?)
         .separator()
-        .item(&b.item("build.sync_to_pdf", "Go to Location in PDF", Some("CmdOrCtrl+Alt+Right"))?)
-        .item(&b.item("build.sync_to_code", "Go to Location in Code", Some("CmdOrCtrl+Alt+Left"))?)
+        .item(&b.item(
+            "build.sync_to_pdf",
+            "Go to Location in PDF",
+            Some("CmdOrCtrl+Alt+Right"),
+        )?)
+        .item(&b.item(
+            "build.sync_to_code",
+            "Go to Location in Code",
+            Some("CmdOrCtrl+Alt+Left"),
+        )?)
         .separator()
         .item(&b.item("build.set_main", "Set Current File as Main Document", None)?)
         .item(&b.item("build.word_count", "Word Count", Some("CmdOrCtrl+Shift+C"))?)
@@ -201,17 +288,26 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         .build()?;
 
     // ⌘W (Close Window) lives in the File menu, as in most Mac apps.
-    let window = SubmenuBuilder::new(app, "Window").minimize().maximize().build()?;
+    let window = SubmenuBuilder::new(app, "Window")
+        .minimize()
+        .maximize()
+        .build()?;
 
     let help = SubmenuBuilder::new(app, "Help")
-        .item(&b.item("help.shortcuts", "Keyboard Shortcuts", Some("CmdOrCtrl+Shift+/"))?)
+        .item(&b.item(
+            "help.shortcuts",
+            "Keyboard Shortcuts",
+            Some("CmdOrCtrl+Shift+/"),
+        )?)
         .item(&b.item("help.mcp", "Connect an AI Agent (MCP)…", None)?)
         .separator()
         .item(&b.item("help.latex_guide", "LaTeX Guide (Wikibooks)", None)?)
         .item(&b.item("help.ctan", "Search Packages on CTAN", None)?)
         .build()?;
 
-    let menus: [&dyn IsMenuItem<Wry>; 8] = [&app_menu, &file, &edit, &insert, &view, &build, &window, &help];
+    let menus: [&dyn IsMenuItem<Wry>; 8] = [
+        &app_menu, &file, &edit, &insert, &view, &build, &window, &help,
+    ];
     let menu = MenuBuilder::new(app).items(&menus).build()?;
     app.set_menu(menu)?;
     *app.state::<MenuState>().lock().expect("menu state") = b.handles;
@@ -267,7 +363,10 @@ pub fn update_menu_state(menu: tauri::State<'_, MenuState>, sync: MenuSync) -> C
     for (engine, _) in ENGINES {
         let id = format!("engine:{engine}");
         set_check(&id, sync.engine == engine);
-        set_enabled_check(&id, sync.project_open && sync.installed_engines.iter().any(|e| e == engine));
+        set_enabled_check(
+            &id,
+            sync.project_open && sync.installed_engines.iter().any(|e| e == engine),
+        );
     }
     for (id, value) in [
         ("build.auto_compile", sync.auto_compile),

@@ -59,7 +59,11 @@ pub async fn run(root: PathBuf) -> Result<()> {
         let msg: Value = match serde_json::from_str(&line) {
             Ok(v) => v,
             Err(e) => {
-                let _ = tx.send(error_response(Value::Null, PARSE_ERROR, &format!("parse error: {e}")));
+                let _ = tx.send(error_response(
+                    Value::Null,
+                    PARSE_ERROR,
+                    &format!("parse error: {e}"),
+                ));
                 continue;
             }
         };
@@ -112,7 +116,10 @@ impl Server {
             "ping" => Ok(json!({})),
             "tools/list" => Ok(tools_list()),
             "tools/call" => self.tools_call(params).await,
-            other => Err(RpcError::new(METHOD_NOT_FOUND, format!("method not found: {other}"))),
+            other => Err(RpcError::new(
+                METHOD_NOT_FOUND,
+                format!("method not found: {other}"),
+            )),
         };
 
         Some(match result {
@@ -147,8 +154,9 @@ impl Server {
             #[serde(default)]
             arguments: Value,
         }
-        let call: CallParams = serde_json::from_value(params)
-            .map_err(|e| RpcError::new(INVALID_PARAMS, format!("invalid tools/call params: {e}")))?;
+        let call: CallParams = serde_json::from_value(params).map_err(|e| {
+            RpcError::new(INVALID_PARAMS, format!("invalid tools/call params: {e}"))
+        })?;
 
         let outcome = match call.name.as_str() {
             "compile_tex" => self.compile_tex(call.arguments).await,
@@ -156,7 +164,10 @@ impl Server {
             "write_project_file" => self.write_project_file(call.arguments).await,
             "list_available_engines" => Ok(list_available_engines()),
             other => {
-                return Err(RpcError::new(INVALID_PARAMS, format!("unknown tool: {other}")));
+                return Err(RpcError::new(
+                    INVALID_PARAMS,
+                    format!("unknown tool: {other}"),
+                ));
             }
         };
 
@@ -181,7 +192,8 @@ impl Server {
             #[serde(default)]
             draft: bool,
         }
-        let args: Args = serde_json::from_value(args).context("invalid arguments for compile_tex")?;
+        let args: Args =
+            serde_json::from_value(args).context("invalid arguments for compile_tex")?;
 
         let settings = self.project.load_settings().unwrap_or_default();
         let entry_rel = match args.entry_point {
@@ -203,10 +215,18 @@ impl Server {
                     .ok_or_else(|| anyhow!("no TeX engine installed (looked for pdflatex, xelatex, lualatex, tectonic)"))?
             }
         };
-        let output_dir = self.resolve(args.output_dir.as_deref().unwrap_or(crate::DEFAULT_OUTPUT_DIR))?;
+        let output_dir = self.resolve(
+            args.output_dir
+                .as_deref()
+                .unwrap_or(crate::DEFAULT_OUTPUT_DIR),
+        )?;
 
         // Like Overleaf's default, keep going past errors so a PDF is produced whenever possible.
-        let opts = CompileOptions { synctex: true, stop_on_first_error: args.stop_on_first_error, draft: args.draft };
+        let opts = CompileOptions {
+            synctex: true,
+            stop_on_first_error: args.stop_on_first_error,
+            draft: args.draft,
+        };
         let mut result = compiler::compile_with(engine, &entry, &output_dir, &opts).await?;
         result.stdout = tail(&result.stdout, MAX_STREAM_CHARS);
         result.stderr = tail(&result.stderr, MAX_STREAM_CHARS);
@@ -214,7 +234,10 @@ impl Server {
 
         // Paths relative to the project root, diagnostics pointing at project files.
         let value = self.project.relativize_compilation(&entry, &result);
-        Ok(ToolOutput { value, is_error: !success })
+        Ok(ToolOutput {
+            value,
+            is_error: !success,
+        })
     }
 
     async fn read_project_file(&self, args: Value) -> Result<ToolOutput> {
@@ -222,7 +245,8 @@ impl Server {
         struct Args {
             path: String,
         }
-        let args: Args = serde_json::from_value(args).context("invalid arguments for read_project_file")?;
+        let args: Args =
+            serde_json::from_value(args).context("invalid arguments for read_project_file")?;
         let content = self.project.read_text(&args.path).await?;
         let path = self.project.resolve(&args.path)?;
         Ok(ToolOutput {
@@ -237,8 +261,11 @@ impl Server {
             path: String,
             content: String,
         }
-        let args: Args = serde_json::from_value(args).context("invalid arguments for write_project_file")?;
-        self.project.write(&args.path, args.content.as_bytes()).await?;
+        let args: Args =
+            serde_json::from_value(args).context("invalid arguments for write_project_file")?;
+        self.project
+            .write(&args.path, args.content.as_bytes())
+            .await?;
         let path = self.project.resolve(&args.path)?;
         Ok(ToolOutput {
             value: json!({ "path": self.relative(&path), "bytes_written": args.content.len() }),
@@ -267,7 +294,10 @@ struct RpcError {
 
 impl RpcError {
     fn new(code: i64, message: impl Into<String>) -> Self {
-        Self { code, message: message.into() }
+        Self {
+            code,
+            message: message.into(),
+        }
     }
 }
 
@@ -283,7 +313,10 @@ fn list_available_engines() -> ToolOutput {
             })
         })
         .collect();
-    ToolOutput { value: json!({ "engines": engines }), is_error: false }
+    ToolOutput {
+        value: json!({ "engines": engines }),
+        is_error: false,
+    }
 }
 
 fn tools_list() -> Value {
