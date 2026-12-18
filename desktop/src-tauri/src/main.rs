@@ -677,6 +677,7 @@ fn main() {
             overleaf_bridge::overleaf_projects,
             overleaf_bridge::checkout::overleaf_checkout,
             overleaf_bridge::overleaf_review,
+            overleaf_bridge::actions::overleaf_review_action,
             open_project,
             create_project,
             close_project,

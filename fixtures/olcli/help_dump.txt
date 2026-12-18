@@ -306,3 +306,74 @@ Options:
   --force             Overwrite local files even if newer
   --cookie <session>  Session cookie override
   -h, --help          display help for command
+Usage: olcli comments add [options] <file> <message> [project]
+
+Add a comment to selected text in a doc
+
+Options:
+  --text <text>       Selected source text; the first match is used by default
+  --occurrence <n>    Use the nth match for --text
+  --position <n>      Zero-based character offset in the doc
+  --line <n>          One-based line number
+  --column <n>        One-based column number
+  --length <n>        Selection length when using --position or --line/--column
+  --json              Output as JSON
+  --cookie <session>  Session cookie override
+  -h, --help          display help for command
+Usage: olcli comments reply [options] <threadId> <body> [project]
+
+Reply to a comment thread with a message
+
+Options:
+  --json              Output as JSON
+  --cookie <session>  Session cookie override
+  -h, --help          display help for command
+Usage: olcli comments resolve [options] <threadId> [project]
+
+Resolve a comment thread
+
+Options:
+  --json              Output as JSON
+  --cookie <session>  Session cookie override
+  -h, --help          display help for command
+Usage: olcli comments reopen [options] <threadId> [project]
+
+Reopen a resolved comment thread
+
+Options:
+  --json              Output as JSON
+  --cookie <session>  Session cookie override
+  -h, --help          display help for command
+Usage: olcli download [options] <file> [project]
+
+Download a single file from project
+
+Options:
+  -o, --output <path>  Output path, or "-" for stdout (default: same as file
+                       name)
+  --lines <range>      Slice a text file to 1-based line range (e.g. 1-50, 20-,
+                       or 10)
+  --cookie <session>   Session cookie override
+  -h, --help           display help for command
+Usage: olcli changes accept [options] <ids...>
+
+Accept tracked changes by id (ids from: olcli comments list --changes)
+
+Options:
+  -p, --project <project>  Project name or ID (default: the project in
+                           .olcli.json in the current directory)
+  --json                   Output as JSON
+  --cookie <session>       Session cookie override
+  -h, --help               display help for command
+Usage: olcli changes reject [options] <ids...>
+
+Reject tracked changes by id: removes suggested insertions, restores suggested
+deletions. Shows a preview and writes nothing unless --yes is given
+
+Options:
+  -p, --project <project>  Project name or ID (default: the project in
+                           .olcli.json in the current directory)
+  -y, --yes                Apply the rejection after showing the preview
+  --json                   Output as JSON
+  --cookie <session>       Session cookie override
+  -h, --help               display help for command

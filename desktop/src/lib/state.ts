@@ -131,6 +131,7 @@ export const state = reactive({
 export type EditorCommand = "find" | "replace" | "gotoLine" | "comment" | "bold" | "italic";
 
 export const editorBridge: {
+  selection?: () => { position: number; text: string } | null;
   setContent?: (text: string) => void;
   goto?: (line: number, column?: number, length?: number) => void;
   focus?: () => void;

@@ -187,6 +187,11 @@ onMounted(() => {
     parent: host.value!,
     state: EditorState.create({ doc: state.content, extensions: extensions() }),
   });
+  editorBridge.selection = () => {
+    if (!view || view.state.selection.ranges.length !== 1) return null;
+    const { from, to } = view.state.selection.main;
+    return { position: from, text: view.state.sliceDoc(from, to) };
+  };
   editorBridge.setContent = setContent;
   editorBridge.goto = goto;
   editorBridge.focus = () => view?.focus();
@@ -197,7 +202,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   editorBridge.setContent = editorBridge.goto = editorBridge.focus = undefined;
-  editorBridge.command = editorBridge.insert = undefined;
+  editorBridge.selection = editorBridge.command = editorBridge.insert = undefined;
   view?.destroy();
   view = null;
 });
