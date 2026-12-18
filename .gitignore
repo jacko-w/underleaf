@@ -4,3 +4,5 @@
 spec.md
 .env*
 /local-test-projects/
+.olauth
+.olcli.json

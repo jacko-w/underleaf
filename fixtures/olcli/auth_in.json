@@ -1,0 +1,12 @@
+{
+  "instance": "https://www.overleaf.com",
+  "account": null,
+  "credentialSource": "OVERLEAF_SESSION environment variable",
+  "cookieName": "overleaf_session2",
+  "cookie": "masked",
+  "configFile": "config.json",
+  "passwordStored": false,
+  "signedIn": true,
+  "warnings": [],
+  "projects": 1
+}

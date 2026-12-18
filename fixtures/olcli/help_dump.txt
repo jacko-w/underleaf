@@ -1,0 +1,300 @@
+1.3.0
+Usage: olcli [options] [command]
+
+Overleaf CLI - interact with Overleaf projects from the command line
+
+Options:
+  -V, --version                                      output the version number
+  --base-url <url>                                   Overleaf instance URL (overrides OVERLEAF_BASE_URL and config)
+  --cookie-name <name>                               Session cookie name (default: overleaf_session2; or overleaf.sid)
+  --timeout <ms>                                     HTTP request timeout in milliseconds
+  --verbose                                          Print every HTTP request, status and error body to stderr
+  --no-color                                         Turn off color (same as setting NO_COLOR)
+  -h, --help                                         display help for command
+
+Account:
+  auth [options]                                     Authenticate with Overleaf using a session cookie or email/password
+  logout                                             Clear stored credentials
+
+Projects:
+  list|ls [options]                                  List all projects
+  info [options] [project]                           Show project details (by name or ID)
+  project                                            Operate on projects themselves (create, rename, bulk rename, history)
+
+Sync:
+  pull [options] [project] [dir]                     Download project files to local directory
+  push [options] [dir]                               Upload local changes to Overleaf project
+  sync [options] [dir]                               Pull then push (bidirectional sync, propagates local deletions)
+  diff [options] [project] [dir]                     Show content differences between local files and the remote project
+
+Files:
+  download [options] <file> [project]                Download a single file from project
+  upload [options] <file> [project]                  Upload a file to a project
+  edit [options] <file> [project]                    Edit a text document via real-time OT (non-upload)
+  delete|rm [options] <file> [project]               Delete a file or folder from a project
+  rename|mv [options] <oldname> <newname> [project]  Rename or move a file or folder in a project
+  zip [options] [project]                            Download project as zip archive
+
+Build:
+  compile [options] [project]                        Compile a project (trigger PDF generation)
+  pdf [options] [project]                            Compile and download PDF
+  output [options] [type]                            Download compile output files (bbl, log, aux, etc.)
+
+Review:
+  comments                                           View and manage Overleaf comments
+  changes                                            Accept, reject or suggest tracked changes (premium projects)
+
+Settings:
+  config                                             Manage olcli configuration
+  ignored [options] [dir]                            Show ignore patterns currently in effect for a project directory
+
+Help:
+  help [command]                                     Help for a command, or a topic: exit-codes, environment
+
+Environment:
+  OVERLEAF_SESSION        session cookie (instead of olcli auth)
+  OVERLEAF_EMAIL, OVERLEAF_PASSWORD
+                          password login when no session cookie works;
+                          self-hosted servers without reCAPTCHA only
+                          (overleaf.com: olcli auth --browser)
+  OVERLEAF_BASE_URL       instance URL, like --base-url
+  OVERLEAF_COOKIE_NAME    session cookie name, like --cookie-name
+  OVERLEAF_TIMEOUT        HTTP timeout in milliseconds, like --timeout
+  OLCLI_CONCURRENCY       documents fetched in parallel by comments list
+  HTTPS_PROXY             proxy for https:// instances (CONNECT tunnel)
+  HTTP_PROXY              proxy for http:// instances
+  NO_PROXY                comma-separated hosts that bypass the proxy
+                          (localhost and 127.0.0.1 are always direct)
+  NO_COLOR                turn off color
+Usage: olcli auth [options] [command]
+
+Authenticate with Overleaf using a session cookie or email/password
+
+Options:
+  --cookie [session]     Session cookie; omit the value to be prompted, "-"
+                         reads stdin
+  --email <email>        Account email for password login (self-hosted servers
+                         without reCAPTCHA)
+  --password <password>  Account password (omit to be prompted; see warning
+                         below)
+  --save-password        Persist the password in the config file, in plaintext
+  --no-save-password     Do not persist the password (the default; kept for
+                         existing scripts)
+  --save-local           Save to .olauth in current directory
+  --browser              Sign in in a browser window; only the session cookie is
+                         kept
+  -h, --help             display help for command
+
+Commands:
+  status [options]       Show instance, account, credential source and a masked
+                         cookie
+
+Easiest: olcli auth --browser opens the login page of the instance in Chrome,
+Edge, Chromium or Brave, with a new temporary profile (not your own), and
+waits up to 5 minutes until you have signed in. Works with SSO, Google, ORCID
+and two-factor logins. olcli keeps only the session cookie; it never sees your
+password. The browser and the profile are removed afterwards. Set
+OLCLI_BROWSER to the browser (an .app bundle or the executable) when it is
+not found. Needs Node 22 or newer.
+
+Get your session cookie: sign in to Overleaf in a browser, open the developer
+tools (F12), then Application (Chrome, Edge) or Storage (Firefox), Cookies,
+and copy the value of overleaf_session2 (overleaf.sid on older self-hosted
+instances). Then either:
+  olcli auth --cookie                       prompts, input stays hidden
+  pbpaste | olcli auth --cookie -           reads the cookie from stdin
+A value given on the command line works too, but lands in your shell history.
+
+Password sign-in (--email) works only on self-hosted servers without
+reCAPTCHA. overleaf.com requires a captcha for it, which olcli cannot
+complete; use --browser or --cookie there.
+
+The password is not stored unless you ask for it with --save-password. A
+session cookie is stored either way, and that is what later commands use; the
+password only buys an automatic re-login once the cookie expires.
+
+Passing --password puts the password in your shell history. Omit it to be
+prompted instead, or set OVERLEAF_EMAIL and OVERLEAF_PASSWORD, which every
+command reads without needing 'auth' at all (self-hosted servers without
+reCAPTCHA only).
+Usage: olcli auth status [options]
+
+Show instance, account, credential source and a masked cookie
+
+Options:
+  --json      Output as JSON
+  -h, --help  display help for command
+
+Exits 4 when no credential is found or Overleaf rejects the session, and 1
+when Overleaf cannot be reached, so 'olcli auth status || olcli auth' signs
+in only when needed (see: olcli help exit-codes). The cookie is
+shown masked: its last four characters and its length.
+
+Credential sources, first match wins:
+  1. OVERLEAF_SESSION environment variable
+  2. .olauth file in the current directory
+  3. Global config file
+  4. OVERLEAF_EMAIL/OVERLEAF_PASSWORD, or a password saved with --save-password
+Usage: olcli list|ls [options]
+
+List all projects
+
+Options:
+  --json              Output as JSON
+  -n, --limit <n>     Limit number of results
+  --cookie <session>  Session cookie override
+  -h, --help          display help for command
+Usage: olcli comments list [options] [project]
+
+List project comments with selected source text and location
+
+Options:
+  --status <status>   Filter by status: open, resolved, or all (default: all)
+                      (default: "all")
+  --context <n>       Include N lines of source context around each comment
+  --concurrency <n>   Sockets used to fetch docs in parallel, 1-8 (default:
+                      OLCLI_CONCURRENCY or 4)
+  --changes           Also list tracked changes (suggested insertions and
+                      deletions); with --json the output becomes { comments,
+                      changes }
+  --json              Output as JSON
+  --cookie <session>  Session cookie override
+  -h, --help          display help for command
+Usage: olcli changes [options] [command]
+
+Accept, reject or suggest tracked changes (premium projects)
+
+Options:
+  -h, --help                          display help for command
+
+Commands:
+  accept [options] <ids...>           Accept tracked changes by id (ids from:
+                                      olcli comments list --changes)
+  reject [options] <ids...>           Reject tracked changes by id: removes
+                                      suggested insertions, restores suggested
+                                      deletions. Shows a preview and writes
+                                      nothing unless --yes is given
+  suggest [options] <file> [project]  Experimental: turn edits already on
+                                      Overleaf into tracked changes. Shows a
+                                      preview and writes nothing unless --yes is
+                                      given
+  help [command]                      display help for command
+
+Tracked changes need a project whose owner has an Overleaf premium plan;
+collaborators on any plan can then accept and reject them.
+Usage: olcli diff [options] [project] [dir]
+
+Show content differences between local files and the remote project
+
+Options:
+  --name-only            List changed paths instead of printing patches
+  --file <path>          Diff a single file
+  -U, --unified <n>      Lines of context around each hunk (default: 3)
+  --exit-code            Exit 1 if anything differs, 0 if nothing does, 2 on
+                         failure (for CI)
+  --latexdiff            Mark the revision up inside the document with latexdiff
+                         (requires latexdiff on PATH)
+  --pdf                  Compile the marked-up document on Overleaf and download
+                         the PDF (implies --latexdiff)
+  -r, --resource <path>  Root .tex document to mark up (default: the only file
+                         declaring \documentclass)
+  -o, --output <path>    Where to write the marked-up .tex (default:
+                         .olcli-diff/<root>-diff.tex)
+  --no-flatten           Leave \input/\include in place instead of inlining them
+  --latexdiff-opt <opt>  Pass an option straight through to latexdiff
+                         (repeatable)
+  --no-default-ignore    Disable built-in LaTeX artifact ignore list (only
+                         .olignore applies)
+  --no-ignore            Disable all ignore filtering
+  --cookie <session>     Session cookie override
+  -h, --help             display help for command
+
+The remote side is fetched fresh on every run, so the diff describes the
+project as it is right now - which is what a subsequent push would overwrite.
+It is not a comparison against the last pull. A collaborator editing between
+diff and push can still change the outcome; the fetch time is printed for that
+reason.
+
+--latexdiff hands those same two sides to latexdiff and marks the revision up
+inside the document instead: struck through is what a push would overwrite,
+underlined is what it would upload. --pdf additionally uploads the marked-up
+document to the project for one compile, downloads the PDF, and removes it
+again - so a reviewable PDF needs no local TeX installation.
+
+--exit-code makes the command a CI gate, with diff(1)'s statuses: 0 when
+nothing differs, 1 when something does, and 2 when the run itself failed. The
+last one matters - without it a pipeline cannot tell a changed file from an
+expired session cookie. It applies to whatever was compared, so --file narrows
+the gate to one file, and it reports on the project even under --latexdiff,
+where the markup only covers the root document.
+Usage: olcli sync [options] [dir]
+
+Pull then push (bidirectional sync, propagates local deletions)
+
+Options:
+  -p, --project <project>  Project name or ID (overrides .olcli.json)
+  --ot                     Edit text documents via Socket.IO OT (applyOtUpdate)
+                           instead of HTTP upload
+  --track                  With --ot, submit text edits as Tracked Changes
+                           suggestions
+  --force                  With --ot, push without 3-way merge (local overwrites
+                           concurrent remote edits)
+  --no-delete              Do not propagate local deletions to the remote
+                           (safer)
+  --dry-run                Show what would change without applying
+  --no-default-ignore      Disable built-in LaTeX artifact ignore list (only
+                           .olignore applies)
+  --no-ignore              Disable all ignore filtering (escape hatch — uploads
+                           everything)
+  --show-ignored           Print files skipped by ignore rules
+  --cookie <session>       Session cookie override
+  -h, --help               display help for command
+
+With the global --verbose, sync also lists each file it deleted on the remote,
+skipped, or pushed. Combine it with --dry-run to preview deletions:
+  olcli sync --dry-run --verbose
+Usage: olcli push [options] [dir]
+
+Upload local changes to Overleaf project
+
+Options:
+  -p, --project <project>  Project name or ID (overrides .olcli.json)
+  --all                    Upload all files (not just changed)
+  --ot                     Edit text documents via Socket.IO OT (applyOtUpdate)
+                           instead of HTTP upload
+  --track                  With --ot, submit text edits as Tracked Changes
+                           suggestions
+  --force                  With --ot, push without 3-way merge (local overwrites
+                           concurrent remote edits)
+  --delete                 Propagate local deletions to the remote (opt-in; see
+                           docs)
+  --dry-run                Show what would be uploaded without uploading
+  --probe-folder           Probe for correct folder ID (use if uploads fail with
+                           folder_not_found)
+  --no-default-ignore      Disable built-in LaTeX artifact ignore list (only
+                           .olignore applies)
+  --no-ignore              Disable all ignore filtering (escape hatch — uploads
+                           everything)
+  --show-ignored           Print files skipped by ignore rules
+  --cookie <session>       Session cookie override
+  -h, --help               display help for command
+Exit statuses of olcli, the same for every command:
+
+  0    success
+  1    failure without a more specific status (network, Overleaf error,
+       project or file not found, compile failed)
+  2    usage error: unknown command or option, missing argument, invalid
+       value, no project given
+  3    reserved for "differences found"
+  4    not signed in, or Overleaf rejected the session (run: olcli auth)
+  5    conflict: the project changed since the preview, or the write would
+       collide with what is there; nothing was written
+  130  interrupted (Ctrl-C)
+
+diff --exit-code keeps the statuses of diff(1): 0 when nothing differs, 1
+when something does, 2 when the run failed for any reason, including a
+missing or expired session.
+
+Example:
+  olcli auth status --json > /dev/null || olcli auth --browser
+  olcli pull "Paper"; case $? in 4) echo "sign in again";; esac

@@ -8,6 +8,7 @@
 //! picked up by the file watcher and pushed to the UI as events.
 
 mod menu;
+mod overleaf_bridge;
 mod projects;
 
 use std::collections::BTreeSet;
@@ -669,6 +670,10 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            overleaf_bridge::overleaf_status,
+            overleaf_bridge::overleaf_sign_in,
+            overleaf_bridge::overleaf_projects,
+            overleaf_bridge::overleaf_review,
             open_project,
             create_project,
             close_project,
