@@ -1,4 +1,5 @@
 //! Fixed olcli commands. Authentication and session storage belong to olcli.
+pub(crate) mod actions;
 pub(crate) mod checkout;
 use crate::AppState;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -21,6 +22,7 @@ pub(crate) enum BridgeError {
     SignInRequired,
     NoProject,
     Unlinked,
+    SelectionMismatch,
     Timeout,
     Failed {
         command: String,
@@ -57,6 +59,8 @@ pub(crate) struct Project {
 
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct Review {
+    #[serde(skip_deserializing, rename = "projectId")]
+    project_id: String,
     comments: Vec<Comment>,
     changes: Vec<Change>,
 }
@@ -159,16 +163,21 @@ const SIGN_IN: &[&str] = &["auth", "--browser"];
 const PROJECTS: &[&str] = &["list", "--json"];
 const REVIEW: &[&str] = &["comments", "list", "--context", "2", "--changes", "--json"];
 
+// Only fixed arguments are safe to include in diagnostics.
+fn command_label(args: &[&str]) -> String {
+    match args {
+        ["pull" | "download", ..] => args[0].into(),
+        ["comments" | "changes", action, ..] if *action != "list" => args[..2].join(" "),
+        _ => args.join(" "),
+    }
+}
+
 fn check_exit(args: &[&str], code: Option<i32>) -> Result<()> {
     match code {
         Some(0) => Ok(()),
         Some(4) => Err(BridgeError::SignInRequired),
         _ => Err(BridgeError::Failed {
-            command: if args.first() == Some(&"pull") {
-                "pull".into()
-            } else {
-                args.join(" ")
-            },
+            command: command_label(args),
             code,
         }),
     }
@@ -234,7 +243,7 @@ fn invalid_response(
     error: serde_json::Error,
 ) -> BridgeError {
     BridgeError::InvalidResponse {
-        command: args.join(" "),
+        command: command_label(args),
         version,
         code: 0,
         line: error.line(),
@@ -261,10 +270,10 @@ pub(crate) async fn overleaf_projects() -> Result<Vec<Project>> {
 #[tauri::command]
 pub(crate) async fn overleaf_review(state: tauri::State<'_, AppState>) -> Result<Review> {
     let root = state.open_root().ok_or(BridgeError::NoProject)?;
-    if !root.join(".olcli.json").is_file() {
-        return Err(BridgeError::Unlinked);
-    }
-    read_json(REVIEW, Some(&root)).await
+    let project_id = checkout::linked_id(&root)?;
+    let mut review: Review = read_json(REVIEW, Some(&root)).await?;
+    review.project_id = project_id;
+    Ok(review)
 }
 
 #[cfg(test)]

@@ -51,6 +51,7 @@ const handlers = {
   open_project: () => ({
     root: displayRoot,
     name: path.basename(displayRoot),
+    overleafName: process.env.DOCS ? null : "Sample",
     mainDocument: "main.tex",
     tree: tree(),
     mcpCommand: ["/Applications/LocalLeaf.app/Contents/MacOS/localleaf", "--mcp", "--root", displayRoot],
@@ -161,6 +162,19 @@ await page.addInitScript(() => {
         listeners.push({ event: args.event, handler: args.handler });
         return next++;
       }
+      if (cmd === "overleaf_review") {
+        const thread = { threadId: "thread", path: "main.tex", line: 13, selectedText: "world", resolved: false, messages: [] };
+        return { projectId: "sample", comments: [thread], changes: [] };
+      }
+      if (cmd === "overleaf_review_action") {
+        window.__actions.push(args.action);
+        if (window.__expired) throw { kind: "signInRequired" };
+        return;
+      }
+      if (cmd === "overleaf_sign_in") {
+        window.__expired = false;
+        return;
+      }
       const r = await window.__bridge(cmd, args);
       return r && r.__bytes ? new Uint8Array(r.__bytes).buffer : r;
     },
@@ -232,6 +246,35 @@ if (!(await page.evaluate(() => window.getSelection().toString())).includes("wor
 const lineBackground = await textLine.evaluate((line) => getComputedStyle(line).backgroundColor);
 if (lineBackground !== "rgba(0, 0, 0, 0)") throw new Error("active line obscures the selection");
 console.log("ok  mouse drag selects text");
+
+// Only an explicit confirmation may send a review action, including after sign-in.
+await page.evaluate(() => { window.__actions = []; });
+const selected = await page.evaluate(() => window.getSelection().toString());
+await page.getByTitle("Review", { exact: true }).click();
+const dialog = page.getByRole("dialog");
+const confirm = (name) => dialog.getByRole("button", { name, exact: true }).click();
+await page.getByRole("button", { name: "Comment on selection" }).click();
+await confirm("Cancel");
+if (await page.evaluate(() => window.__actions.length)) throw new Error("cancel posted a comment");
+await page.getByRole("button", { name: "Comment on selection" }).click();
+await dialog.getByRole("textbox").fill("Sample comment");
+await confirm("Post comment");
+await dialog.waitFor({ state: "hidden" });
+const posted = await page.evaluate(() => window.__actions[0]);
+if (posted.text !== selected || posted.path !== "main.tex") throw new Error("wrong comment selection");
+await page.evaluate(() => { window.__expired = true; });
+await page.getByRole("button", { name: "Reply", exact: true }).click();
+await dialog.getByRole("textbox").fill("Sample reply");
+await confirm("Post reply");
+await confirm("Sign in");
+await dialog.getByRole("button", { name: "Post reply" }).waitFor();
+if (await page.evaluate(() => window.__actions.length !== 2)) throw new Error("sign-in retried a write");
+await confirm("Post reply");
+await dialog.waitFor({ state: "hidden" });
+const reply = await page.evaluate(() => window.__actions[2]);
+if (reply.id !== "thread" || reply.body !== "Sample reply") throw new Error("reply draft lost");
+await page.getByTitle("Close review").click();
+console.log("ok  comment selection, cancellation and reply after sign-in");
 
 // Our own autosave echoed by the file watcher must not look like an external edit.
 await newLine("autosaved text");

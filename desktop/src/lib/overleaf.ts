@@ -50,13 +50,19 @@ export interface TrackedChange extends ReviewLocation {
 }
 
 export interface Review {
+  projectId: string;
   comments: CommentThread[];
   changes: TrackedChange[];
 }
 
+export type ReviewAction =
+  | { kind: "add"; path: string; position: number; text: string; body: string }
+  | { kind: "reply"; id: string; body: string }
+  | { kind: "resolve" | "reopen" | "accept" | "reject"; id: string };
+
 export type OverleafError =
   | { kind: "setup" | "folder"; message: string }
-  | { kind: "signInRequired" | "noProject" | "unlinked" | "timeout" }
+  | { kind: "signInRequired" | "noProject" | "unlinked" | "timeout" | "selectionMismatch" }
   | { kind: "failed"; command: string; code: number | null }
   | { kind: "invalidResponse"; command: string; version: string | null; code: number; line: number; column: number };
 
@@ -66,5 +72,7 @@ export const overleaf = {
   projects: () => invoke<OverleafProject[]>("overleaf_projects"),
   checkout: (root: string, project: OverleafProject, action: "pull" | "link") =>
     invoke<void>("overleaf_checkout", { root, link: { projectId: project.id, projectName: project.name }, action }),
+  applyReview: (projectId: string, action: ReviewAction) =>
+    invoke<void>("overleaf_review_action", { projectId, action }),
   review: () => invoke<Review>("overleaf_review"),
 };

@@ -1,0 +1,82 @@
+<script setup lang="ts">
+import { onMounted, ref } from "vue";
+import { overleaf, type OverleafError, type ReviewAction } from "../lib/overleaf";
+import Btn from "./Btn.vue";
+import Modal from "./Modal.vue";
+
+const props = defineProps<{ action: ReviewAction; quote: string; change?: "insert" | "delete"; projectId: string }>();
+const emit = defineEmits<{ close: []; submitted: [] }>();
+
+const labels = {
+  add: "Post comment",
+  reply: "Post reply",
+  resolve: "Resolve thread",
+  reopen: "Reopen thread",
+  accept: "Accept change",
+  reject: "Reject change",
+};
+const label = labels[props.action.kind];
+const keepText = props.change === "insert" ? props.action.kind === "accept" : props.action.kind === "reject";
+const writing = "body" in props.action;
+const input = ref<HTMLTextAreaElement>();
+const body = ref("");
+const sending = ref(false);
+const error = ref<OverleafError>();
+onMounted(() => input.value?.focus());
+
+async function submit() {
+  if (sending.value || (writing && !body.value.trim())) return;
+  sending.value = true;
+  try {
+    if (error.value?.kind === "signInRequired") {
+      await overleaf.signIn();
+      error.value = undefined;
+      return;
+    }
+    const action = props.action;
+    await overleaf.applyReview(props.projectId, "body" in action ? { ...action, body: body.value.trim() } : action);
+    emit("submitted");
+  } catch (reason) {
+    error.value = reason as OverleafError;
+  } finally {
+    sending.value = false;
+  }
+}
+</script>
+
+<template>
+  <Modal :title="label + ' on Overleaf'" @close="!sending && emit('close')">
+    <div class="space-y-3 px-5 py-4 text-[14px]">
+      <blockquote class="max-h-36 overflow-auto border-l-2 border-accent pl-3 font-mono text-[13px] whitespace-pre-wrap [overflow-wrap:anywhere]">{{ quote }}</blockquote>
+      <textarea
+        v-if="writing"
+        ref="input"
+        v-model="body"
+        :disabled="sending"
+        rows="4"
+        :aria-label="action.kind === 'add' ? 'Comment' : 'Reply'"
+        :placeholder="action.kind === 'add' ? 'Write a comment…' : 'Write a reply…'"
+        class="w-full rounded border border-surface-border bg-surface p-3 outline-none focus:border-accent"
+        @keydown.meta.enter.stop
+        @keydown.ctrl.enter.stop
+      />
+      <p v-if="change">
+        This will {{ keepText ? "keep the quoted text in" : "remove the quoted text from" }} the shared document on Overleaf.
+        Your local copy will stay unchanged.
+      </p>
+      <p v-else class="text-surface-muted">Visible to collaborators on Overleaf. Local edits stay on this Mac.</p>
+      <div v-if="error" role="alert" class="rounded bg-warning-light p-3">
+        <span v-if="error.kind === 'selectionMismatch'">The selected text doesn’t match Overleaf at this position. Nothing was posted.</span>
+        <span v-else-if="error.kind === 'signInRequired'">Your session expired. Sign in, then confirm again.</span>
+        <span v-else-if="error.kind === 'unlinked' || error.kind === 'noProject'">The project link changed. Reopen the review panel.</span>
+        <span v-else>Couldn’t confirm the update. Check Overleaf before trying again.</span>
+      </div>
+    </div>
+    <template #footer>
+      <Btn :disabled="sending" @click="emit('close')">Cancel</Btn>
+      <Btn :variant="action.kind === 'reject' ? 'danger' : 'primary'" :disabled="sending || (writing && !body.trim())" @click="submit">
+        {{ sending ? "Please wait…" : error?.kind === "signInRequired" ? "Sign in" : label }}
+      </Btn>
+    </template>
+  </Modal>
+</template>

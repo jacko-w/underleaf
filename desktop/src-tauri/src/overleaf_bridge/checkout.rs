@@ -36,6 +36,10 @@ fn read_link(root: &Path) -> Result<Option<Link>> {
     }
 }
 
+pub(super) fn linked_id(root: &Path) -> Result<String> {
+    Ok(read_link(root)?.ok_or(BridgeError::Unlinked)?.project_id)
+}
+
 pub(crate) fn linked_name(root: &Path) -> Option<String> {
     read_link(root).ok().flatten().map(|link| link.project_name)
 }
