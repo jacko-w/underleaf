@@ -5,7 +5,7 @@ import { readStored, writeStored } from "./storage";
 export type OverallTheme = "dark" | "light" | "system";
 export type EditorThemeId = "overleaf-dark" | "overleaf-light" | "textmate" | "solarized-dark" | "monokai";
 export type Keybindings = "default" | "vim" | "emacs";
-export type FontFamily = "jetbrains" | "monaco" | "menlo" | "sf-mono" | "courier";
+export type FontFamily = "geist" | "jetbrains" | "monaco" | "menlo" | "sf-mono" | "courier";
 export type LineHeight = "compact" | "normal" | "wide";
 
 export interface Settings {
@@ -32,7 +32,7 @@ const DEFAULTS: Settings = {
   overallTheme: "dark",
   editorTheme: "auto",
   fontSize: 14,
-  fontFamily: "jetbrains",
+  fontFamily: "geist",
   lineHeight: "normal",
   keybindings: "default",
   lineWrapping: true,
@@ -43,6 +43,7 @@ const DEFAULTS: Settings = {
 };
 
 export const FONT_FAMILIES: Record<FontFamily, { label: string; css: string }> = {
+  geist: { label: "Geist Mono (local)", css: '"Geist Mono", "JetBrains Mono", Menlo, monospace' },
   jetbrains: { label: "JetBrains Mono", css: '"JetBrains Mono", Menlo, Monaco, monospace' },
   monaco: { label: "Monaco / Menlo", css: 'Monaco, Menlo, "Ubuntu Mono", Consolas, monospace' },
   menlo: { label: "Menlo", css: "Menlo, Monaco, Consolas, monospace" },

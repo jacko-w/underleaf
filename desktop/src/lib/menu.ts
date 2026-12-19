@@ -47,6 +47,10 @@ const INSERTS: Record<string, { tpl: string; complete?: boolean }> = {
   link: { tpl: "\\href{#{https://}}{#{}}" },
 };
 
+export function insertTable() {
+  if (state.openKind === "text") editorBridge.insert?.(INSERTS.table.tpl);
+}
+
 const EDITOR_COMMANDS: Record<string, EditorCommand> = {
   "edit.find": "find",
   "edit.replace": "replace",
@@ -108,7 +112,7 @@ async function handle(id: string) {
       return closeProject();
     case "file.new_file":
     case "file.new_folder":
-      state.ui.showReview = false;
+      if (!state.ui.layers) state.ui.showReview = false;
       state.ui.sidebarCollapsed = false;
       state.ui.fileModal = id === "file.new_file" ? "file" : "folder";
       return;
@@ -127,8 +131,8 @@ async function handle(id: string) {
     case "file.reveal":
       return revealProject();
     case "view.file_tree":
-      state.ui.sidebarCollapsed = !state.ui.showReview && !state.ui.sidebarCollapsed;
-      state.ui.showReview = false;
+      state.ui.sidebarCollapsed = (state.ui.layers || !state.ui.showReview) && !state.ui.sidebarCollapsed;
+      if (!state.ui.layers) state.ui.showReview = false;
       return;
     case "view.outline":
       toggleOutline();
@@ -203,8 +207,8 @@ export async function installMenuBar() {
       installedEngines: state.engines.filter((e) => e.installed).map((e) => e.engine),
       layout: state.ui.layout,
       theme: settings.overallTheme,
-      showFileTree: !state.ui.showReview && !state.ui.sidebarCollapsed,
-      showOutline: !state.ui.showReview && state.ui.showOutline,
+      showFileTree: (state.ui.layers || !state.ui.showReview) && !state.ui.sidebarCollapsed,
+      showOutline: (state.ui.layers || !state.ui.showReview) && state.ui.showOutline,
       showLogs: state.ui.showLogs,
     }),
     (sync) => void invoke("update_menu_state", { sync }).catch(() => undefined),

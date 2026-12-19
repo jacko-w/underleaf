@@ -106,6 +106,7 @@ export const state = reactive({
   texts: {} as Record<string, string>,
 
   ui: {
+    layers: readStored("layerMode") === "true",
     showLogs: false,
     showOutline: true,
     showReview: false,
@@ -208,7 +209,7 @@ export function ancestors(path: string): string[] {
 }
 
 export function toggleOutline() {
-  state.ui.showOutline = state.ui.showReview || !state.ui.showOutline;
-  state.ui.showReview = false;
+  state.ui.showOutline = (state.ui.layers ? state.ui.sidebarCollapsed : state.ui.showReview) || !state.ui.showOutline;
+  if (!state.ui.layers) state.ui.showReview = false;
   if (state.ui.showOutline) state.ui.sidebarCollapsed = false;
 }
