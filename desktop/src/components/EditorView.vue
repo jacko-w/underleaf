@@ -5,6 +5,7 @@ import type { UnlistenFn } from "@tauri-apps/api/event";
 import { compile, importFiles, state, syncToPdf } from "../lib/store";
 import { syncFromPdfView } from "../lib/pdfSync";
 import { readStored, writeStored } from "../lib/storage";
+import LayerDesk from "./LayerDesk.vue";
 import EditorPane from "./EditorPane.vue";
 import HeaderBar from "./HeaderBar.vue";
 import Icon from "./Icon.vue";
@@ -12,6 +13,33 @@ import PdfPane from "./PdfPane.vue";
 import ResizeHandle from "./ResizeHandle.vue";
 import ReviewPanel from "./ReviewPanel.vue";
 import Sidebar from "./Sidebar.vue";
+
+const toolbar = ref(false);
+const paper = ref({ left: "0px", width: "100%" });
+const layers = computed(() => state.ui.layers && state.ui.layout !== "pdf");
+const status = computed(() => ({
+  error: "Save failed",
+  unsaved: "Unsaved changes",
+  saving: "Saving…",
+  saved: "Saved locally",
+})[state.saveState]);
+
+function position(left: number, width: number) {
+  paper.value = { left: left + "px", width: width + "px" };
+}
+function switchWorkspace() {
+  state.ui.layers = !state.ui.layers;
+  writeStored("layerMode", String(state.ui.layers));
+  toolbar.value = false;
+  state.ui.layout = state.ui.layers ? "editor" : "split";
+  state.ui.sidebarCollapsed = state.ui.layers;
+  state.ui.showReview = false;
+  state.ui.showLogs = false;
+}
+if (state.ui.layers) {
+  state.ui.sidebarCollapsed = true;
+  state.ui.layout = "editor";
+}
 
 // Panel sizes, remembered across sessions.
 function stored(key: string, fallback: number) {
@@ -83,21 +111,24 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="flex h-full flex-col">
-    <HeaderBar />
+    <HeaderBar
+      v-show="!layers || toolbar"
+      :class="{ 'absolute inset-x-0 top-0 z-40 shadow-lg': layers }"
+      @workspace="switchWorkspace"
+    />
 
     <div class="relative flex min-h-0 flex-1">
-      <!-- B. Sidebar -->
       <ReviewPanel
-        v-if="state.ui.showReview && state.info?.overleafName"
+        v-if="!layers && state.ui.showReview && state.info?.overleafName"
         :key="state.info.root"
         @close="state.ui.showReview = false"
       />
-      <template v-else-if="!state.ui.sidebarCollapsed">
+      <template v-else-if="!layers && !state.ui.sidebarCollapsed">
         <Sidebar :style="{ width: `${sidebarWidth}px` }" class="shrink-0" />
         <ResizeHandle title="Drag to resize, double-click to hide" @drag="dragSidebar" @toggle="state.ui.sidebarCollapsed = true" />
       </template>
       <!-- Collapsed sidebar: a slim strip with the arrow to bring it back -->
-      <div v-else class="flex w-9 shrink-0 flex-col items-center border-r border-divider bg-sidebar text-sidebar-fg">
+      <div v-else-if="!layers" class="flex w-9 shrink-0 flex-col items-center border-r border-divider bg-sidebar text-sidebar-fg">
         <button
           class="mt-1 flex h-7 w-7 items-center justify-center rounded hover:bg-sidebar-hover"
           title="Show sidebar (⌥⌘B)"
@@ -109,12 +140,12 @@ onBeforeUnmount(() => {
 
       <div ref="splitArea" class="flex min-w-0 flex-1">
         <!-- C. Editor -->
-        <section v-show="showEditor" class="min-w-0 flex-1">
-          <EditorPane />
+        <section v-show="showEditor" class="min-w-0 flex-1" :class="{ manuscript: layers }" :style="layers ? paper : undefined">
+          <EditorPane :minimal="layers" />
         </section>
 
         <!-- SyncTeX arrows live on the divider, as in Overleaf -->
-        <ResizeHandle v-if="showEditor && showPdf" class="w-[14px]!" @drag="dragSplit">
+        <ResizeHandle v-if="!layers && showEditor && showPdf" class="w-[14px]!" @drag="dragSplit">
           <div class="flex flex-col gap-1.5">
             <button
               class="sync-btn"
@@ -137,6 +168,7 @@ onBeforeUnmount(() => {
 
         <!-- D. PDF -->
         <section
+          v-if="!layers"
           v-show="showPdf"
           class="min-w-0"
           :style="showEditor ? { flex: `0 0 ${pdfRatio * 100}%` } : { flex: '1 1 0' }"
@@ -145,6 +177,11 @@ onBeforeUnmount(() => {
         </section>
       </div>
 
+      <LayerDesk v-if="layers" @position="position" @toolbar="toolbar = !toolbar" @clear="toolbar = false" />
+      <button v-if="layers && !toolbar" class="absolute top-2 left-4 max-w-[50%] truncate rounded-full bg-toolbar px-3 py-1 text-xs text-toolbar-fg"
+        title="Show project toolbar" @click="toolbar = true">
+        {{ state.openPath || state.displayName }} · {{ status }}
+      </button>
       <div
         v-if="dropping"
         class="pointer-events-none absolute inset-2 z-40 flex items-center justify-center rounded-lg border-2 border-dashed border-accent bg-accent/15 text-[15px] font-semibold text-white"
@@ -158,6 +195,9 @@ onBeforeUnmount(() => {
 
 <style scoped>
 @reference "../style.css";
+.manuscript { position:absolute; top:54px; bottom:58px; transition:left .28s ease; }
+
+@media (prefers-reduced-motion: reduce) { .manuscript { transition:none; } }
 .sync-btn {
   @apply flex h-6 w-[12px] items-center justify-center rounded-sm bg-accent text-white shadow hover:bg-accent-hover disabled:bg-surface-muted disabled:opacity-60;
 }

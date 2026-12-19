@@ -22,7 +22,8 @@ Write, compile and recover earlier versions offline. Review comments and compare
 
 | | |
 |---|---|
-| **Editor** | CodeMirror 6 with LaTeX highlighting, autocompletion for commands, environments, `\ref` labels, `\cite` keys (from your `.bib` files), `\includegraphics` and `\input` paths; Vim and Emacs keybindings; five editor themes; JetBrains Mono. |
+| **Editor** | CodeMirror 6 with LaTeX highlighting, autocompletion for commands, environments, `\ref` labels, `\cite` keys (from your `.bib` files), `\includegraphics` and `\input` paths; Vim and Emacs keybindings; five editor themes; local Geist Mono with a bundled JetBrains Mono fallback. |
+| **[Layers](docs/screenshots/layers.png)** | Choose Layers in the toolbar to open Files, Review and PDF around a fixed-width editor. Use Make room to rearrange panels and ⇧Esc to clear them. Open the three-dot menu and choose Classic to return. |
 | **PDF preview** | PDF.js with continuous scroll, zoom, fit width/page, page navigation, selectable text and download. |
 | **SyncTeX** | Jump from the cursor to the PDF and back (arrows on the divider, double-click in the PDF, or <kbd>⌥⌘→</kbd>/<kbd>⌥⌘←</kbd>). |
 | **Logs** | Errors, warnings and bad boxes as clickable cards that open the right file at the right line, with hints for common local issues (wrong engine for `fontspec`, missing fonts, files renamed by the OS). |

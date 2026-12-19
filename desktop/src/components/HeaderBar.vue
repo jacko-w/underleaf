@@ -10,6 +10,7 @@ import Logo from "./Logo.vue";
 import RecompileButton from "./RecompileButton.vue";
 import ToolbarButton from "./ToolbarButton.vue";
 
+defineEmits<{ workspace: [] }>();
 const historyOpen = ref(false);
 let backupTimer: ReturnType<typeof setInterval>;
 async function backup() {
@@ -121,6 +122,7 @@ function toggleLogs() {
     <div class="flex-1" />
 
     <!-- Right: compile and tools -->
+    <ToolbarButton icon="layers" :label="state.ui.layers ? 'Classic' : 'Layers'" @click="$emit('workspace')" />
     <RecompileButton class="mr-2" />
 
     <ToolbarButton
@@ -143,7 +145,7 @@ function toggleLogs() {
     <SyncDialog v-if="state.ui.syncOpen && state.info" :key="state.info.root" @close="state.ui.syncOpen = false" />
     <ToolbarButton icon="history" label="Version history" @click="historyOpen = true" />
     <VersionHistory v-if="historyOpen" @close="historyOpen = false" />
-    <ToolbarButton icon="toc" label="Outline" :active="!state.ui.showReview && state.ui.showOutline" @click="toggleOutline" />
+    <ToolbarButton icon="toc" label="Outline" :active="(state.ui.layers || !state.ui.showReview) && state.ui.showOutline" @click="toggleOutline" />
 
   </header>
 </template>

@@ -35,7 +35,7 @@ function submitPage() {
 </script>
 
 <template>
-  <div class="relative flex h-full min-w-0 flex-col bg-pdf">
+  <div class="pdf-pane relative flex h-full min-w-0 flex-col bg-pdf">
     <!-- PDF toolbar -->
     <div class="flex h-9 shrink-0 items-center gap-1 border-b border-divider bg-toolbar px-2 text-toolbar-fg">
       <template v-if="state.pdfData">
@@ -117,6 +117,10 @@ function submitPage() {
 
 <style scoped>
 @reference "../style.css";
+.pdf-pane { container-type:inline-size; }
+@container (max-width: 310px) {
+  .pdf-btn[title="Zoom in"], .pdf-btn[title="Zoom out"] { display:none; }
+}
 .pdf-btn {
   @apply flex h-7 w-7 items-center justify-center rounded hover:bg-header-hover disabled:opacity-35 disabled:hover:bg-transparent;
 }
