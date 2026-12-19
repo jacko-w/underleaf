@@ -1,5 +1,6 @@
 // Shared application state: the local-first equivalent of Overleaf's editor context.
 // Actions live in projects.ts, files.ts, compile.ts and sync.ts (all re-exported by store.ts).
+import type { CommentThread } from "./overleaf";
 import { reactive } from "vue";
 import {
   errorMessage,
@@ -76,6 +77,9 @@ export const state = reactive({
   lastSavedAt: null as number | null,
   binaryData: null as Uint8Array | null,
   cursor: { line: 1, col: 1 },
+  comments: [] as CommentThread[],
+  commentsCached: false,
+  selectedThread: "",
 
   mainDocument: null as string | null,
   engines: [] as EngineInfo[],
@@ -106,10 +110,12 @@ export const state = reactive({
   texts: {} as Record<string, string>,
 
   ui: {
+    visual: false,
     layers: readStored("layerMode") === "true",
     showLogs: false,
     showOutline: true,
     showReview: false,
+    commentSelection: null as { path: string; position: number; text: string } | null,
     syncOpen: false,
     sidebarCollapsed: false,
     /** "New file"/"New folder" prompts, opened from the file tree or the menu bar. */

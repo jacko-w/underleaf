@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { Compartment, EditorState, Prec, StateEffect, StateField, type Extension } from "@codemirror/state";
 import {
   Decoration,
@@ -13,6 +13,7 @@ import {
   keymap,
   lineNumbers,
   rectangularSelection,
+  showTooltip,
 } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { bracketMatching, indentOnInput, indentUnit } from "@codemirror/language";
@@ -37,11 +38,60 @@ import {
   tabAcceptsCompletion,
   wrapSelection,
 } from "../lib/editor";
+import { reviewTarget } from "../lib/review";
+import { visual } from "../lib/visual";
 import { FONT_FAMILIES, LINE_HEIGHTS, effectiveEditorTheme, isDarkUi, settings } from "../lib/settings";
 import { compile, editorBridge, recentlyRan, save, state, updateContent, type EditorCommand } from "../lib/store";
 
 const host = ref<HTMLDivElement>();
 let view: EditorView | null = null;
+
+const layered = computed(() => state.ui.layers && state.ui.layout !== "pdf");
+const formatted = computed(() => layered.value && state.ui.visual && state.openPath?.endsWith(".tex"));
+const commentConf = new Compartment();
+function commentsExt() {
+  const doc = view?.state.doc;
+  if (!doc || !layered.value || !state.comments.length) return [];
+  const source = doc.toString();
+  const marks = [];
+  for (const thread of state.comments) {
+    if (thread.path !== state.openPath) continue;
+    const target = reviewTarget(thread, source, state.commentsCached);
+    if (!target) continue;
+    const from = doc.line(target.line).from + target.column - 1;
+    const mark = Decoration.mark({ class: "commented", attributes: { "data-thread": thread.threadId } });
+    marks.push(mark.range(from, from + target.length));
+  }
+  const decorations = Decoration.set(marks, true);
+  return EditorView.decorations.compute(["doc"], state => state.doc === doc ? decorations : Decoration.none);
+}
+
+const layoutConf = new Compartment();
+function layoutExt(): Extension {
+  const mode = formatted.value ? visual : lineNumbers();
+  if (!layered.value || !state.info?.overleafName) return mode;
+  return [mode, showTooltip.compute(["selection"], ({ selection }) => {
+    const range = selection.main;
+    if (range.empty || selection.ranges.length > 1) return null;
+    return {
+      pos: range.head,
+      above: true,
+      create() {
+        const dom = document.createElement("button");
+        dom.textContent = "Comment";
+        dom.className = "comment-selection";
+        dom.onmousedown = e => e.preventDefault();
+        dom.onclick = () => {
+          const selection = editorBridge.selection?.();
+          if (!selection || !state.openPath) return;
+          state.ui.commentSelection = { path: state.openPath, ...selection };
+          state.ui.showReview = true;
+        };
+        return { dom };
+      },
+    };
+  })];
+}
 
 const themeConf = new Compartment();
 const keybindingsConf = new Compartment();
@@ -53,9 +103,9 @@ const spellConf = new Compartment();
 
 function themeExt(): Extension {
   return editorTheme(
-    effectiveEditorTheme(),
-    settings.fontSize,
-    FONT_FAMILIES[settings.fontFamily].css,
+    layered.value ? "manuscript" : effectiveEditorTheme(),
+    settings.fontSize + (formatted.value ? 4 : layered.value ? 2 : 0),
+    formatted.value ? "Inter, -apple-system, sans-serif" : FONT_FAMILIES[settings.fontFamily].css,
     LINE_HEIGHTS[settings.lineHeight].value,
   );
 }
@@ -92,7 +142,17 @@ function extensions(): Extension[] {
     Prec.high(keymap.of(overleafKeymap({ compile: () => void compile(), save: () => void save() }))),
     tabAcceptsCompletion,
     reliableDragSelection(),
-    lineNumbers(),
+    layoutConf.of(layoutExt()),
+    commentConf.of([]),
+    EditorView.domEventHandlers({
+      click(event) {
+        const mark = (event.target as Element).closest<HTMLElement>("[data-thread]");
+        if (!mark?.dataset.thread || !view?.state.selection.main.empty) return false;
+        state.selectedThread = mark.dataset.thread;
+        state.ui.showReview = true;
+        return true;
+      },
+    }),
     highlightSpecialChars(),
     history(),
     drawSelection(),
@@ -129,6 +189,7 @@ function setContent(text: string) {
   // A fresh state per file gives each file its own undo history, like switching docs in Overleaf.
   view.setState(EditorState.create({ doc: text, extensions: extensions() }));
   state.cursor = { line: 1, col: 1 };
+  reconfigure(commentConf, commentsExt);
 }
 
 let flashTimer: ReturnType<typeof setTimeout> | undefined;
@@ -211,9 +272,16 @@ function reconfigure(conf: Compartment, ext: () => Extension) {
   view?.dispatch({ effects: conf.reconfigure(ext()) });
 }
 watch(
-  () => [settings.editorTheme, settings.fontSize, settings.fontFamily, settings.lineHeight, settings.overallTheme, isDarkUi()],
+  () => [layered.value, formatted.value, settings.editorTheme, settings.fontSize, settings.fontFamily, settings.lineHeight, settings.overallTheme, isDarkUi()],
   () => reconfigure(themeConf, themeExt),
 );
+watch([layered, () => state.comments, () => state.commentsCached], () => reconfigure(commentConf, commentsExt));
+watch(() => state.content, (_, __, cleanup) => {
+  if (!layered.value || !state.comments.length) return;
+  const timer = setTimeout(() => reconfigure(commentConf, commentsExt), 180);
+  cleanup(() => clearTimeout(timer));
+});
+watch([formatted, layered, () => state.info?.overleafName], () => reconfigure(layoutConf, layoutExt));
 watch(() => settings.keybindings, () => reconfigure(keybindingsConf, keybindingsExt));
 watch(() => settings.lineWrapping, () => reconfigure(wrapConf, wrapExt));
 watch(() => settings.autoComplete, () => reconfigure(completeConf, completeExt));
@@ -223,7 +291,7 @@ watch(() => settings.spellCheck, () => reconfigure(spellConf, spellExt));
 </script>
 
 <template>
-  <div ref="host" class="h-full min-h-0 overflow-hidden" />
+  <div ref="host" :class="{ layered, formatted }" class="h-full min-h-0 overflow-hidden" />
 </template>
 
 <style scoped>
@@ -238,4 +306,27 @@ watch(() => settings.spellCheck, () => reconfigure(spellConf, spellExt));
   font-family: Menlo, monospace;
   font-size: 13px;
 }
+.layered :deep(.comment-selection) {
+  background:white; color:#215640; padding:5px 12px; border-radius:14px;
+  font:500 13px Inter, -apple-system, sans-serif; box-shadow:0 2px 9px #1c2e2426;
+}
+.layered :deep(.commented) { cursor:pointer; text-decoration:underline dotted #ab7925; text-underline-offset:4px; }
+.layered :deep(.commented:hover) { background:#ffedbe; }
+.layered :deep(.cm-content) { padding:16px 20px 30vh 0; }
+.layered :deep(.cm-lineNumbers .cm-gutterElement) { font-size:11px; padding-right:17px; }
+.formatted :deep(.cm-content) { padding-left:24px; letter-spacing:-.02em; }
+.formatted :deep(.cm-line span) { color:inherit; }
+.formatted :deep(.visual-title), .formatted :deep(.visual-chapter), .formatted :deep(.visual-section) {
+  font-size:1.9em; font-weight:650; letter-spacing:-.05em;
+}
+.formatted :deep(.visual-subsection), .formatted :deep(.visual-subsubsection) { font-weight:600; font-size:1.35em; }
+.formatted :deep(.visual-textbf) { font-weight:700; }
+.formatted :deep(.visual-emph), .formatted :deep(.visual-textit) { font-style:italic; }
+.formatted :deep(.visual-label) { font-size:.68em; margin-left:.7em; opacity:.55; }
+.formatted :deep(.figure-preview) { display:block; max-width:94%; max-height:290px; margin:12px auto; cursor:pointer; }
+.formatted :deep(.visual-ref), .formatted :deep(.visual-cite) { text-decoration:underline dotted #82968a; }
+.formatted :deep(.visual-cite)::before { content:"["; }
+.formatted :deep(.visual-cite)::after { content:"]"; }
+.formatted :deep(.formula) { cursor:pointer; letter-spacing:normal; }
+.formatted :deep(.formula.display) { display:block; text-align:center; padding:.65em 0; }
 </style>

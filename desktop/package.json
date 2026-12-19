@@ -27,6 +27,7 @@
     "@tauri-apps/api": "^2.12.3",
     "@tauri-apps/plugin-dialog": "^2.8.2",
     "diff": "^9.0.0",
+    "katex": "^0.19.1",
     "material-symbols": "^0.48.0",
     "node-diff3": "^4.0.0",
     "pdfjs-dist": "^6.4.299",

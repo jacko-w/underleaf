@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { compile, state, syncToCode } from "../lib/store";
+import { compile, state, syncToCode, syncToPdf } from "../lib/store";
+import { syncFromPdfView } from "../lib/pdfSync";
 import { downloadPdf } from "../lib/actions";
 import Dropdown from "./Dropdown.vue";
 import Icon from "./Icon.vue";
@@ -8,6 +9,7 @@ import LogsPane from "./LogsPane.vue";
 import MenuItem from "./MenuItem.vue";
 import PdfViewer, { type ViewerState, type ZoomMode } from "./PdfViewer.vue";
 
+defineProps<{ compact?: boolean }>();
 const viewer = ref<InstanceType<typeof PdfViewer>>();
 const vs = ref<ViewerState>({ page: 1, numPages: 0, scale: 1, mode: "fit-width" });
 const pageInput = ref("");
@@ -36,8 +38,38 @@ function submitPage() {
 
 <template>
   <div class="pdf-pane relative flex h-full min-w-0 flex-col bg-pdf">
-    <!-- PDF toolbar -->
-    <div class="flex h-9 shrink-0 items-center gap-1 border-b border-divider bg-toolbar px-2 text-toolbar-fg">
+    <header v-if="compact" class="flex h-9 shrink-0 items-center gap-1 px-1 text-[12px] text-toolbar-fg">
+      <template v-if="state.pdfData">
+        <input id="pdf-page-input" v-model="pageInput" aria-label="PDF page"
+          class="w-7 rounded text-center hover:bg-white focus:bg-white" @keydown.enter="submitPage" @blur="pageInput = String(vs.page)" />
+        <span>/ {{ vs.numPages }}</span>
+        <span class="flex-1" />
+        <div class="zoom flex items-center">
+          <button class="pdf-btn" title="Zoom out" @click="viewer?.zoomOut()"><Icon name="remove" :size="16" /></button>
+          <button title="Fit to width" @click="viewer?.setZoom('fit-width')">{{ zoomLabel }}</button>
+          <button class="pdf-btn" title="Zoom in" @click="viewer?.zoomIn()"><Icon name="add" :size="16" /></button>
+        </div>
+      </template>
+      <span v-else class="flex-1 pl-2">PDF preview</span>
+      <Dropdown align="right" width="13rem">
+        <template #trigger="{ toggle }">
+          <button class="pdf-btn" title="PDF actions" @click="toggle"><Icon name="more_horiz" :size="18" /></button>
+        </template>
+        <MenuItem icon="play_arrow" :disabled="state.compiling" @select="compile()">Compile</MenuItem>
+        <MenuItem icon="article" @select="state.ui.showLogs = !state.ui.showLogs">{{ state.ui.showLogs ? 'Hide' : 'Show' }} logs</MenuItem>
+        <template v-if="state.pdfData">
+          <MenuItem v-for="p in presets.slice(0, 3)" :key="p.label" :checked="vs.mode === p.mode"
+            @select="viewer?.setZoom(p.mode)">{{ p.label }}</MenuItem>
+          <template v-if="state.synctexAvailable">
+            <MenuItem icon="my_location" @select="syncToPdf()">Show in PDF</MenuItem>
+            <MenuItem icon="code" @select="syncFromPdfView()">Show in source</MenuItem>
+          </template>
+          <MenuItem icon="download" @select="downloadPdf()">Download PDF</MenuItem>
+        </template>
+      </Dropdown>
+      <slot />
+    </header>
+    <div v-else class="flex h-9 shrink-0 items-center gap-1 border-b border-divider bg-toolbar px-2 text-toolbar-fg">
       <template v-if="state.pdfData">
         <button class="pdf-btn" title="Previous page" :disabled="vs.page <= 1" @click="viewer?.gotoPage(vs.page - 1)">
           <Icon name="keyboard_arrow_up" />
@@ -91,7 +123,7 @@ function submitPage() {
         @state="onState"
         @inverse="syncToCode"
       />
-      <div v-else class="absolute inset-0 flex flex-col items-center justify-center gap-3 text-center text-white/85">
+      <div v-else class="absolute inset-0 flex flex-col items-center justify-center gap-3 text-center" :class="compact ? 'text-toolbar-fg' : 'text-white/85'">
         <template v-if="state.compiling">
           <Icon name="progress_activity" class="spin" :size="36" />
           <p class="text-[14px]">Compiling your project…</p>
@@ -117,9 +149,13 @@ function submitPage() {
 
 <style scoped>
 @reference "../style.css";
+.zoom { opacity:0; transition:opacity .15s; }
+.pdf-pane:hover .zoom, .pdf-pane:focus-within .zoom { opacity:1; }
+.pdf-pane header + div { border-radius:12px; overflow:hidden; }
+.pdf-pane header + div :deep(.pdf-page) { box-shadow:0 1px 3px #20342a14; border-radius:6px; overflow:hidden; }
 .pdf-pane { container-type:inline-size; }
 @container (max-width: 310px) {
-  .pdf-btn[title="Zoom in"], .pdf-btn[title="Zoom out"] { display:none; }
+  .pdf-pane > div > .pdf-btn[title="Zoom in"], .pdf-pane > div > .pdf-btn[title="Zoom out"] { display:none; }
 }
 .pdf-btn {
   @apply flex h-7 w-7 items-center justify-center rounded hover:bg-header-hover disabled:opacity-35 disabled:hover:bg-transparent;

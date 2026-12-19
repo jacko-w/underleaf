@@ -2,8 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { defaults, loadShortcuts, moveTool, panelPosition, pitch, sides, toolIds, tools, workspace, type Side, type Tool } from "../lib/layers";
 import { readStored, writeStored } from "../lib/storage";
-import { editorBridge, state, syncToPdf } from "../lib/store";
-import { syncFromPdfView } from "../lib/pdfSync";
+import { editorBridge, state } from "../lib/store";
 import { insertTable } from "../lib/menu";
 import Icon from "./Icon.vue";
 import Modal from "./Modal.vue";
@@ -199,21 +198,13 @@ const panels = computed(() => desk.value.columns.flatMap(col => col.ids
         class="layer" :class="{ right: p.right, overlay: !p.outside }" :data-layer="p.id"
         :style="{ left: p.x+'px', top: p.top+'px', width: p.width+'px', zIndex: 10 + order.indexOf(p.id),
           '--join': p.center-p.top+'px', '--limit': size.height-p.top-66+'px' }">
-        <div class="panel-head">
-          <b>{{ tools[p.id].label }}</b>
-          <template v-if="p.id === 'pdf' && state.synctexAvailable && state.pdfData">
-            <button title="Show source location in PDF" @click="syncToPdf()"><Icon name="my_location" :size="17" /></button>
-            <button title="Show PDF location in source" @click="syncFromPdfView()"><Icon name="code" :size="17" /></button>
-          </template>
-          <button :title="priority === p.id ? 'Restore arrangement' : 'Make room for '+tools[p.id].label"
+        <component :is="p.id === 'files' ? Sidebar : p.id === 'review' ? ReviewPanel : PdfPane"
+          compact :class="p.id === 'files' ? 'tree' : p.id === 'review' ? 'review' : 'preview'" @close="close(p.id)">
+          <button class="priority" :title="priority === p.id ? 'Restore arrangement' : 'Make room for '+tools[p.id].label"
             :aria-pressed="priority === p.id" @click="arrange(p.id)">
             <Icon :name="priority === p.id ? 'close_fullscreen' : 'open_in_full'" :size="16" />
           </button>
-          <button v-if="p.id === 'pdf'" title="Close PDF" @click="close('pdf')"><Icon name="close" :size="18" /></button>
-        </div>
-        <Sidebar v-if="p.id === 'files'" class="tree" />
-        <ReviewPanel v-else-if="p.id === 'review'" class="review" @close="close('review')" />
-        <PdfPane v-else class="preview" />
+        </component>
       </section>
     </TransitionGroup>
     <div class="corner">
@@ -278,17 +269,16 @@ const panels = computed(() => desk.value.columns.flatMap(col => col.ids
 .layer[inert] { visibility:hidden; transform:scale(0); }
 .layer.grow-enter-from, .layer.grow-leave-to { transform:scale(0); }
 .layer.grow-leave-active { pointer-events:none; }
-.panel-head { display:flex; align-items:center; gap:4px; padding:0 2px 6px 8px; }
-.panel-head b { flex:1; }
-.panel-head button { display:grid; place-items:center; width:28px; height:28px; border-radius:50%; }
-.panel-head button:hover, .panel-head button[aria-pressed=true] { background:var(--surface); }
-.layer .tree, .layer .review, .layer .preview { width:100%; height:auto; min-height:0; border:none; border-radius:14px; overflow:hidden; }
+.priority { display:grid; place-items:center; width:28px; height:28px; border-radius:50%; }
+.priority:hover, .priority[aria-pressed=true] { background:white; }
+.layer .tree, .layer .review, .layer .preview { width:100%; height:auto; min-height:0; border:none; border-radius:14px; }
 .layer .tree, .layer .review { flex:1 1 auto; }
 .tree :deep(ul), .tree :deep(section), .tree :deep(.flex-1), .review :deep(.overflow-auto) { flex-basis:auto; }
-.tree :deep(section) { height:auto; max-height:240px; }
+.tree :deep(section) { height:auto; border:none; }
+.tree :deep(.group) { height:35px; border-radius:10px; }
 .layer .preview { height:var(--limit); }
 .corner { position:absolute; bottom:14px; right:16px; display:flex; gap:7px; z-index:31; }
-.corner button { padding:0 12px; height:40px; background:var(--toolbar); border-radius:24px; font-size:13px; }
+.corner button { padding:0 12px; height:40px; color:var(--toolbar-fg); border-radius:24px; font-size:13px; }
 .corner button:hover { background:var(--header-hover); }
 @media (prefers-reduced-motion: reduce) {
   .desk .layer, .desk .point, .desk .grip, .layer.grow-enter-active, .layer.grow-leave-active { transition:none; }

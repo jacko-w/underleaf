@@ -45,7 +45,13 @@ interface Palette {
   searchMatch: string;
 }
 
-const PALETTES: Record<EditorThemeId, Palette> = {
+const PALETTES: Record<EditorThemeId | "manuscript", Palette> = {
+  manuscript: {
+    dark: false, bg: "#ffffff", fg: "#272c2a", gutterBg: "#fff", gutterFg: "#828b85", gutterBorder: "transparent",
+    activeLine: "transparent", activeGutter: "transparent", selection: "#dcebe2", cursor: "#224737",
+    command: "#416e5f", math: "#505e83", arg: "#895f36", bracket: "#66726a", comment: "#69776e", number: "#80563b",
+    matchBracket: "#d6e4df", searchMatch: "#fde68a",
+  },
   "overleaf-dark": {
     dark: true, bg: "#1e2530", fg: "#e7e9ee", gutterBg: "#1e2530", gutterFg: "#677283", gutterBorder: "#2f3a4c",
     activeLine: "#262f3c", activeGutter: "#2f3a4c", selection: "#3a4d6b", cursor: "#f4f5f6",
@@ -86,7 +92,7 @@ export const EDITOR_THEMES: { id: EditorThemeId; label: string }[] = [
   { id: "monokai", label: "Monokai" },
 ];
 
-export function editorTheme(id: EditorThemeId, fontSize: number, fontFamily: string, lineHeight: number): Extension {
+export function editorTheme(id: EditorThemeId | "manuscript", fontSize: number, fontFamily: string, lineHeight: number): Extension {
   const p = PALETTES[id];
   const theme = EditorView.theme(
     {

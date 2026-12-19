@@ -214,9 +214,14 @@ await page.addInitScript(() => {
       if (cmd === "cached_review") return window.__cached ?? null;
       if (cmd === "overleaf_review") {
         if (window.__offline) throw { kind: "timeout" };
-        const thread = { threadId: "thread", path: "main.tex", line: 13, selectedText: "world", resolved: false, messages: [] };
+        const thread = { threadId: "thread", path: "main.tex", line: 13, column: 7, selectedText: "world", resolved: false, messages: [] };
         thread.messages.push({ id: "note", content: "Could we define this term?", user: { name: "Sam" } });
-        window.__cached = { projectId: "sample", comments: [thread], changes: [], refreshed: 1783500700000 };
+        const comments = [thread];
+        if (window.__twoThreads) comments.push({
+          ...thread, threadId: "second", selectedText: "Hello", column: 1,
+          messages: [{ id: "note2", content: "Check the greeting.", user: { name: "Jo" } }],
+        });
+        window.__cached = { projectId: "sample", comments, changes: [], refreshed: 1783500700000 };
         return window.__cached;
       }
       if (cmd === "overleaf_review_action") {
@@ -263,6 +268,24 @@ await tool("Files").click();
 await tool("PDF").click();
 await page.waitForSelector("[data-layer=pdf] .pdf-page canvas");
 await shot("layers");
+await page.getByRole("button", { name: "Outline", exact: true }).click();
+await page.locator("[data-layer=files]").getByText("Introduction", { exact: true }).waitFor();
+await page.getByRole("button", { name: "Files", exact: true }).last().click();
+await page.getByTitle("File actions").click();
+await page.getByRole("menuitem", { name: "New folder" }).waitFor();
+await page.keyboard.press("Escape");
+const beforeVisual = await source.innerText();
+await page.locator(".manuscript-row").getByText("Visual").click();
+await page.locator(".visual-section").first().waitFor();
+await page.locator(".formula math").first().waitFor();
+await page.waitForFunction(() => document.querySelector(".figure-preview")?.naturalWidth > 0);
+await shot("layers-visual");
+await page.locator(".formula").first().click();
+await page.locator(".formula").waitFor({ state: "hidden" });
+await page.locator(".manuscript-row").getByText("Code").click();
+if (await source.innerText() !== beforeVisual) throw new Error("switching view changed the source");
+await page.getByTitle("PDF actions").click();
+await page.getByRole("menuitem", { name: "Fit to page" }).click();
 const both = await source.boundingBox();
 if (initial.width !== both.width || initial.x !== both.x) throw new Error("layers moved the manuscript");
 await page.getByTitle("Make room for PDF").click();
@@ -275,7 +298,7 @@ await shot("layers-overlay");
 await page.getByTitle("Make room for Files").click();
 await page.waitForSelector("[data-layer=pdf] canvas");
 await page.getByTitle("Restore arrangement").click();
-await page.getByTitle("Close PDF").click();
+await tool("PDF").click();
 await page.waitForSelector("[data-layer=files]");
 await page.getByTitle("Clear desk", { exact: false }).click();
 await page.waitForTimeout(400);
@@ -286,9 +309,23 @@ if ((await source.innerText()).includes("% Sample")) await page.keyboard.press("
 if ((await source.innerText()).includes("% Sample")) throw new Error("lost undo history on layout switch");
 await page.setViewportSize({ width: 900, height: 600 });
 await menu("theme:light");
+await page.evaluate(() => { window.__twoThreads = true; });
 await tool("Review").click();
 await page.getByText("Could we define this term?").waitFor();
 await shot("layers-compact");
+await page.getByTitle("Next thread").click();
+await page.getByText("Check the greeting.").waitFor();
+await page.getByTitle("Previous thread").click();
+await page.getByText("Could we define this term?").waitFor();
+await page.locator(".comment-selection").click();
+await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+await tool("Review").click();
+await page.locator(".commented").filter({ hasText: "Hello" }).click();
+await page.getByText("Check the greeting.").waitFor();
+await page.evaluate(() => { window.__twoThreads = false; });
+await page.getByTitle("Review actions").click();
+await page.getByRole("menuitem", { name: /Resolved/ }).click();
+await page.getByText("No resolved comments.").waitFor();
 await page.keyboard.press("Shift+Escape");
 failCompile = true;
 await menu("build.compile");
