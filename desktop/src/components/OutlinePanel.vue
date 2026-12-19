@@ -4,6 +4,8 @@ import { parseOutline, type OutlineItem } from "../lib/latex";
 import { gotoLocation, state } from "../lib/store";
 import Icon from "./Icon.vue";
 
+defineProps<{ compact?: boolean }>();
+
 // Parsing a long document on every keystroke is wasted work: re-parse shortly after typing
 // stops, and immediately when another file is opened.
 const source = ref("");
@@ -53,7 +55,7 @@ const currentLine = computed(() => {
 
 <template>
   <section class="flex min-h-0 flex-col border-t border-divider" :class="state.ui.showOutline ? 'h-[38%]' : 'h-auto'">
-    <button
+    <button v-if="!compact"
       class="flex h-8 shrink-0 items-center gap-1 px-2 text-[12px] font-semibold tracking-wide text-sidebar-muted uppercase hover:bg-sidebar-hover"
       @click="state.ui.showOutline = !state.ui.showOutline"
     >

@@ -216,6 +216,9 @@ function resetProjectState() {
   });
   state.ui.showLogs = false;
   state.ui.showReview = false;
+  state.ui.commentSelection = null;
+  state.comments = [];
+  state.selectedThread = "";
   state.ui.syncOpen = false;
 }
 

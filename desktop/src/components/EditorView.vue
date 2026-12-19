@@ -29,6 +29,7 @@ function position(left: number, width: number) {
 }
 function switchWorkspace() {
   state.ui.layers = !state.ui.layers;
+  state.ui.showOutline = !state.ui.layers;
   writeStored("layerMode", String(state.ui.layers));
   toolbar.value = false;
   state.ui.layout = state.ui.layers ? "editor" : "split";
@@ -37,6 +38,7 @@ function switchWorkspace() {
   state.ui.showLogs = false;
 }
 if (state.ui.layers) {
+  state.ui.showOutline = false;
   state.ui.sidebarCollapsed = true;
   state.ui.layout = "editor";
 }
@@ -117,7 +119,7 @@ onBeforeUnmount(() => {
       @workspace="switchWorkspace"
     />
 
-    <div class="relative flex min-h-0 flex-1">
+    <div class="relative flex min-h-0 flex-1" :class="{ 'light-layers': layers }">
       <ReviewPanel
         v-if="!layers && state.ui.showReview && state.info?.overleafName"
         :key="state.info.root"
@@ -141,7 +143,7 @@ onBeforeUnmount(() => {
       <div ref="splitArea" class="flex min-w-0 flex-1">
         <!-- C. Editor -->
         <section v-show="showEditor" class="min-w-0 flex-1" :class="{ manuscript: layers }" :style="layers ? paper : undefined">
-          <EditorPane :minimal="layers" />
+          <EditorPane :minimal="layers" @pointerdown="toolbar = false" />
         </section>
 
         <!-- SyncTeX arrows live on the divider, as in Overleaf -->
@@ -178,10 +180,25 @@ onBeforeUnmount(() => {
       </div>
 
       <LayerDesk v-if="layers" @position="position" @toolbar="toolbar = !toolbar" @clear="toolbar = false" />
-      <button v-if="layers && !toolbar" class="absolute top-2 left-4 max-w-[50%] truncate rounded-full bg-toolbar px-3 py-1 text-xs text-toolbar-fg"
-        title="Show project toolbar" @click="toolbar = true">
-        {{ state.openPath || state.displayName }} · {{ status }}
-      </button>
+      <header v-if="layers && !toolbar" class="manuscript-row" :style="paper">
+        <button class="flex min-w-0 items-center gap-2" title="Show project toolbar" @click="toolbar = true">
+          <Icon name="eco" :size="17" class="text-accent" />
+          <span class="truncate">{{ state.displayName }}</span>
+          <span v-if="state.openPath" class="opacity-50">/</span>
+          <span class="truncate font-medium">{{ state.openPath }}</span>
+          <Icon name="expand_more" :size="15" />
+        </button>
+        <span class="flex-1" />
+        <span v-if="state.saveState !== 'saved'" role="status" :class="{ 'text-danger': state.saveState === 'error' }">{{ status }}</span>
+        <div v-if="state.openPath?.endsWith('.tex')" class="flex rounded-xl bg-toolbar p-0.5">
+          <button v-for="mode in ['Code', 'Visual']" :key="mode" class="mode"
+            :aria-pressed="state.ui.visual === (mode === 'Visual')" @click="state.ui.visual = mode === 'Visual'">{{ mode }}</button>
+        </div>
+        <button class="grid h-8 w-8 shrink-0 place-items-center rounded-full text-accent hover:bg-toolbar"
+          title="Compile (⌘Enter)" :disabled="state.compiling" @click="compile()">
+          <Icon :name="state.compiling ? 'progress_activity' : 'play_arrow'" :class="{ 'animate-spin': state.compiling }" />
+        </button>
+      </header>
       <div
         v-if="dropping"
         class="pointer-events-none absolute inset-2 z-40 flex items-center justify-center rounded-lg border-2 border-dashed border-accent bg-accent/15 text-[15px] font-semibold text-white"
@@ -195,9 +212,22 @@ onBeforeUnmount(() => {
 
 <style scoped>
 @reference "../style.css";
-.manuscript { position:absolute; top:54px; bottom:58px; transition:left .28s ease; }
+.light-layers {
+  background:white; color:var(--surface-fg); color-scheme:light;
+  --toolbar:#f4f6f4; --sidebar:var(--toolbar); --pdf-bg:var(--toolbar);
+  --sidebar-selected:#e3ebe5; --sidebar-selected-fg:#215640; --ol-green:#28684e;
+  --sidebar-fg:#303c36; --toolbar-fg:#38453e; --sidebar-hover:#e9eeeb;
+  font-family:Inter, -apple-system, sans-serif;
+}
+.manuscript-row {
+  position:absolute; top:24px; display:flex; align-items:center; gap:10px;
+  padding:0 24px 0 46px; font-size:13px; color:var(--toolbar-fg); transition:left .28s ease;
+}
+.mode { padding:4px 11px; font-size:12px; border-radius:9px; }
+.mode[aria-pressed=true] { background:white; box-shadow:0 1px 3px #20342620; }
+.manuscript { position:absolute; top:84px; bottom:58px; transition:left .28s ease; }
 
-@media (prefers-reduced-motion: reduce) { .manuscript { transition:none; } }
+@media (prefers-reduced-motion: reduce) { .manuscript, .manuscript-row { transition:none; } }
 .sync-btn {
   @apply flex h-6 w-[12px] items-center justify-center rounded-sm bg-accent text-white shadow hover:bg-accent-hover disabled:bg-surface-muted disabled:opacity-60;
 }

@@ -47,7 +47,7 @@ export function moveTool(prefs: Shortcuts, tool: Tool, side: Side | "hidden", ro
 
 export const pitch = 52;
 const margin = 76;
-const minimum = (tool: Tool) => tool === "pdf" ? 260 : 290;
+const minimumPdf = 260;
 
 export function workspace(width: number, height: number, prefs: Shortcuts, open: Tool[], linked: boolean, priority?: Tool) {
   const columns = {
@@ -60,10 +60,13 @@ export function workspace(width: number, height: number, prefs: Shortcuts, open:
   }
   const page = Math.min(700, width - 2 * margin);
   const spare = width - page;
+  // Size Files and Review once against the centred manuscript, even when overlaid.
+  const panelWidth = Math.max(290, Math.min(342, spare / 2 - margin));
+  const minimum = (tool: Tool) => tool === "pdf" ? minimumPdf : panelWidth;
   let left = spare / 2;
   if (priority && spare >= 2 * margin + minimum(priority)) {
-    const desired = priority === "pdf" ? 660 : 342;
-    const other = priority === "pdf" ? 290 : 260;
+    const desired = priority === "pdf" ? 660 : panelWidth;
+    const other = priority === "pdf" ? panelWidth : minimumPdf;
     // A second column is only useful if the expanded proof is still readable.
     const target = priority === "pdf" ? 500 : minimum(priority);
     const keep = spare >= margin * 2 + target + other ? other : 0;
@@ -77,16 +80,18 @@ export function workspace(width: number, height: number, prefs: Shortcuts, open:
     const y = Math.max(58, Math.min(end, (prefs.heights[side] ?? 0.23) * height));
     const x = side === "left" ? left - 34 : left + page + 34;
     const available = (side === "left" ? left : spare - left) - margin;
-    const outside = priority && ids.includes(priority) ? priority : open.find(id => ids.includes(id) && available >= minimum(id));
-    return { side, x, y, end, ids, available, outside };
+    const outside = priority && ids.includes(priority) && available >= minimum(priority)
+      ? priority
+      : open.find(id => ids.includes(id) && available >= minimum(id));
+    return { side, x, y, end, ids, available, outside, panelWidth };
   }
   return { left, page, columns: sides.map(column) };
 }
 
 export function panelPosition(column: ReturnType<typeof workspace>["columns"][number], id: Tool, height: number, expanded: boolean) {
-  const outside = column.outside === id && column.available >= minimum(id);
+  const outside = column.outside === id;
   const right = (column.side === "right") === outside;
-  const desired = id === "pdf" ? (expanded ? 700 : 430) : 342;
+  const desired = id === "pdf" ? (expanded ? 700 : 430) : column.panelWidth;
   const width = outside ? Math.min(desired, column.available) : desired;
   const x = column.x + (right ? 30 : -30 - width);
   const center = column.y + column.ids.indexOf(id) * pitch;

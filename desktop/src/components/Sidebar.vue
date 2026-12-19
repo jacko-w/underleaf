@@ -10,7 +10,9 @@ import Icon from "./Icon.vue";
 import MenuItem from "./MenuItem.vue";
 import OutlinePanel from "./OutlinePanel.vue";
 import PromptModal from "./PromptModal.vue";
+import Dropdown from "./Dropdown.vue";
 
+defineProps<{ compact?: boolean }>();
 const modal = ref<null | "delete">(null);
 const renaming = ref<string | null>(null);
 const deleteTarget = ref<string | null>(null);
@@ -73,8 +75,23 @@ function onRootDrop(e: DragEvent) {
 
 <template>
   <aside class="flex h-full min-w-0 flex-col bg-sidebar text-sidebar-fg">
-    <!-- File actions (Overleaf's file tree toolbar) -->
-    <div class="flex h-9 shrink-0 items-center gap-0.5 border-b border-divider px-1.5">
+    <header v-if="compact" class="flex shrink-0 items-center gap-3 px-1 py-1 text-[13px]">
+      <button class="pl-2" :aria-pressed="!state.ui.showOutline" :class="{ 'font-semibold': !state.ui.showOutline }"
+        @click="state.ui.showOutline = false">Files</button>
+      <button :aria-pressed="state.ui.showOutline" :class="{ 'font-semibold': state.ui.showOutline }"
+        @click="state.ui.showOutline = true">Outline</button>
+      <span class="flex-1" />
+      <Dropdown align="right" width="11rem">
+        <template #trigger="{ toggle }">
+          <button class="tree-btn" title="File actions" @click="toggle"><Icon name="more_horiz" :size="18" /></button>
+        </template>
+        <MenuItem icon="note_add" @select="setFileModal('file')">New file</MenuItem>
+        <MenuItem icon="create_new_folder" @select="setFileModal('folder')">New folder</MenuItem>
+        <MenuItem icon="upload" @select="uploadFiles()">Upload</MenuItem>
+      </Dropdown>
+      <slot />
+    </header>
+    <div v-else class="flex h-9 shrink-0 items-center gap-0.5 border-b border-divider px-1.5">
       <button class="tree-btn" title="New file" @click="state.ui.fileModal = 'file'"><Icon name="note_add" :size="19" /></button>
       <button class="tree-btn" title="New folder" @click="state.ui.fileModal = 'folder'"><Icon name="create_new_folder" :size="19" /></button>
       <button class="tree-btn" title="Upload" @click="uploadFiles()"><Icon name="upload" :size="19" /></button>
@@ -90,6 +107,7 @@ function onRootDrop(e: DragEvent) {
     </div>
 
     <div
+      v-show="!compact || !state.ui.showOutline"
       class="min-h-0 flex-1 overflow-auto py-1"
       :class="{ 'bg-accent/10': rootDragOver }"
       @contextmenu.self.prevent="openMenu($event, null)"
@@ -114,7 +132,7 @@ function onRootDrop(e: DragEvent) {
       <p v-if="!state.tree.length" class="px-4 py-3 text-[12px] text-sidebar-muted">This folder is empty.</p>
     </div>
 
-    <OutlinePanel />
+    <OutlinePanel v-if="!compact || state.ui.showOutline" :compact="compact" />
 
     <!-- Right-click menu -->
     <Teleport to="body">

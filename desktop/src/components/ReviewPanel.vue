@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { overleaf, type OverleafError, type Review, type ReviewAction } from "../lib/overleaf";
 import { authorName, diagnostic, reviewTarget, type ReviewItem } from "../lib/review";
 import { ancestors, editorBridge, fileKind, findNode, flushSave, notify, openFile, state } from "../lib/store";
+import Dropdown from "./Dropdown.vue";
+import MenuItem from "./MenuItem.vue";
 import ReviewDialog from "./ReviewDialog.vue";
 import Icon from "./Icon.vue";
 
+const props = defineProps<{ compact?: boolean }>();
 defineEmits<{ close: [] }>();
 
 const review = ref<Review>();
@@ -23,6 +26,43 @@ const groups = computed(() => ({
   Resolved: review.value?.comments.filter((thread) => thread.resolved) ?? [],
   Changes: review.value?.changes ?? [],
 }));
+
+const page = ref(0);
+const list = ref(false);
+const items = computed<ReviewItem[]>(() => groups.value[tab.value]);
+const visible = computed(() => props.compact && !list.value ? items.value.slice(page.value, page.value + 1) : items.value);
+watch(items, (rows) => {
+  const index = rows.findIndex(item => itemKey(item) === active.value);
+  page.value = index >= 0 ? index : Math.min(page.value, Math.max(0, rows.length - 1));
+});
+
+function selectGroup(name: typeof tab.value) {
+  tab.value = name;
+  page.value = 0;
+  active.value = "";
+  list.value = false;
+}
+
+function step(delta: number) {
+  page.value += delta;
+  void jump(items.value[page.value]);
+}
+
+// Keep the last verified passages clickable after the layer closes.
+watch([review, cached], () => {
+  if (!props.compact || !review.value || closed) return;
+  state.comments = groups.value.Open;
+  state.commentsCached = cached.value;
+});
+watch([review, () => state.selectedThread], () => {
+  if (!props.compact || !state.selectedThread || !review.value) return;
+  const index = groups.value.Open.findIndex(item => item.threadId === state.selectedThread);
+  if (index < 0) return;
+  selectGroup("Open");
+  page.value = index;
+  active.value = state.selectedThread;
+  state.selectedThread = "";
+});
 
 const problem = computed(() => {
   switch (error.value?.kind) {
@@ -79,8 +119,21 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   closed = true;
+  if (props.compact) {
+    state.selectedThread = "";
+    state.ui.commentSelection = null;
+  }
   window.removeEventListener("focus", onFocus);
 });
+
+watch([canAct, () => state.ui.commentSelection, error], () => {
+  if (!props.compact || !state.ui.commentSelection) return;
+  if (!canAct.value && !error.value) return;
+  const { path, text, position } = state.ui.commentSelection;
+  state.ui.commentSelection = null;
+  const selection = editorBridge.selection?.();
+  if (canAct.value && path === state.openPath && position === selection?.position && text === selection.text) newComment();
+}, { immediate: true });
 
 function newComment() {
   const selection = editorBridge.selection?.();
@@ -151,6 +204,10 @@ async function jump(item: ReviewItem) {
   if (state.ui.layout === "pdf") state.ui.layout = "split";
   unplaced.value.delete(itemKey(item));
   active.value = itemKey(item);
+  if (props.compact) {
+    list.value = false;
+    page.value = items.value.findIndex(row => itemKey(row) === active.value);
+  }
   await nextTick();
   editorBridge.goto?.(target.line, target.column, target.length);
   editorBridge.focus?.();
@@ -159,7 +216,28 @@ async function jump(item: ReviewItem) {
 
 <template>
   <aside aria-label="Overleaf review" class="flex w-[clamp(300px,26vw,410px)] shrink-0 flex-col border-r border-divider bg-toolbar text-[13px] text-surface-fg">
-    <header class="flex h-9 shrink-0 items-center gap-1 border-b border-divider px-3">
+    <header v-if="compact" class="flex shrink-0 items-center gap-1 py-1">
+      <template v-if="!list && items.length">
+        <button class="tool" title="Previous thread" :disabled="!page" @click="step(-1)"><Icon name="chevron_left" :size="16" /></button>
+        <span class="text-xs tabular-nums">{{ page + 1 }} of {{ items.length }}</span>
+        <button class="tool" title="Next thread" :disabled="page + 1 >= items.length" @click="step(1)"><Icon name="chevron_right" :size="16" /></button>
+      </template>
+      <span v-if="list || tab !== 'Open' || !items.length" class="pl-2 text-xs">{{ tab }}</span>
+      <span class="flex-1" />
+      <button class="tool" title="Comment on selection" :disabled="!canAct" @click="newComment"><Icon name="add_comment" :size="17" /></button>
+      <Dropdown align="right" width="12rem">
+        <template #trigger="{ toggle }">
+          <button class="tool" title="Review actions" @click="toggle"><Icon name="more_horiz" :size="18" /></button>
+        </template>
+        <MenuItem @select="list = !list">{{ list ? 'One at a time' : 'Show all' }}</MenuItem>
+        <MenuItem v-for="name in tabs" :key="name" :checked="name === tab" @select="selectGroup(name)">
+          {{ name }} · {{ groups[name].length }}
+        </MenuItem>
+        <MenuItem icon="refresh" :disabled="busy" @select="refresh()">Refresh reviews</MenuItem>
+      </Dropdown>
+      <slot />
+    </header>
+    <header v-else class="flex h-9 shrink-0 items-center gap-1 border-b border-divider px-3">
       <h2 class="flex-1 font-semibold">Overleaf review</h2>
       <button class="tool" title="Refresh reviews" aria-label="Refresh reviews" :disabled="busy" @click="refresh()">
         <Icon name="refresh" :size="18" :class="{ 'animate-spin': busy }" />
@@ -177,10 +255,10 @@ async function jump(item: ReviewItem) {
       Read-only · Last refreshed {{ new Date(review.refreshed).toLocaleString() }}
     </p>
     <p v-if="review?.cacheFailed" role="alert" class="p-3 text-danger">Couldn’t save this review for offline use.</p>
-    <button v-if="review" class="mx-3 my-2 flex items-center justify-center gap-2 rounded-full bg-accent py-1.5 font-semibold text-white hover:bg-accent-hover disabled:opacity-50" :disabled="!canAct" @click="newComment">
+    <button v-if="review && !compact" class="mx-3 my-2 flex items-center justify-center gap-2 rounded-full bg-accent py-1.5 font-semibold text-white hover:bg-accent-hover disabled:opacity-50" :disabled="!canAct" @click="newComment">
       <Icon name="add_comment" :size="16" /> Comment on selection
     </button>
-    <div v-if="review" class="flex shrink-0 border-b border-divider bg-surface">
+    <div v-if="review && !compact" class="flex shrink-0 border-b border-divider bg-surface">
       <button
         v-for="name in tabs"
         :key="name"
@@ -192,15 +270,15 @@ async function jump(item: ReviewItem) {
         {{ name }} <span class="ml-0.5 tabular-nums">{{ groups[name].length }}</span>
       </button>
     </div>
-    <div v-if="review" :key="tab" class="min-h-0 flex-1 space-y-3 overflow-auto p-3">
+    <div v-if="review" :key="compact && !list ? tab + page : tab" class="min-h-0 flex-1 space-y-3 overflow-auto p-3">
       <p v-if="!groups[tab].length" class="py-5 text-center text-surface-muted">
         {{ tab === "Changes" ? "No tracked changes." : `No ${tab.toLowerCase()} comments.` }}
       </p>
       <article
-        v-for="item in groups[tab]"
+        v-for="item in visible"
         :key="itemKey(item)"
-        class="rounded-lg border bg-surface p-3 [overflow-wrap:anywhere]"
-        :class="active === itemKey(item) ? 'border-accent' : 'border-surface-border'"
+        class="[overflow-wrap:anywhere]"
+        :class="compact ? 'leading-relaxed' : ['rounded-lg border bg-surface p-3', active === itemKey(item) ? 'border-accent' : 'border-surface-border']"
       >
         <button class="block w-full text-left" title="Go to passage" @click="jump(item)">
           <span class="flex items-center gap-1 text-[12px] text-surface-muted hover:underline">
@@ -211,7 +289,7 @@ async function jump(item: ReviewItem) {
             <Icon name="arrow_forward" :size="16" class="ml-auto" />
           </span>
           <template v-if="'messages' in item">
-            <span class="mt-2 block border-l-2 border-accent pl-2 font-mono text-[12px] whitespace-pre-wrap">{{ item.selectedText || "Selection unavailable" }}</span>
+            <span v-if="!compact || list || unplaced.has(itemKey(item))" class="mt-2 block border-l-2 border-accent pl-2 font-mono text-[12px] whitespace-pre-wrap">{{ item.selectedText || "Selection unavailable" }}</span>
             <span v-for="message in item.messages" :key="message.id" class="mt-3 block">
               <span class="block font-semibold">{{ authorName(message.user) }}</span>
               <span class="whitespace-pre-wrap">{{ message.content }}</span>
@@ -225,7 +303,7 @@ async function jump(item: ReviewItem) {
             >{{ item.text }}</span>
           </template>
         </button>
-        <details v-if="item.context" class="mt-2 text-[12px] text-surface-muted">
+        <details v-if="item.context && (!compact || unplaced.has(itemKey(item)))" class="mt-2 text-[12px] text-surface-muted">
           <summary class="cursor-pointer hover:underline">Show context</summary>
           <div class="mt-2 font-mono whitespace-pre-wrap">
             <div>{{ item.context.before.join("\n") }}</div>
@@ -233,7 +311,7 @@ async function jump(item: ReviewItem) {
             <div>{{ item.context.after.join("\n") }}</div>
           </div>
         </details>
-        <div class="mt-3 flex gap-2 border-t border-surface-border pt-2">
+        <div class="mt-3 flex gap-2 pt-2" :class="compact ? 'justify-between text-accent' : 'border-t border-surface-border'">
           <template v-if="'threadId' in item">
             <button v-if="!item.resolved" class="action" :disabled="!canAct" @click="respond(item, 'reply')">Reply</button>
             <button class="action" :disabled="!canAct" @click="respond(item, item.resolved ? 'reopen' : 'resolve')">
@@ -263,6 +341,7 @@ async function jump(item: ReviewItem) {
 .action {
   @apply rounded px-2 py-1 text-[12px] font-semibold hover:bg-surface-hover disabled:opacity-50;
 }
+.tool:disabled { opacity:.35; }
 .tool {
   @apply flex h-7 w-7 items-center justify-center rounded text-toolbar-fg hover:bg-header-hover;
 }

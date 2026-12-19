@@ -18,6 +18,22 @@ it("keeps the same source width and position when opening overlays", () => {
   }
 });
 
+it("moves Files and Review without resizing them, even with a PDF open", () => {
+  for (const width of [900, 1142, 1280, 1432, 1440, 1512, 1920]) {
+    for (const id of ["files", "review"] as const) {
+      const layout = (priority?: typeof id | "pdf") => {
+        const desk = workspace(width, 800, defaults(), [id, "pdf"], true, priority);
+        return panelPosition(desk.columns[0], id, 800, priority === id);
+      };
+      const normal = layout();
+      const prioritised = layout(id);
+      expect(prioritised.width).toBe(normal.width);
+      expect(layout("pdf").width).toBe(normal.width);
+      if (normal.outside) expect(prioritised.x).toBe(normal.x);
+    }
+  }
+});
+
 it("makes room on either side without changing the writing width", () => {
   const right = workspace(1280, 800, defaults(), ["pdf"], true, "pdf");
   const prefs = moveTool(defaults(), "pdf", "left", 0);
