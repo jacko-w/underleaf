@@ -1,0 +1,142 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
+import { panelOutline } from "../lib/glass";
+import type { panelPosition } from "../lib/layers";
+
+const props = defineProps<{
+  panel: ReturnType<typeof panelPosition>;
+  open: boolean;
+  height: number;
+}>();
+const emit = defineEmits<{ folded: [] }>();
+const rim = useId();
+const shell = ref<HTMLElement>();
+const measured = ref(0);
+const progress = ref(0);
+const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+let observer: ResizeObserver;
+let frame = 0;
+let velocity = 0;
+
+// Keep the previous side and size during dismissal, even as priority restores the desk.
+const shape = computed<typeof props.panel>(previous => props.open || !previous ? props.panel : previous);
+const join = computed(() => shape.value.center - shape.value.top);
+const outline = computed(() => panelOutline(shape.value.width, measured.value, join.value, progress.value, 24));
+const reveal = computed(() => {
+  const p = Math.min(1, progress.value);
+  if (p === 1) return;
+  const inset = (1 - p) * 100 + "%";
+  const [left, right] = shape.value.right ? [0, inset] : [inset, 0];
+  const top = (1 - p) * join.value + "px";
+  const bottom = (1 - p) * (measured.value - join.value) + "px";
+  return {
+    opacity: Math.max(0, (p - .62) / .38),
+    clipPath: `inset(${top} ${right} ${bottom} ${left} round 18px)`,
+  };
+});
+
+function animate() {
+  cancelAnimationFrame(frame);
+  const target = props.open ? 1 : 0;
+  const stiffness = props.open ? 390 : 340;
+  const damping = props.open ? 27 : 29;
+  let last = performance.now();
+  function tick(now: number) {
+    // Small integration steps keep the spring stable across different refresh rates.
+    let remaining = Math.min(now - last, 48) / 1000;
+    last = now;
+    let x = progress.value;
+    while (remaining > 0) {
+      const dt = Math.min(remaining, 1 / 120);
+      velocity += ((target - x) * stiffness - velocity * damping) * dt;
+      x += velocity * dt;
+      remaining -= dt;
+    }
+    if (reduced.matches || (!target && x <= 0) || (Math.abs(x - target) < 0.001 && Math.abs(velocity) < 0.04)) {
+      velocity = 0;
+      progress.value = target;
+      if (!target) emit("folded");
+      return;
+    }
+    progress.value = Math.max(0, x);
+    frame = requestAnimationFrame(tick);
+  }
+  tick(last);
+}
+
+onMounted(() => {
+  const element = shell.value!;
+  measured.value = element.offsetHeight;
+  observer = new ResizeObserver(() => { measured.value = element.offsetHeight; });
+  observer.observe(element);
+  animate();
+});
+watch(() => props.open, animate);
+onBeforeUnmount(() => {
+  cancelAnimationFrame(frame);
+  observer.disconnect();
+});
+</script>
+
+<template>
+  <section ref="shell" class="layer" :inert="!open" :class="{ overlay: !shape.outside }"
+    :style="{ left: panel.anchor+'px', marginLeft: (shape.x - shape.anchor)+'px', top: shape.top+'px', width: shape.width+'px',
+      maxHeight: height-shape.top-66+'px', minHeight: join+32+'px' }">
+    <div class="frost" :style="reveal" />
+    <div class="skin" :class="{ mirror: !shape.right }">
+      <svg class="shadow" width="100%" height="100%" aria-hidden="true">
+        <path :d="outline" fill="#203b31" />
+      </svg>
+      <div class="material" :style="{ clipPath: 'path(&quot;' + outline + '&quot;)' }" />
+      <svg width="100%" height="100%" aria-hidden="true">
+        <defs>
+          <linearGradient :id="rim" x1="0" x2="0.35" y1="0" y2="1">
+            <stop stop-color="white" />
+            <stop offset="0.45" stop-color="#ffffff" stop-opacity=".48" />
+            <stop offset="1" stop-color="#849592" stop-opacity=".23" />
+          </linearGradient>
+        </defs>
+        <path :d="outline" fill="none" :stroke="'url(#'+rim+')'" stroke-width="1.4" />
+      </svg>
+    </div>
+    <div class="contents" :style="reveal">
+      <slot />
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.layer {
+  position:absolute; display:flex; flex-direction:column; padding:9px;
+  transition:left .28s ease; pointer-events:auto;
+}
+.layer[inert] { pointer-events:none; }
+.layer[inert] :deep(*) { pointer-events:none; }
+.skin {
+  position:absolute; inset:-24px -24px -24px -51px; pointer-events:none;
+}
+.skin.mirror { inset:-24px -51px -24px -24px; transform:scaleX(-1); }
+.skin svg { position:absolute; overflow:visible; }
+.material {
+  position:absolute; inset:0;
+  background:var(--toolbar);
+}
+.frost { position:absolute; inset:1px; border-radius:24px; pointer-events:none; }
+.shadow { opacity:.105; filter:blur(8px); translate:0 4px; }
+.overlay .shadow { opacity:.18; filter:blur(13px); }
+@supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))) {
+  .glass .material {
+    background:linear-gradient(145deg,#ffffffdf, #f1f6f3ae 52%, #eef4f1a6);
+  }
+  .glass .overlay .material {
+    background:linear-gradient(140deg,#ffffffed,#f0f5f2e8 65%,#f7fcf8e0);
+  }
+  .glass .overlay .frost { background:#f8fbf9de; }
+  .glass .frost {
+    -webkit-backdrop-filter:blur(23px) saturate(155%);
+    backdrop-filter:blur(23px) saturate(155%);
+  }
+}
+.contents { display:flex; flex-direction:column; min-height:0; flex:1 1 auto; position:relative; }
+@media (prefers-reduced-motion: reduce) { .layer { transition:none; } }
+</style>

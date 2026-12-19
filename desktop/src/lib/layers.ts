@@ -96,5 +96,5 @@ export function panelPosition(column: ReturnType<typeof workspace>["columns"][nu
   const x = column.x + (right ? 30 : -30 - width);
   const center = column.y + column.ids.indexOf(id) * pitch;
   const top = id === "pdf" ? 14 : Math.max(14, Math.min(center - 74, height - 440));
-  return { x, top, width, center, right, outside };
+  return { x, anchor: column.x, top, width, center, right, outside };
 }

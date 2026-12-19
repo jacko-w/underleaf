@@ -4,6 +4,8 @@ import { defaults, loadShortcuts, moveTool, panelPosition, pitch, sides, toolIds
 import { readStored, writeStored } from "../lib/storage";
 import { editorBridge, state } from "../lib/store";
 import { insertTable } from "../lib/menu";
+import { settings } from "../lib/settings";
+import LayerShell from "./LayerShell.vue";
 import Icon from "./Icon.vue";
 import Modal from "./Modal.vue";
 import PdfPane from "./PdfPane.vue";
@@ -11,6 +13,11 @@ import ReviewPanel from "./ReviewPanel.vue";
 import Sidebar from "./Sidebar.vue";
 
 const emit = defineEmits<{ position: [left: number, width: number]; toolbar: []; clear: [] }>();
+const transparency = matchMedia("(prefers-reduced-transparency: reduce)");
+const opaque = ref(transparency.matches);
+function updateTransparency() {
+  opaque.value = transparency.matches;
+}
 const prefs = ref(loadShortcuts(readStored("layers")));
 const customise = ref(!readStored("layers"));
 const size = ref({ width: window.innerWidth, height: window.innerHeight });
@@ -18,6 +25,7 @@ const linked = computed(() => !!state.info?.overleafName);
 const ui = state.ui;
 const order = ref<Tool[]>([]);
 const previewLoaded = ref(false);
+const present = ref(new Set<Tool>());
 const history = ref<{ id: Tool; before: Tool[] }[]>([]);
 const priority = computed(() => history.value.at(-1)?.id);
 const desk = computed(() => workspace(size.value.width, size.value.height, prefs.value, order.value, linked.value, priority.value));
@@ -54,6 +62,7 @@ function toggle(id: Tool) {
 // The native View menu and existing panels also drive these flags.
 watch(() => [!ui.sidebarCollapsed, ui.showReview && linked.value, ui.layout !== "editor"], flags => {
   const active = (["files", "review", "pdf"] as Tool[]).filter((_, i) => flags[i]);
+  for (const id of active) present.value.add(id);
   if (active.includes("pdf")) previewLoaded.value = true;
   const previous = order.value;
   order.value = [...previous.filter(id => active.includes(id)), ...active.filter(id => !previous.includes(id))];
@@ -89,7 +98,10 @@ function save() {
 }
 
 function choose(id: Tool, value: Side | "hidden") {
-  if (value === "hidden") close(id);
+  if (value === "hidden") {
+    close(id);
+    present.value.delete(id);
+  }
   prefs.value = moveTool(prefs.value, id, value);
 }
 
@@ -155,23 +167,25 @@ function resize() {
   size.value = { width: window.innerWidth, height: window.innerHeight };
 }
 onMounted(() => {
+  transparency.addEventListener("change", updateTransparency);
   window.addEventListener("resize", resize);
   window.addEventListener("keydown", key);
 });
 onBeforeUnmount(() => {
+  transparency.removeEventListener("change", updateTransparency);
   window.removeEventListener("resize", resize);
   window.removeEventListener("keydown", key);
 });
 
 // Keep a dismissed PDF mounted so returning to it preserves zoom and scroll.
 const panels = computed(() => desk.value.columns.flatMap(col => col.ids
-  .filter(id => order.value.includes(id) || (id === "pdf" && previewLoaded.value))
+  .filter(id => present.value.has(id) || (id === "pdf" && previewLoaded.value))
   .map(id => ({ id, ...panelPosition(col, id, size.value.height, id === priority.value) })),
 ));
 </script>
 
 <template>
-  <div class="desk" :class="{ moving: drag?.moving }"
+  <div class="desk" :class="{ moving: drag?.moving, glass: settings.liquidGlass && !opaque }"
     @pointermove="move" @pointerup="$event.isPrimary && finish()" @pointercancel="finish(true)" @lostpointercapture="finish(true)">
     <template v-for="col in desk.columns" :key="col.side">
       <button v-if="col.ids.length" class="grip" :style="{ left: col.x+'px', top: col.y-36+'px' }"
@@ -180,7 +194,7 @@ const panels = computed(() => desk.value.columns.flatMap(col => col.ids
         @keydown.up.prevent="slide(col.side, -16, $event.shiftKey); save()"
         @keydown.down.prevent="slide(col.side, 16, $event.shiftKey); save()" />
       <button v-for="(id, i) in col.ids" :key="id" class="point"
-        :class="{ target: drag?.moving && drag.tool === id }"
+        :class="{ target: drag?.moving && drag.tool === id, joined: present.has(id) }"
         :style="{ left: col.x+'px', top: col.y+i*pitch+'px' }"
         :title="tools[id].label" :aria-label="tools[id].label" :aria-expanded="order.includes(id)"
         :disabled="id === 'table' && state.openKind !== 'text'"
@@ -192,21 +206,18 @@ const panels = computed(() => desk.value.columns.flatMap(col => col.ids
       <Icon :name="tools[drag.tool].icon" />
     </div>
 
-    <TransitionGroup name="grow">
-      <section v-for="p in panels"
-        :inert="!order.includes(p.id)" :key="p.id"
-        class="layer" :class="{ right: p.right, overlay: !p.outside }" :data-layer="p.id"
-        :style="{ left: p.x+'px', top: p.top+'px', width: p.width+'px', zIndex: 10 + order.indexOf(p.id),
-          '--join': p.center-p.top+'px', '--limit': size.height-p.top-66+'px' }">
-        <component :is="p.id === 'files' ? Sidebar : p.id === 'review' ? ReviewPanel : PdfPane"
-          compact :class="p.id === 'files' ? 'tree' : p.id === 'review' ? 'review' : 'preview'" @close="close(p.id)">
-          <button class="priority" :title="priority === p.id ? 'Restore arrangement' : 'Make room for '+tools[p.id].label"
-            :aria-pressed="priority === p.id" @click="arrange(p.id)">
-            <Icon :name="priority === p.id ? 'close_fullscreen' : 'open_in_full'" :size="16" />
-          </button>
-        </component>
-      </section>
-    </TransitionGroup>
+    <LayerShell v-for="p in panels" :key="p.id" :panel="p" :height="size.height"
+      :open="order.includes(p.id)" :data-layer="p.id"
+      :style="{ zIndex: 10 + order.indexOf(p.id), visibility: present.has(p.id) ? 'visible' : 'hidden' }"
+      @folded="present.delete(p.id)">
+      <component :is="p.id === 'files' ? Sidebar : p.id === 'review' ? ReviewPanel : PdfPane"
+        compact :class="p.id === 'files' ? 'tree' : p.id === 'review' ? 'review' : 'preview'" @close="close(p.id)">
+        <button class="priority" :title="priority === p.id ? 'Restore arrangement' : 'Make room for '+tools[p.id].label"
+          :aria-pressed="priority === p.id" @click="arrange(p.id)">
+          <Icon :name="priority === p.id ? 'close_fullscreen' : 'open_in_full'" :size="16" />
+        </button>
+      </component>
+    </LayerShell>
     <div class="corner">
       <button v-if="order.length" title="Clear desk (⇧Esc)" @click="clear">Clear desk</button>
       <button title="Customise shortcuts" @click="customise = true"><Icon name="tune" /></button>
@@ -236,13 +247,31 @@ const panels = computed(() => desk.value.columns.flatMap(col => col.ids
 
 <style scoped>
 .desk { position:absolute; inset:0; pointer-events:none; color:var(--toolbar-fg); }
-.desk button, .layer { pointer-events:auto; }
+.desk button { pointer-events:auto; }
 .point, .grip {
-  position:absolute; z-index:30; transform:translate(-50%,-50%);
+  position:absolute; z-index:30; translate:-50% -50%;
   width:42px; display:grid; place-items:center; touch-action:none;
-  transition:left .28s ease, top .2s ease;
+  transition:left .28s ease, top .34s cubic-bezier(.2,1.55,.38,1), scale .26s cubic-bezier(.18,1.6,.34,1);
 }
 .point { height:42px; background:var(--toolbar); border-radius:50%; cursor:grab; }
+.point:not(.joined):hover { scale:1.07; }
+.point:not(.joined):active { scale:.88; }
+.point.joined { background:transparent; }
+@media (prefers-reduced-motion: no-preference) {
+  .point[aria-expanded=true] :deep(span) { animation:pop .44s ease-out; }
+  .point.joined[aria-expanded=false] :deep(span) { animation:returning .215s ease-in-out; }
+}
+@keyframes returning {
+  0%, 100% { scale:1; }
+  40% { scale:.88; }
+  78% { scale:1.12; }
+}
+@keyframes pop {
+  0% { scale:1; }
+  22% { scale:.82; }
+  56% { scale:1.13; }
+  100% { scale:1; }
+}
 .point:hover, .point[aria-expanded=true] { color:var(--ol-green); }
 .grip { height:22px; cursor:ns-resize; }
 .grip:before { content:""; width:18px; height:4px; background:currentColor; opacity:.32; border-radius:9px; }
@@ -250,25 +279,16 @@ const panels = computed(() => desk.value.columns.flatMap(col => col.ids
 .target { outline:1px dashed currentColor; opacity:.45; }
 .ghost { z-index:50; transition:none; background:var(--ol-green); color:white; }
 .desk.moving * { transition:none; }
-.layer {
-  position:absolute; display:flex; flex-direction:column; padding:9px;
-  background:var(--toolbar); border-radius:22px; max-height:var(--limit);
-  min-height:calc(var(--join) + 32px);
-  transition:transform .26s cubic-bezier(.2,.78,.3,1.08), left .28s ease, top .22s ease, visibility .26s;
-  transform-origin:calc(100% + 30px) var(--join);
+@supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))) {
+  .glass .point:not(.joined, .ghost), .glass .corner button, .glass .grip:before {
+    background:linear-gradient(150deg, #ffffffed, #e1e9e681 60%, #f9fffcad);
+    -webkit-backdrop-filter:blur(16px) saturate(155%);
+    backdrop-filter:blur(16px) saturate(155%);
+    box-shadow:0 2px 7px #172d2314, 0 0 0 .6px #193a2b20, inset 0 1px 1px white, inset 0 -1px 2px #8291872a;
+  }
+  .glass .grip:before { background:#40564c; }
+  .glass .layer .tree, .glass .layer .review, .glass .layer .preview { background:transparent; }
 }
-.layer.right { transform-origin:-30px var(--join); }
-.layer.overlay { filter:drop-shadow(0 5px 14px #0002); }
-.layer:before {
-  content:""; position:absolute; top:calc(var(--join) - 36px); right:-31px;
-  height:72px; width:32px;
-  background:radial-gradient(circle at top right,transparent 15px,var(--toolbar) 16px) top/100% 51% no-repeat,
-    radial-gradient(circle at bottom right,transparent 15px,var(--toolbar) 16px) bottom/100% 51% no-repeat;
-}
-.layer.right:before { right:auto; left:-31px; transform:scaleX(-1); }
-.layer[inert] { visibility:hidden; transform:scale(0); }
-.layer.grow-enter-from, .layer.grow-leave-to { transform:scale(0); }
-.layer.grow-leave-active { pointer-events:none; }
 .priority { display:grid; place-items:center; width:28px; height:28px; border-radius:50%; }
 .priority:hover, .priority[aria-pressed=true] { background:white; }
 .layer .tree, .layer .review, .layer .preview { width:100%; height:auto; min-height:0; border:none; border-radius:14px; }
@@ -276,11 +296,11 @@ const panels = computed(() => desk.value.columns.flatMap(col => col.ids
 .tree :deep(ul), .tree :deep(section), .tree :deep(.flex-1), .review :deep(.overflow-auto) { flex-basis:auto; }
 .tree :deep(section) { height:auto; border:none; }
 .tree :deep(.group) { height:35px; border-radius:10px; }
-.layer .preview { height:var(--limit); }
+.layer .preview { height:100vh; }
 .corner { position:absolute; bottom:14px; right:16px; display:flex; gap:7px; z-index:31; }
 .corner button { padding:0 12px; height:40px; color:var(--toolbar-fg); border-radius:24px; font-size:13px; }
 .corner button:hover { background:var(--header-hover); }
 @media (prefers-reduced-motion: reduce) {
-  .desk .layer, .desk .point, .desk .grip, .layer.grow-enter-active, .layer.grow-leave-active { transition:none; }
+  .desk .layer, .desk .point, .desk .grip { transition:none; }
 }
 </style>

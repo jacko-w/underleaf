@@ -264,6 +264,38 @@ await page.getByTitle("Layers", { exact: true }).click();
 await page.getByRole("button", { name: "Done", exact: true }).click();
 const tool = name => page.locator(".point[title='" + name + "']");
 const initial = await source.boundingBox();
+await menu("app.settings");
+await page.getByRole("button", { name: "Appearance" }).click();
+const glass = page.getByRole("switch", { name: "Liquid Glass" });
+await glass.click();
+await page.waitForSelector(".desk:not(.glass)");
+if (JSON.parse(await page.evaluate(() => localStorage.getItem("underleaf:settings"))).liquidGlass !== false) {
+  throw new Error("glass preference was not saved");
+}
+await glass.click();
+await page.keyboard.press("Escape");
+await page.emulateMedia({ reducedMotion: "reduce" });
+await tool("Files").click();
+const fileLayer = page.locator("[data-layer=files]");
+if (await fileLayer.locator(".contents").evaluate(el => getComputedStyle(el).opacity) !== "1") {
+  throw new Error("Reduce Motion should reveal the complete panel immediately");
+}
+await tool("Files").click();
+await fileLayer.waitFor({ state: "detached" });
+await page.emulateMedia({ reducedMotion: "no-preference" });
+await tool("Files").evaluate(button => button.click());
+await page.waitForFunction(() => {
+  const contents = document.querySelector("[data-layer=files] .contents");
+  return contents && getComputedStyle(contents).clipPath !== "none";
+});
+await tool("Files").evaluate(button => button.click());
+await tool("Files").evaluate(button => button.click());
+await page.waitForFunction(() => document.querySelector("[data-layer=files] .contents")?.style.clipPath === "");
+if (!await fileLayer.locator(".material").evaluate(el => getComputedStyle(el).clipPath.startsWith("path("))) {
+  throw new Error("missing continuous panel outline");
+}
+await tool("Files").click();
+await fileLayer.waitFor({ state: "detached" });
 await tool("Review").click();
 const reviewLayer = page.locator("[data-layer=review]");
 await page.getByText("Could we define this term?").waitFor();
@@ -320,8 +352,9 @@ await page.getByTitle("Restore arrangement").click();
 await tool("PDF").click();
 await page.waitForSelector("[data-layer=files]");
 await page.getByTitle("Clear desk", { exact: false }).click();
-await page.waitForTimeout(400);
-if ((await source.boundingBox()).x !== initial.x) throw new Error("clear desk did not restore source");
+await page.waitForFunction(x => document.querySelector(".cm-content").getBoundingClientRect().x === x,
+  initial.x, { timeout: 2000 });
+await page.locator(".desk .point.joined").first().waitFor({ state: "detached", timeout: 2000 });
 await source.focus();
 await page.keyboard.press("Meta+z");
 if ((await source.innerText()).includes("% Sample")) await page.keyboard.press("Meta+z");

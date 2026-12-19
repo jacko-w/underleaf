@@ -139,6 +139,9 @@ async function copy(text: string) {
         </template>
 
         <template v-else-if="state.ui.settingsTab === 'appearance'">
+          <SettingRow label="Liquid Glass" hint="Use translucent controls and panels in Layers.">
+            <Toggle v-model="settings.liquidGlass" aria-label="Liquid Glass" />
+          </SettingRow>
           <SettingRow label="Overall theme">
             <select v-model="settings.overallTheme" class="select">
               <option value="dark">Dark</option>

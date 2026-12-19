@@ -11,6 +11,7 @@ export type LineHeight = "compact" | "normal" | "wide";
 export interface Settings {
   /** Schema version, used to migrate saved preferences. */
   version: number;
+  liquidGlass: boolean;
   overallTheme: OverallTheme;
   editorTheme: EditorThemeId | "auto";
   fontSize: number;
@@ -29,6 +30,7 @@ const SETTINGS_VERSION = 2;
 
 const DEFAULTS: Settings = {
   version: SETTINGS_VERSION,
+  liquidGlass: true,
   overallTheme: "dark",
   editorTheme: "auto",
   fontSize: 14,
