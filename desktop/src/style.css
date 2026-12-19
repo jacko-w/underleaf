@@ -143,8 +143,8 @@ pre {
   border: 2px solid transparent;
   background-clip: content-box;
 }
-.light-layers :not(:hover)::-webkit-scrollbar-thumb { background:transparent; }
-.light-layers :hover::-webkit-scrollbar-thumb { background-color:#d6dfd9; }
+.light-layers * { scrollbar-width:none; }
+.light-layers ::-webkit-scrollbar { display:none; }
 ::-webkit-scrollbar-track {
   background: transparent;
 }

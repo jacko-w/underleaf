@@ -264,6 +264,25 @@ await page.getByTitle("Layers", { exact: true }).click();
 await page.getByRole("button", { name: "Done", exact: true }).click();
 const tool = name => page.locator(".point[title='" + name + "']");
 const initial = await source.boundingBox();
+await tool("Review").click();
+const reviewLayer = page.locator("[data-layer=review]");
+await page.getByText("Could we define this term?").waitFor();
+const reviewWidth = await reviewLayer.evaluate(el => el.offsetWidth);
+await page.getByTitle("Make room for Review").click();
+await page.waitForTimeout(350);
+if (await reviewLayer.evaluate(el => el.offsetWidth) !== reviewWidth || (await source.boundingBox()).x !== initial.x) {
+  throw new Error("prioritising a fitted review panel changed its layout");
+}
+await tool("Review").click();
+const scroller = page.locator(".cm-scroller").first();
+await scroller.hover();
+const canScroll = await scroller.evaluate(el => {
+  el.scrollTop = 50;
+  const moved = el.scrollTop > 0;
+  el.scrollTop = 0;
+  return moved && el.clientWidth === el.offsetWidth && getComputedStyle(el).scrollbarWidth === "none";
+});
+if (!canScroll) throw new Error("expected a scrollable manuscript with no scrollbar gutter");
 await tool("Files").click();
 await tool("PDF").click();
 await page.waitForSelector("[data-layer=pdf] .pdf-page canvas");
