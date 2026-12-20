@@ -5,7 +5,7 @@ import { readStored, writeStored } from "../lib/storage";
 import { editorBridge, state } from "../lib/store";
 import { insertTable } from "../lib/menu";
 import { mountGlass } from "../lib/nativeGlass";
-import { settings } from "../lib/settings";
+import { isDarkUi, settings } from "../lib/settings";
 import LayerShell from "./LayerShell.vue";
 import Icon from "./Icon.vue";
 import Dropdown from "./Dropdown.vue";
@@ -21,6 +21,8 @@ const opaque = ref(transparency.matches);
 function updateTransparency() {
   opaque.value = transparency.matches;
 }
+const nextTheme = computed(() => isDarkUi() ? "light" : "dark");
+const themeLabel = computed(() => `Switch to ${nextTheme.value} mode`);
 const deskElement = ref<HTMLElement>();
 const glass = computed(() => settings.liquidGlass && !opaque.value);
 watch([deskElement, glass], ([element, enabled], _, cleanup) => {
@@ -273,6 +275,10 @@ const showBin = computed(() => drag.value?.tool && (drag.value.held || drag.valu
       <div class="my-1 border-t border-surface-border" />
       <MenuItem icon="restart_alt" @select="prefs = defaults(); save()">Reset points</MenuItem>
     </Dropdown>
+    <button class="point theme-switch" :title="themeLabel" :aria-label="themeLabel"
+      @click="settings.overallTheme = nextTheme">
+      <Icon :name="nextTheme === 'light' ? 'light_mode' : 'dark_mode'" :size="19" />
+    </button>
     <div class="corner">
       <div v-if="drag?.tool" ref="bin" class="bin" :style="{ visibility: showBin ? 'visible' : 'hidden' }" :class="{ removing: drag?.removing }" title="Remove shortcut">
         <Icon name="delete" />
@@ -342,6 +348,14 @@ const showBin = computed(() => drag.value?.tool && (drag.value.held || drag.valu
 .tree :deep(section) { height:auto; border:none; }
 .tree :deep(.group) { height:35px; border-radius:10px; }
 .layer .preview { height:100vh; }
+.point.theme-switch {
+  left:32px; bottom:34px; translate:none; width:40px; height:40px; cursor:pointer; z-index:31;
+}
+/* A left-hand PDF can put white paper directly behind the switch. */
+.native-glass .desk .point.theme-switch {
+  background:color-mix(in srgb, var(--surface) 70%, transparent);
+  backdrop-filter:blur(5px);
+}
 .corner { position:absolute; bottom:34px; right:32px; display:flex; gap:7px; z-index:31; }
 .corner button { padding:0 12px; height:40px; color:var(--toolbar-fg); border-radius:24px; font-size:13px;
   box-shadow:0 2px 10px #10162226, 0 0 0 1px #10162218; }

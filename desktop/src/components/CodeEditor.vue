@@ -313,6 +313,7 @@ watch(() => settings.spellCheck, () => reconfigure(spellConf, spellExt));
 .layered :deep(.commented) { cursor:pointer; text-decoration:underline dotted #ab7925; text-underline-offset:4px; }
 .layered :deep(.commented:hover) { background:var(--ol-yellow-light); }
 .layered :deep(.cm-content) { padding:16px 20px 30vh 0; }
+.layered :deep(.cm-gutters.cm-gutters-before) { border:none; padding-right:1px; }
 .layered :deep(.cm-lineNumbers .cm-gutterElement) { font-size:11px; padding-right:17px; }
 .formatted :deep(.cm-content) { padding-left:24px; letter-spacing:-.02em; }
 .formatted :deep(.cm-line span) { color:inherit; }

@@ -272,6 +272,10 @@ const tool = name => page.locator(".point[title='" + name + "']");
 await menu("theme:dark");
 await page.waitForFunction(() => getComputedStyle(document.querySelector(".cm-editor")).backgroundColor === "rgb(23, 39, 33)");
 await tool("Files").click();
+const gutter = page.locator(".layered .cm-gutters-before");
+if (await gutter.evaluate(el => getComputedStyle(el).borderRightWidth) !== "0px") {
+  throw new Error("unexpected divider beside line numbers");
+}
 await shot("forest-files");
 await tool("Files").click();
 await page.locator("[data-layer=files]").waitFor({state:"detached"});
@@ -333,7 +337,16 @@ await menu("theme:system");
 await page.emulateMedia({ colorScheme: "light" });
 await page.waitForFunction(() => window.__glassDark === false &&
   getComputedStyle(document.querySelector(".cm-editor")).backgroundColor === "rgb(255, 255, 255)");
-await menu("theme:light");
+const themeSwitch = page.locator(".theme-switch");
+const themePosition = await themeSwitch.boundingBox();
+const rim = () => fileLayer.locator(".glass-frame").evaluate(el => getComputedStyle(el).boxShadow);
+const lightRim = await rim();
+await page.getByRole("button", { name: "Switch to dark mode" }).click();
+await page.waitForFunction(() => window.__glassDark === true);
+if (await rim() === lightRim || !lightRim.includes("9px")) throw new Error("glass rims should differ by theme");
+await page.getByRole("button", { name: "Switch to light mode" }).click();
+await page.waitForFunction(() => window.__glassDark === false);
+if (await rim() !== lightRim) throw new Error("light glow did not return");
 await page.emulateMedia({ colorScheme: null });
 if (!await fileLayer.evaluate(el => {
   const panel = el.getBoundingClientRect();
@@ -392,6 +405,10 @@ if (!await tool("PDF").evaluate(el => getComputedStyle(el, "::before").backgroun
 await page.locator("[data-layer=pdf] .pdf-pane").hover();
 await page.getByTitle("Make room for PDF").click();
 await checkGlassAlignment();
+const afterPriority = await themeSwitch.boundingBox();
+if (themePosition.x !== afterPriority.x || themePosition.y !== afterPriority.y) {
+  throw new Error("theme switch moved on PDF priority");
+}
 await checkPdfCorners();
 await page.locator("[data-layer=pdf] .overflow-auto").evaluate(el => {
   el.dispatchEvent(new WheelEvent("wheel", { deltaY: -800, ctrlKey: true, cancelable: true }));
