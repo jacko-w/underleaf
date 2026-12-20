@@ -114,6 +114,5 @@ onBeforeUnmount(() => {
   position:fixed; z-index:100; max-width:min(42rem, calc(100vw - 32px));
   max-height:min(36rem, calc(100vh - 96px)); border-radius:22px;
   box-shadow:0 8px 36px #102b231c, 0 0 0 1px #18382e20;
-  --ol-green:#18614e; --ol-green-hover:#154e40;
 }
 </style>

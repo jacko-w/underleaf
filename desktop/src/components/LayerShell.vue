@@ -130,13 +130,14 @@ onBeforeUnmount(() => {
 .skin svg { position:absolute; overflow:visible; }
 .material {
   position:absolute; inset:0;
-  background:#e6e8eb;
+  background:var(--toolbar);
 }
 .glass-frame { position:absolute; inset:0; pointer-events:none; }
 .native-glass .glass-frame {
   border-radius:24px;
-  -webkit-backdrop-filter:blur(5px);
-  backdrop-filter:blur(5px);
+  box-shadow:var(--glass-rim);
+  -webkit-backdrop-filter:blur(3px);
+  backdrop-filter:blur(3px);
 }
 .shadow { opacity:.105; filter:blur(8px); translate:0 4px; }
 .overlay .shadow { opacity:.18; filter:blur(13px); }

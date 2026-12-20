@@ -11,6 +11,7 @@
 
 @interface UnderleafBackdrop : UnderleafSurface
 @property(nonatomic, strong) UnderleafSurface *clearOverlay;
+@property(nonatomic) BOOL forest;
 @end
 
 @implementation UnderleafBackdrop
@@ -19,7 +20,10 @@
     [super removeFromSuperview];
 }
 - (void)drawRect:(NSRect)rect {
-    [NSColor.whiteColor setFill];
+    NSColor *canvas = self.forest
+        ? [NSColor colorWithSRGBRed:23/255.0 green:39/255.0 blue:33/255.0 alpha:1]
+        : NSColor.whiteColor;
+    [canvas setFill];
     NSRectFill(rect);
 }
 @end
@@ -33,7 +37,7 @@ static NSColor *layerTint(CGFloat alpha) {
 }
 
 // The button must sample the actual PDF, including its moving page edges.
-// Keep the label inside the glass so it stays sharp above the material.
+// Fade the material independently so page edges remain visible behind the label.
 API_AVAILABLE(macos(26.0))
 static void updateClear(UnderleafBackdrop *back, NSView *web, const double *frame, CGFloat scale) {
     if (!frame) {
@@ -52,13 +56,18 @@ static void updateClear(UnderleafBackdrop *back, NSView *web, const double *fram
         [overlay setAccessibilityElement:NO];
         NSGlassEffectView *glass = [[NSGlassEffectView alloc] initWithFrame:overlay.bounds];
         glass.style = NSGlassEffectViewStyleClear;
-        glass.tintColor = layerTint(0.20);
-        glass.contentView = [[NSView alloc] initWithFrame:glass.bounds];
+        glass.alphaValue = 0.62;
         NSTextField *label = [NSTextField labelWithString:@"Clear desk"];
-        label.textColor = [NSColor colorWithSRGBRed:0.03 green:0.18 blue:0.12 alpha:1];
+        if (back.forest) {
+            label.textColor = NSColor.whiteColor;
+            glass.tintColor = [NSColor colorWithSRGBRed:0.02 green:0.18 blue:0.1 alpha:0.9];
+            glass.alphaValue = 0.78;
+        } else {
+            label.textColor = [NSColor colorWithSRGBRed:0.02 green:0.19 blue:0.1 alpha:1];
+        }
         [label setAccessibilityElement:NO];
-        [glass.contentView addSubview:label];
         [overlay addSubview:glass];
+        [overlay addSubview:label];
         [web.superview addSubview:overlay positioned:NSWindowAbove relativeTo:web];
         back.clearOverlay = overlay;
     }
@@ -66,7 +75,7 @@ static void updateClear(UnderleafBackdrop *back, NSView *web, const double *fram
     NSGlassEffectView *glass = (NSGlassEffectView *)overlay.subviews.firstObject;
     glass.frame = overlay.bounds;
     glass.cornerRadius = frame[4]*scale;
-    NSTextField *label = (NSTextField *)glass.contentView.subviews.firstObject;
+    NSTextField *label = (NSTextField *)overlay.subviews.lastObject;
     label.font = [NSFont systemFontOfSize:13*scale weight:NSFontWeightMedium];
     [label sizeToFit];
     [label setFrameOrigin:NSMakePoint((NSWidth(rect)-NSWidth(label.frame))/2,
@@ -74,7 +83,7 @@ static void updateClear(UnderleafBackdrop *back, NSView *web, const double *fram
 }
 #endif
 
-bool underleaf_glass(void *view, double width, const double frames[][5], size_t count, const double *clear) {
+bool underleaf_glass(void *view, double width, bool dark, const double frames[][5], size_t count, const double *clear) {
 #if __MAC_OS_X_VERSION_MAX_ALLOWED >= 260000
     if (@available(macOS 26.0, *)) {
         NSView *web = (__bridge NSView *)view;
@@ -86,10 +95,15 @@ bool underleaf_glass(void *view, double width, const double frames[][5], size_t 
                 objc_setAssociatedObject(web, &backdropKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                 return false;
             }
+            if (back && back.forest != dark) {
+                [back removeFromSuperview];
+                back = nil;
+            }
             if (!back) {
                 back = [[UnderleafBackdrop alloc] initWithFrame:web.frame];
                 back.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-                back.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+                back.forest = dark;
+                back.appearance = [NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
                 [web.superview addSubview:back positioned:NSWindowBelow relativeTo:web];
                 objc_setAssociatedObject(web, &backdropKey, back, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             }
@@ -107,8 +121,8 @@ bool underleaf_glass(void *view, double width, const double frames[][5], size_t 
                     glass = (NSGlassEffectView *)back.subviews[i];
                 } else {
                     glass = [[NSGlassEffectView alloc] initWithFrame:rect];
-                    glass.style = NSGlassEffectViewStyleRegular;
-                    glass.tintColor = layerTint(0.18);
+                    glass.style = NSGlassEffectViewStyleClear;
+                    glass.tintColor = layerTint(dark ? 0.27 : 0.09);
                     [back addSubview:glass];
                 }
                 if (!NSEqualRects(glass.frame, rect)) glass.frame = rect;

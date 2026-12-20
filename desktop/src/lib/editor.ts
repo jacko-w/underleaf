@@ -45,7 +45,13 @@ interface Palette {
   searchMatch: string;
 }
 
-const PALETTES: Record<EditorThemeId | "manuscript", Palette> = {
+const PALETTES: Record<EditorThemeId | "manuscript" | "forest", Palette> = {
+  forest: {
+    dark: true, bg: "#172721", fg: "#edf4e7", gutterBg: "#172721", gutterFg: "#91aa98", gutterBorder: "transparent",
+    activeLine: "transparent", activeGutter: "transparent", selection: "#365d46", cursor: "#c4f694",
+    command: "#91e2ad", math: "#adcff6", arg: "#e6cd88", bracket: "#adc4ab", comment: "#9eb29f", number: "#efbe92",
+    matchBracket: "#425c34", searchMatch: "#665624",
+  },
   manuscript: {
     dark: false, bg: "#ffffff", fg: "#272c2a", gutterBg: "#fff", gutterFg: "#828b85", gutterBorder: "transparent",
     activeLine: "transparent", activeGutter: "transparent", selection: "#dcebe2", cursor: "#224737",
@@ -92,7 +98,7 @@ export const EDITOR_THEMES: { id: EditorThemeId; label: string }[] = [
   { id: "monokai", label: "Monokai" },
 ];
 
-export function editorTheme(id: EditorThemeId | "manuscript", fontSize: number, fontFamily: string, lineHeight: number): Extension {
+export function editorTheme(id: EditorThemeId | "manuscript" | "forest", fontSize: number, fontFamily: string, lineHeight: number): Extension {
   const p = PALETTES[id];
   const theme = EditorView.theme(
     {

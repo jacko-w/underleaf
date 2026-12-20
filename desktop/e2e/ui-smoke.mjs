@@ -213,6 +213,7 @@ await page.addInitScript(() => {
       }
       if (cmd === "layer_glass") {
         window.__glassFrames = args.frames;
+        window.__glassDark = args.dark;
         window.__clearFrame = args.clear;
         return window.__nativeGlass && args.frames.length > 0;
       }
@@ -268,6 +269,12 @@ await page.keyboard.press("Enter");
 await page.getByTitle("Layers", { exact: true }).click();
 if (await page.getByRole("dialog").count()) throw new Error("opening Layers interrupted writing");
 const tool = name => page.locator(".point[title='" + name + "']");
+await menu("theme:dark");
+await page.waitForFunction(() => getComputedStyle(document.querySelector(".cm-editor")).backgroundColor === "rgb(23, 39, 33)");
+await tool("Files").click();
+await shot("forest-files");
+await tool("Files").click();
+await page.locator("[data-layer=files]").waitFor({state:"detached"});
 const initial = await source.boundingBox();
 const plus = page.getByTitle("Add shortcut");
 await plus.click();
@@ -320,6 +327,14 @@ async function checkGlassAlignment() {
   }, null, { timeout: 3000 });
 }
 await checkGlassAlignment();
+await page.waitForFunction(() => window.__glassDark === true);
+await page.emulateMedia({ colorScheme: "dark" });
+await menu("theme:system");
+await page.emulateMedia({ colorScheme: "light" });
+await page.waitForFunction(() => window.__glassDark === false &&
+  getComputedStyle(document.querySelector(".cm-editor")).backgroundColor === "rgb(255, 255, 255)");
+await menu("theme:light");
+await page.emulateMedia({ colorScheme: null });
 if (!await fileLayer.evaluate(el => {
   const panel = el.getBoundingClientRect();
   const frame = window.__glassFrames.find(f => f[2] > 250);
@@ -403,7 +418,7 @@ await page.waitForFunction(() => {
   const mask = document.querySelector(".manuscript").style.maskImage;
   const frame = document.querySelector("[data-layer=words] .glass-frame");
   return getComputedStyle(frame).backgroundImage === "none" &&
-    decodeURIComponent(mask).includes('fill-opacity=".84"') &&
+    decodeURIComponent(mask).includes('fill-opacity=".66"') &&
     getComputedStyle(frame).backdropFilter.includes("blur");
 }, null, { timeout: 3000 });
 await page.getByTitle("Clear desk", { exact: false }).click();

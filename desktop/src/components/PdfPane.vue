@@ -41,7 +41,7 @@ function submitPage() {
     <header v-if="compact" aria-label="PDF controls" class="flex h-9 items-center gap-1 px-1 text-[12px] text-toolbar-fg">
       <template v-if="state.pdfData">
         <input id="pdf-page-input" v-model="pageInput" aria-label="PDF page"
-          class="w-7 rounded text-center hover:bg-white focus:bg-white" @keydown.enter="submitPage" @blur="pageInput = String(vs.page)" />
+          class="w-7 rounded text-center hover:bg-surface focus:bg-surface" @keydown.enter="submitPage" @blur="pageInput = String(vs.page)" />
         <span>/ {{ vs.numPages }}</span>
       </template>
       <Dropdown align="right" width="12rem">
@@ -144,7 +144,7 @@ function submitPage() {
 /* The page occupies the whole panel, including the area under the controls. */
 .pdf-pane header {
   position:absolute; z-index:10; top:10px; right:10px;
-  border-radius:999px; background:rgb(245 246 248 / 94%);
+  border-radius:999px; background:color-mix(in srgb, var(--surface) 90%, transparent); backdrop-filter:blur(8px);
   box-shadow:0 2px 10px #1016221a, 0 0 0 1px #10162212;
   font-variant-numeric:tabular-nums; white-space:nowrap;
 }

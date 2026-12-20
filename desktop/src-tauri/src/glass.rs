@@ -1,14 +1,15 @@
-// The WebKit overlay owns input. AppKit only receives surface geometry in CSS pixels.
+// The WebKit overlay owns input. AppKit receives appearance and surface geometry in CSS pixels.
 #[tauri::command]
 pub async fn layer_glass(
     window: tauri::WebviewWindow,
     width: f64,
+    dark: bool,
     frames: Vec<[f64; 5]>,
     clear: Option<[f64; 5]>,
 ) -> bool {
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (window, width, frames, clear);
+        let _ = (window, width, dark, frames, clear);
         false
     }
     #[cfg(target_os = "macos")]
@@ -23,6 +24,7 @@ pub async fn layer_glass(
                     fn underleaf_glass(
                         view: *mut std::ffi::c_void,
                         width: f64,
+                        dark: bool,
                         frames: *const [f64; 5],
                         count: usize,
                         clear: *const [f64; 5],
@@ -34,6 +36,7 @@ pub async fn layer_glass(
                     underleaf_glass(
                         webview.inner(),
                         width,
+                        dark,
                         frames.as_ptr(),
                         frames.len(),
                         clear.as_ref().map_or(std::ptr::null(), std::ptr::from_ref),

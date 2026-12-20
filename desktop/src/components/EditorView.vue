@@ -119,7 +119,7 @@ onBeforeUnmount(() => {
   <div class="flex h-full flex-col">
     <HeaderBar v-show="!layers" v-model:history-open="historyOpen" @workspace="switchWorkspace" />
 
-    <div class="relative flex min-h-0 flex-1" :class="{ 'light-layers': layers }">
+    <div class="relative flex min-h-0 flex-1" :class="{ 'layers-workspace': layers }">
       <ReviewPanel
         v-if="!layers && state.ui.showReview && state.info?.overleafName"
         :key="state.info.root"
@@ -226,25 +226,18 @@ onBeforeUnmount(() => {
 
 <style scoped>
 @reference "../style.css";
-.light-layers {
-  background:white; color:var(--surface-fg); color-scheme:light;
-  --toolbar:#e6e8eb; --sidebar:var(--toolbar);
-  --ol-green:#138654; --ol-green-hover:#0b5032;
-  --sidebar-selected:color-mix(in srgb, var(--ol-green) 24%, white);
-  --sidebar-selected-fg:var(--ol-green-hover);
-  --surface-muted:#454d58; --sidebar-muted:#454d58;
-  --sidebar-fg:#202630; --toolbar-fg:#202630;
-  --sidebar-hover:color-mix(in srgb, var(--ol-green) 10%, white);
+.layers-workspace {
+  background:var(--app-bg); color:var(--surface-fg);
   font-family:Inter, -apple-system, sans-serif;
 }
-.light-layers :deep(.layer .text-accent) { color:var(--ol-green-hover); }
-.light-layers.native-glass { background:transparent; }
+.layers-workspace :deep(.layer .text-accent) { color:var(--action-ink); }
+.layers-workspace.native-glass { background:transparent; }
 .manuscript-row {
   position:absolute; top:24px; display:flex; align-items:center; gap:10px;
   padding:0 24px 0 46px; font-size:13px; color:var(--toolbar-fg); transition:left .28s ease;
 }
 .mode { padding:4px 11px; font-size:12px; border-radius:9px; }
-.mode[aria-pressed=true] { background:white; box-shadow:0 1px 3px #20342620; }
+.mode[aria-pressed=true] { background:var(--surface); box-shadow:0 1px 3px #20342620; }
 .manuscript { position:absolute; top:84px; bottom:58px; transition:left .28s ease; }
 
 @media (prefers-reduced-motion: reduce) { .manuscript, .manuscript-row { transition:none; } }

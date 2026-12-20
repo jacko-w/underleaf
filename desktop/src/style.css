@@ -5,7 +5,7 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 /* Overleaf design tokens (neutral / green / blue / red / yellow scales). */
-:root, :root:has(.light-layers) {
+:root {
   --ol-green: #098842;
   --ol-green-hover: #07713a;
   --ol-green-light: #e6f4ea;
@@ -66,6 +66,53 @@
   --ol-yellow-light: #3d3220;
   --ol-info-light: #23324a;
 }
+
+/* Floating tools are teleported to the body, so share the workspace palette there. */
+:root:has(.layers-workspace) {
+  --ol-green: #138654;
+  --ol-green-hover: #0b603c;
+  --action-ink: #0b5032;
+  --sidebar-selected: var(--ol-green);
+  --sidebar-selected-fg: white;
+  --glass-edge: rgb(0 169 83 / 45%);
+  --glass-rim: inset 0 0 0 1px var(--glass-edge), inset 0 -3px 9px -4px #00c75b99;
+}
+:root:not(.dark):has(.layers-workspace) {
+  --toolbar: #e6e8eb;
+  --sidebar: var(--toolbar);
+  --surface-muted: #454d58;
+  --sidebar-muted: #454d58;
+  --sidebar-fg: #202630;
+  --toolbar-fg: #202630;
+  --sidebar-hover: #13865419;
+}
+:root.dark:has(.layers-workspace) {
+  color-scheme: dark;
+  --app-bg: #172721;
+  --surface: #20362a;
+  --surface-fg: #edf4e7;
+  --surface-muted: #b8cbbb;
+  --surface-border: #47634e;
+  --surface-hover: #304c37;
+  --header: var(--app-bg);
+  --header-fg: var(--surface-fg);
+  --header-muted: var(--surface-muted);
+  --header-hover: var(--surface-hover);
+  --header-border: var(--surface-border);
+  --toolbar: #294331;
+  --toolbar-fg: var(--surface-fg);
+  --sidebar: var(--toolbar);
+  --sidebar-fg: var(--surface-fg);
+  --sidebar-muted: var(--surface-muted);
+  --sidebar-hover: #39583e;
+  --action-ink: #a2f7bf;
+  --glass-edge: rgb(85 236 135 / 40%);
+  --ol-green-light: #294d35;
+  --ol-red: #ff988d;
+  --ol-yellow: #ebd384;
+  --ol-blue: #99cafa;
+}
+:root.dark:has(.layers-workspace) .text-accent { color:var(--action-ink); }
 
 @theme inline {
   --color-accent: var(--ol-green);
@@ -146,8 +193,8 @@ body:has(.native-glass) { background:transparent; }
   border: 2px solid transparent;
   background-clip: content-box;
 }
-.light-layers * { scrollbar-width:none; }
-.light-layers ::-webkit-scrollbar { display:none; }
+.layers-workspace * { scrollbar-width:none; }
+.layers-workspace ::-webkit-scrollbar { display:none; }
 ::-webkit-scrollbar-track {
   background: transparent;
 }

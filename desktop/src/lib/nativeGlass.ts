@@ -1,9 +1,10 @@
-import { ref } from "vue";
+import { ref, watch } from "vue";
+import { isDarkUi } from "./settings";
 import { invoke } from "@tauri-apps/api/core";
 
 export const nativeGlassActive = ref(false);
 
-// The native bridge receives geometry only. The page and manuscript stay in WebKit.
+// The native bridge receives geometry and appearance only. The page and manuscript stay in WebKit.
 type Frame = [number, number, number, number, number];
 
 function surface(element: HTMLElement): Frame {
@@ -22,7 +23,7 @@ function softenOverlaps(element: HTMLElement, panels: Frame[]) {
     return;
   }
   const shades = overlaps.map(([x, y, w, h, r]) =>
-    `<rect x="${x - rect.left}" y="${y - rect.top}" width="${w}" height="${h}" rx="${r}" fill="black" fill-opacity=".84"/>`).join("");
+    `<rect x="${x - rect.left}" y="${y - rect.top}" width="${w}" height="${h}" rx="${r}" fill="black" fill-opacity=".66"/>`).join("");
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${rect.width}" height="${rect.height}">
     <mask id="m"><rect width="100%" height="100%" fill="white"/>${shades}</mask>
     <rect width="100%" height="100%" mask="url(#m)"/></svg>`;
@@ -57,14 +58,15 @@ export function mountGlass(desk: HTMLElement) {
     const clear = clearButton ? surface(clearButton) : null;
     const width = window.innerWidth;
     const height = window.innerHeight;
-    const signature = JSON.stringify([width, height, frames, shortcuts, clear]);
+    const dark = isDarkUi();
+    const signature = JSON.stringify([width, height, frames, shortcuts, clear, dark]);
     if (signature !== previous) {
       pending = true;
       // AppKit measures from the bottom left. Use the CSS viewport height here
       // so the native title bar never enters the coordinate conversion.
       const nativeFrame = ([x, y, w, h, radius]: Frame) => [x, height - y - h, w, h, radius];
       const ok = await invoke<boolean>("layer_glass", {
-        width,
+        width, dark,
         frames: [...frames].reverse().concat(shortcuts).map(nativeFrame),
         clear: clear && nativeFrame(clear),
       })
@@ -94,18 +96,20 @@ export function mountGlass(desk: HTMLElement) {
     }
   });
   const sizes = new ResizeObserver(schedule);
+  const stopTheme = watch(isDarkUi, schedule);
   function stop() {
     if (disposed) return;
     disposed = true;
     cancelAnimationFrame(frame);
     observer.disconnect();
     sizes.disconnect();
+    stopTheme();
     desk.removeEventListener("transitionrun", schedule);
     desk.removeEventListener("transitionend", schedule);
     nativeGlassActive.value = false;
     workspace.classList.remove("native-glass");
     for (const el of [...paper, ...desk.querySelectorAll<HTMLElement>(".layer")]) el.style.removeProperty("mask-image");
-    void invoke("layer_glass", { width: window.innerWidth, frames: [], clear: null }).catch(() => {});
+    void invoke("layer_glass", { width: window.innerWidth, frames: [], clear: null, dark: isDarkUi() }).catch(() => {});
   }
 
   observer.observe(desk, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style"] });

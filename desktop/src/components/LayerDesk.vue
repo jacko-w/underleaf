@@ -310,7 +310,7 @@ const showBin = computed(() => drag.value?.tool && (drag.value.held || drag.valu
   56% { scale:1.13; }
   100% { scale:1; }
 }
-.point:hover { color:var(--ol-green); }
+.point:hover { color:var(--action-ink); }
 .point[aria-expanded=true] { color:white; }
 .point[aria-expanded=true]::before {
   content:""; position:absolute; inset:4px; border-radius:50%; background:var(--ol-green); z-index:-1;
@@ -323,19 +323,19 @@ const showBin = computed(() => drag.value?.tool && (drag.value.held || drag.valu
 .desk.moving * { transition:none; }
 /* Opaque neutral controls remain available if the native material is unavailable. */
 .point:not(.joined, .ghost), .corner button {
-  background:#e6e8eb;
+  background:var(--toolbar);
   box-shadow:inset 0 0 0 1px #81868d;
 }
 .native-glass .desk .point:not(.ghost) {
   background:transparent;
-  box-shadow:none;
+  box-shadow:var(--glass-rim);
 }
-.native-glass .desk .corner button { background:transparent; color:transparent; box-shadow:none; }
+.native-glass .desk .corner button { background:transparent; color:transparent; box-shadow:var(--glass-rim); }
 .native-glass .layer .tree, .native-glass .layer .review, .native-glass .layer .preview { background:transparent; }
-.tree :deep(.material-symbols-outlined) { color:#3e4853 !important; }
+.tree :deep(.material-symbols-outlined) { color:inherit !important; }
 .priority { display:grid; place-items:center; width:28px; height:28px; border-radius:50%; }
-.priority:hover { background:#10162210; }
-.priority[aria-pressed=true] { background:#10162218; }
+.priority:hover { background:var(--sidebar-hover); }
+.priority[aria-pressed=true] { background:var(--sidebar-hover); }
 .layer .tree, .layer .review, .layer .preview { width:100%; height:auto; min-height:0; border:none; border-radius:15px; }
 .layer .tree, .layer .review { flex:1 1 auto; }
 .tree :deep(ul), .tree :deep(section), .tree :deep(.flex-1), .review :deep(.overflow-auto) { flex-basis:auto; }
