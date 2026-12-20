@@ -229,7 +229,7 @@ onBeforeUnmount(() => {
 .light-layers {
   background:white; color:var(--surface-fg); color-scheme:light;
   --toolbar:#e6e8eb; --sidebar:var(--toolbar);
-  --sidebar-selected:#c9d2dc; --sidebar-selected-fg:#152334; --ol-green:#224f43;
+  --sidebar-selected:#c9d2dc; --sidebar-selected-fg:#152334; --ol-green:#273344;
   --surface-muted:#454d58; --sidebar-muted:#454d58;
   --sidebar-fg:#202630; --toolbar-fg:#202630; --sidebar-hover:#dce1e7;
   font-family:Inter, -apple-system, sans-serif;

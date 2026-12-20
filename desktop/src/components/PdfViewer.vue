@@ -20,6 +20,7 @@ export interface ViewerState {
 const props = defineProps<{
   data: Uint8Array | null;
   version: number;
+  compact?: boolean;
   highlights?: PdfLocation[];
   highlightVersion?: number;
 }>();
@@ -27,7 +28,7 @@ const emit = defineEmits<{ state: [s: ViewerState]; inverse: [page: number, x: n
 
 const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5];
 const PAGE_GAP = 12;
-const MARGIN = 16;
+const margin = props.compact ? 0 : 16;
 
 interface PageSlot {
   el: HTMLDivElement;
@@ -150,12 +151,12 @@ function computeFitScale() {
   const sc = scroller.value;
   if (!sc || !slots.length || typeof mode === "number") return;
   const maxW = Math.max(...slots.map((s) => s.width));
-  const availW = sc.clientWidth - 2 * MARGIN;
+  const availW = sc.clientWidth - 2 * margin;
   const fitW = availW / maxW;
   if (mode === "fit-width") scale = fitW;
   else {
     const maxH = Math.max(...slots.map((s) => s.height));
-    scale = Math.min(fitW, (sc.clientHeight - 2 * MARGIN) / maxH);
+    scale = Math.min(fitW, (sc.clientHeight - 2 * margin) / maxH);
   }
   scale = Math.max(0.1, scale);
 }
@@ -173,7 +174,7 @@ function layout() {
 
 function pageTop(page: number): number {
   const s = slots[page - 1];
-  return s ? s.el.offsetTop - MARGIN : 0;
+  return s ? s.el.offsetTop - margin : 0;
 }
 
 function offsetWithinPage(page: number): number {
@@ -435,7 +436,7 @@ watch(
     @dblclick="onDblClick"
     @wheel="onWheel"
   >
-    <div ref="pagesHost" class="flex flex-col items-center gap-3 py-4" />
+    <div ref="pagesHost" class="flex flex-col items-center gap-3" :class="compact ? 'pb-16' : 'py-4'" />
     <div v-if="loading && !pageCount" class="absolute inset-0 flex items-center justify-center text-[13px] text-white/80">
       Loading PDF…
     </div>

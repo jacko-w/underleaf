@@ -306,7 +306,7 @@ if (!await fileLayer.evaluate(el => {
   const transparent = node => getComputedStyle(node).backgroundColor === "rgba(0, 0, 0, 0)";
   return Math.abs(frame[0] - panel.x) < 1 && Math.abs(frame[2] - panel.width) < 1 &&
     transparent(document.body) && transparent(document.querySelector(".native-glass")) &&
-    transparent(el.querySelector(".tree")) && getComputedStyle(el.querySelector(".skin")).display === "none";
+    transparent(el.querySelector(".tree")) && !el.querySelector(".skin");
 })) throw new Error("web surfaces obscure native glass or misalign with Files");
 await tool("Files").click();
 await fileLayer.waitFor({ state: "detached" });
@@ -321,14 +321,48 @@ if (pdfBackgrounds.length !== 2 || pdfBackgrounds.some(color => color !== "rgba(
   throw new Error("PDF backdrop obscures the glass");
 }
 await checkGlassAlignment();
+async function checkPdfCorners() {
+  await page.waitForFunction(() => {
+    const panel = document.querySelector("[data-layer=pdf]");
+    const page = panel.querySelector(".pdf-page");
+    const buttons = document.querySelector(".corner.floating");
+    if (!page || !buttons) return false;
+    const outer = panel.getBoundingClientRect();
+    const inner = panel.querySelector(".bg-pdf.overflow-auto").getBoundingClientRect();
+    const dock = buttons.getBoundingClientRect();
+    const radius = parseFloat(getComputedStyle(page).borderBottomLeftRadius);
+    return Math.abs(inner.left - outer.left + radius - 24) < 1 &&
+      Math.abs(inner.top - outer.top + radius - 24) < 1 &&
+      Math.abs(outer.right - inner.right + radius - 24) < 1 &&
+      Math.abs(outer.bottom - inner.bottom + radius - 24) < 1 &&
+      Math.abs(page.getBoundingClientRect().left - inner.left) < 1 &&
+      Math.abs(outer.bottom - dock.bottom - 20) < 1 &&
+      Math.abs(outer.right - dock.right - 20) < 1 &&
+      dock.left > inner.left && panel.style.maskImage !== "";
+  }, null, { timeout: 3000 });
+}
+await checkPdfCorners();
+if (!await tool("PDF").evaluate(el => getComputedStyle(el, "::before").backgroundColor === "rgb(49, 56, 65)")) {
+  throw new Error("open PDF shortcut has no active fill");
+}
+await page.locator("[data-layer=pdf] .pdf-pane").hover();
+await page.getByTitle("Make room for PDF").click();
+await checkGlassAlignment();
+await checkPdfCorners();
+await page.locator("[data-layer=pdf] .pdf-pane").hover();
+await page.getByTitle("Restore arrangement").click();
 await page.setViewportSize({ width: 1440, height: 720 });
 await checkGlassAlignment();
 await tool("PDF").click();
 await tool("Review").click();
 await page.setViewportSize({ width: 1440, height: 900 });
 await checkGlassAlignment();
-await page.evaluate(() => { window.__nativeGlass = false; });
 await page.emulateMedia({ reducedMotion: "no-preference" });
+await tool("Files").click();
+await page.waitForFunction(() => document.querySelector("[data-layer=files] .contents")?.style.transform.startsWith("scale("));
+await tool("Files").evaluate(button => button.click());
+await fileLayer.waitFor({ state: "detached" });
+await page.evaluate(() => { window.__nativeGlass = false; });
 await tool("Files").evaluate(button => button.click());
 await page.waitForFunction(() => {
   const contents = document.querySelector("[data-layer=files] .contents");
@@ -381,6 +415,7 @@ await page.locator(".formula").first().click();
 await page.locator(".formula").waitFor({ state: "hidden" });
 await page.locator(".manuscript-row").getByText("Code").click();
 if (await source.innerText() !== beforeVisual) throw new Error("switching view changed the source");
+await page.locator("[data-layer=pdf] .pdf-pane").hover();
 await page.getByTitle("PDF actions").click();
 await page.getByRole("menuitem", { name: "Fit to page" }).click();
 const both = await source.boundingBox();

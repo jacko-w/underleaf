@@ -188,6 +188,11 @@ const panels = computed(() => desk.value.columns.flatMap(col => col.ids
   .filter(id => present.value.has(id) || (id === "pdf" && previewLoaded.value))
   .map(id => ({ id, ...panelPosition(col, id, size.value.height, id === priority.value) })),
 ));
+const floatingControls = computed(() => {
+  const pdf = panels.value.find(p => p.id === "pdf");
+  if (!pdf || !order.value.includes("pdf")) return;
+  return { left: pdf.anchor + "px", marginLeft: (pdf.x - pdf.anchor + pdf.width - 20) + "px" };
+});
 </script>
 
 <template>
@@ -224,7 +229,7 @@ const panels = computed(() => desk.value.columns.flatMap(col => col.ids
         </button>
       </component>
     </LayerShell>
-    <div class="corner">
+    <div class="corner" :class="{ floating: floatingControls }" :style="floatingControls">
       <button v-if="order.length" title="Clear desk (⇧Esc)" @click="clear">Clear desk</button>
       <button title="Customise shortcuts" @click="customise = true"><Icon name="tune" /></button>
     </div>
@@ -277,7 +282,11 @@ const panels = computed(() => desk.value.columns.flatMap(col => col.ids
   56% { scale:1.13; }
   100% { scale:1; }
 }
-.point:hover, .point[aria-expanded=true] { color:var(--ol-green); }
+.point:hover { color:var(--ol-green); }
+.point[aria-expanded=true] { color:white; }
+.point[aria-expanded=true]::before {
+  content:""; position:absolute; inset:4px; border-radius:50%; background:#313841; z-index:-1;
+}
 .grip { height:22px; cursor:ns-resize; }
 .grip:before { content:""; width:18px; height:4px; background:currentColor; opacity:.75; border-radius:9px; }
 .grip:hover:before { opacity:1; }
@@ -296,8 +305,9 @@ const panels = computed(() => desk.value.columns.flatMap(col => col.ids
 .native-glass .layer .tree, .native-glass .layer .review, .native-glass .layer .preview { background:transparent; }
 .tree :deep(.material-symbols-outlined) { color:#3e4853 !important; }
 .priority { display:grid; place-items:center; width:28px; height:28px; border-radius:50%; }
-.priority:hover, .priority[aria-pressed=true] { background:white; }
-.layer .tree, .layer .review, .layer .preview { width:100%; height:auto; min-height:0; border:none; border-radius:14px; }
+.priority:hover { background:#10162210; }
+.priority[aria-pressed=true] { background:#10162218; }
+.layer .tree, .layer .review, .layer .preview { width:100%; height:auto; min-height:0; border:none; border-radius:15px; }
 .layer .tree, .layer .review { flex:1 1 auto; }
 .tree :deep(ul), .tree :deep(section), .tree :deep(.flex-1), .review :deep(.overflow-auto) { flex-basis:auto; }
 .tree :deep(section) { height:auto; border:none; }
@@ -305,6 +315,11 @@ const panels = computed(() => desk.value.columns.flatMap(col => col.ids
 .layer .preview { height:100vh; }
 .corner { position:absolute; bottom:14px; right:16px; display:flex; gap:7px; z-index:31; }
 .corner button { padding:0 12px; height:40px; color:var(--toolbar-fg); border-radius:24px; font-size:13px; }
+.corner.floating { right:auto; bottom:34px; width:max-content; translate:-100% 0; }
+.corner.floating button { box-shadow:0 2px 10px #10162226, 0 0 0 1px #10162218; }
+@media (prefers-reduced-motion: no-preference) {
+  .corner.floating { transition:left .28s ease; }
+}
 .corner button:hover { background:var(--header-hover); }
 @media (prefers-reduced-motion: reduce) {
   .desk .layer, .desk .point, .desk .grip { transition:none; }

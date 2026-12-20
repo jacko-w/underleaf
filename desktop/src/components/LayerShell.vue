@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
+import { nativeGlassActive } from "../lib/nativeGlass";
 import { panelOutline } from "../lib/glass";
-import type { panelPosition } from "../lib/layers";
+import type { panelPosition, Tool } from "../lib/layers";
 
 const props = defineProps<{
-  panel: ReturnType<typeof panelPosition>;
+  panel: ReturnType<typeof panelPosition> & { id: Tool };
   open: boolean;
   height: number;
 }>();
@@ -24,6 +25,14 @@ const join = computed(() => shape.value.center - shape.value.top);
 const outline = computed(() => panelOutline(shape.value.width, measured.value, join.value, progress.value, 24));
 const reveal = computed(() => {
   const p = Math.min(1, progress.value);
+  if (nativeGlassActive.value) {
+    if (progress.value === 1) return;
+    return {
+      transform: "scale(" + progress.value + ")",
+      transformOrigin: (shape.value.right ? "-9px " : "calc(100% + 9px) ") + (join.value - 9) + "px",
+      opacity: Math.max(0, (p - .55) / .45),
+    };
+  }
   if (p === 1) return;
   const inset = (1 - p) * 100 + "%";
   const [left, right] = shape.value.right ? [0, inset] : [inset, 0];
@@ -81,10 +90,10 @@ onBeforeUnmount(() => {
 <template>
   <section ref="shell" class="layer" :inert="!open" :class="{ overlay: !shape.outside }"
     :style="{ left: panel.anchor+'px', marginLeft: (shape.x - shape.anchor)+'px', top: shape.top+'px', width: shape.width+'px',
-      maxHeight: height-shape.top-66+'px', minHeight: join+32+'px' }">
+      maxHeight: height-shape.top-(panel.id === 'pdf' ? 14 : 66)+'px', minHeight: join+32+'px' }">
     <div class="glass-frame" :style="{ transform: 'scale(' + progress + ')',
       transformOrigin: (shape.right ? 'left ' : 'right ') + join + 'px' }" />
-    <div class="skin" :class="{ mirror: !shape.right }">
+    <div v-if="!nativeGlassActive" class="skin" :class="{ mirror: !shape.right }">
       <svg class="shadow" width="100%" height="100%" aria-hidden="true">
         <path :d="outline" fill="#203b31" />
       </svg>
@@ -126,7 +135,7 @@ onBeforeUnmount(() => {
 .glass-frame { position:absolute; inset:0; pointer-events:none; }
 .shadow { opacity:.105; filter:blur(8px); translate:0 4px; }
 .overlay .shadow { opacity:.18; filter:blur(13px); }
-.native-glass .skin { display:none; }
+
 
 .contents { display:flex; flex-direction:column; min-height:0; flex:1 1 auto; position:relative; }
 @media (prefers-reduced-motion: reduce) { .layer { transition:none; } }

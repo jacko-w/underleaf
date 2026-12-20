@@ -40,17 +40,20 @@ export function mountGlass(desk: HTMLElement) {
   function schedule() {
     if (disposed) return;
     dirty = true;
-    if (!frame && !pending) frame = requestAnimationFrame(update);
+    if (!frame) frame = requestAnimationFrame(update);
   }
 
   async function update() {
     frame = 0;
+    if (pending || disposed) return;
     dirty = false;
     const panels = Array.from(desk.querySelectorAll<HTMLElement>(".glass-frame"))
       .filter(el => el.getBoundingClientRect().width > 1)
       .sort((a, b) => Number(b.parentElement!.style.zIndex) - Number(a.parentElement!.style.zIndex));
     const frames = panels.map(surface);
-    const buttons = Array.from(desk.querySelectorAll<HTMLElement>(".point:not(.ghost), .corner button"), surface);
+    const shortcuts = Array.from(desk.querySelectorAll<HTMLElement>(".point:not(.ghost)"), surface);
+    const controls = Array.from(desk.querySelectorAll<HTMLElement>(".corner button"), surface);
+    const buttons = shortcuts.concat(controls);
     const width = window.innerWidth;
     const height = window.innerHeight;
     const signature = JSON.stringify([width, height, frames, buttons]);
@@ -70,12 +73,23 @@ export function mountGlass(desk: HTMLElement) {
       nativeGlassActive.value = true;
       workspace.classList.add("native-glass");
       for (const el of paper) maskOverlaps(el, frames);
-      panels.forEach((panel, i) => maskOverlaps(panel.parentElement!, frames.slice(0, i)));
+      panels.forEach((panel, i) => maskOverlaps(panel.parentElement!, frames.slice(0, i).concat(controls)));
     }
-    if (dirty || desk.getAnimations({ subtree: true }).some(a => a instanceof CSSTransition && a.playState === "running")) schedule();
+    if (dirty && !frame) void update();
+    else if (desk.getAnimations({ subtree: true }).some(a => a instanceof CSSTransition && a.playState === "running")) schedule();
   }
 
-  const observer = new MutationObserver(schedule);
+  const observer = new MutationObserver(changes => {
+    // The spring already runs on an animation frame. Do not wait a second
+    // frame before forwarding its position, or queue stale positions.
+    if (changes.some(c => c.target instanceof Element && c.target.matches(".glass-frame"))) {
+      dirty = true;
+      cancelAnimationFrame(frame);
+      void update();
+    } else {
+      schedule();
+    }
+  });
   const sizes = new ResizeObserver(schedule);
   function stop() {
     if (disposed) return;

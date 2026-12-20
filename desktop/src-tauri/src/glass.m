@@ -49,11 +49,12 @@ bool underleaf_glass(void *view, double width, const double frames[][5], size_t 
                 } else {
                     glass = [[NSGlassEffectView alloc] initWithFrame:rect];
                     glass.style = NSGlassEffectViewStyleRegular;
-                    glass.tintColor = [NSColor colorWithSRGBRed:0.133 green:0.310 blue:0.263 alpha:0.18];
+                    glass.tintColor = [NSColor colorWithWhite:0.33 alpha:0.16];
                     [back addSubview:glass];
                 }
-                glass.frame = rect;
-                glass.cornerRadius = r[4]*scale;
+                if (!NSEqualRects(glass.frame, rect)) glass.frame = rect;
+                CGFloat radius = r[4]*scale;
+                if (glass.cornerRadius != radius) glass.cornerRadius = radius;
             }
             return true;
         } @catch (NSException *exception) {

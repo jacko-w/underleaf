@@ -9,6 +9,8 @@
         "minWidth": 900,
         "minHeight": 560,
         "dragDropEnabled": true,
+        "titleBarStyle": "Transparent",
+        "hiddenTitle": true,
         "transparent": true
       }
     ]

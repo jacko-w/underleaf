@@ -38,20 +38,18 @@ function submitPage() {
 
 <template>
   <div class="pdf-pane relative flex h-full min-w-0 flex-col bg-pdf">
-    <header v-if="compact" class="flex h-9 shrink-0 items-center gap-1 px-1 text-[12px] text-toolbar-fg">
+    <header v-if="compact" aria-label="PDF controls" class="flex h-9 items-center gap-1 px-1 text-[12px] text-toolbar-fg">
       <template v-if="state.pdfData">
         <input id="pdf-page-input" v-model="pageInput" aria-label="PDF page"
           class="w-7 rounded text-center hover:bg-white focus:bg-white" @keydown.enter="submitPage" @blur="pageInput = String(vs.page)" />
         <span>/ {{ vs.numPages }}</span>
-        <span class="flex-1" />
         <div class="zoom flex items-center">
           <button class="pdf-btn" title="Zoom out" @click="viewer?.zoomOut()"><Icon name="remove" :size="16" /></button>
           <button title="Fit to width" @click="viewer?.setZoom('fit-width')">{{ zoomLabel }}</button>
           <button class="pdf-btn" title="Zoom in" @click="viewer?.zoomIn()"><Icon name="add" :size="16" /></button>
         </div>
       </template>
-      <span v-else class="flex-1 pl-2">PDF preview</span>
-      <Dropdown align="right" width="13rem">
+      <Dropdown align="right" width="12rem">
         <template #trigger="{ toggle }">
           <button class="pdf-btn" title="PDF actions" @click="toggle"><Icon name="more_horiz" :size="18" /></button>
         </template>
@@ -115,6 +113,7 @@ function submitPage() {
       <PdfViewer
         v-if="state.pdfData"
         ref="viewer"
+        :compact="compact"
         :data="state.pdfData"
         :version="state.pdfVersion"
         :highlights="state.highlights"
@@ -149,11 +148,25 @@ function submitPage() {
 
 <style scoped>
 @reference "../style.css";
-.zoom { opacity:0; transition:opacity .15s; }
-.pdf-pane:hover .zoom, .pdf-pane:focus-within .zoom { opacity:1; }
-.pdf-pane header + div { border-radius:12px; overflow:hidden; }
+/* The page occupies the whole panel, including the area under the controls. */
+.pdf-pane header {
+  position:absolute; z-index:10; top:10px; right:10px;
+  border-radius:999px; background:rgb(245 246 248 / 94%);
+  box-shadow:0 2px 10px #1016221a, 0 0 0 1px #10162212;
+  font-variant-numeric:tabular-nums; white-space:nowrap;
+}
+.pdf-pane header .pdf-btn { border-radius:50%; }
+.zoom { border-left:1px solid #10162224; margin-left:4px; padding-left:3px; }
+@media (hover:hover) {
+  .pdf-pane header { opacity:0; pointer-events:none; }
+  .pdf-pane:hover header, .pdf-pane header:focus-within { opacity:1; pointer-events:auto; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pdf-pane header { transition:opacity .14s ease; }
+}
+.pdf-pane header + div { border-radius:15px; overflow:hidden; }
 .pdf-pane header + div :deep(.bg-pdf) { background:transparent; }
-.pdf-pane header + div :deep(.pdf-page) { box-shadow:0 1px 3px #20342a14; border-radius:2px; overflow:hidden; }
+.pdf-pane header + div :deep(.pdf-page) { box-shadow:0 1px 3px #20342a14; border-radius:15px; overflow:hidden; }
 .pdf-pane { container-type:inline-size; }
 @container (max-width: 310px) {
   .pdf-pane > div > .pdf-btn[title="Zoom in"], .pdf-pane > div > .pdf-btn[title="Zoom out"] { display:none; }
