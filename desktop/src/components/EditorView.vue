@@ -2,9 +2,13 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { UnlistenFn } from "@tauri-apps/api/event";
-import { compile, importFiles, state, syncToPdf } from "../lib/store";
+import { closeProject, compile, importFiles, renameProject, state, syncToPdf } from "../lib/store";
 import { syncFromPdfView } from "../lib/pdfSync";
 import { readStored, writeStored } from "../lib/storage";
+import { revealProject } from "../lib/actions";
+import Dropdown from "./Dropdown.vue";
+import MenuItem from "./MenuItem.vue";
+import PromptModal from "./PromptModal.vue";
 import LayerDesk from "./LayerDesk.vue";
 import EditorPane from "./EditorPane.vue";
 import HeaderBar from "./HeaderBar.vue";
@@ -14,7 +18,8 @@ import ResizeHandle from "./ResizeHandle.vue";
 import ReviewPanel from "./ReviewPanel.vue";
 import Sidebar from "./Sidebar.vue";
 
-const toolbar = ref(false);
+const renaming = ref(false);
+const historyOpen = ref(false);
 const paper = ref({ left: "0px", width: "100%" });
 const layers = computed(() => state.ui.layers && state.ui.layout !== "pdf");
 const status = computed(() => ({
@@ -31,7 +36,6 @@ function switchWorkspace() {
   state.ui.layers = !state.ui.layers;
   state.ui.showOutline = !state.ui.layers;
   writeStored("layerMode", String(state.ui.layers));
-  toolbar.value = false;
   state.ui.layout = state.ui.layers ? "editor" : "split";
   state.ui.sidebarCollapsed = state.ui.layers;
   state.ui.showReview = false;
@@ -113,11 +117,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="flex h-full flex-col">
-    <HeaderBar
-      v-show="!layers || toolbar"
-      :class="{ 'absolute inset-x-0 top-0 z-40 shadow-lg': layers }"
-      @workspace="switchWorkspace"
-    />
+    <HeaderBar v-show="!layers" v-model:history-open="historyOpen" @workspace="switchWorkspace" />
 
     <div class="relative flex min-h-0 flex-1" :class="{ 'light-layers': layers }">
       <ReviewPanel
@@ -143,7 +143,7 @@ onBeforeUnmount(() => {
       <div ref="splitArea" class="flex min-w-0 flex-1">
         <!-- C. Editor -->
         <section v-show="showEditor" class="min-w-0 flex-1" :class="{ manuscript: layers }" :style="layers ? paper : undefined">
-          <EditorPane :minimal="layers" @pointerdown="toolbar = false" />
+          <EditorPane :minimal="layers" />
         </section>
 
         <!-- SyncTeX arrows live on the divider, as in Overleaf -->
@@ -179,15 +179,29 @@ onBeforeUnmount(() => {
         </section>
       </div>
 
-      <LayerDesk v-if="layers" @position="position" @toolbar="toolbar = !toolbar" @clear="toolbar = false" />
-      <header v-if="layers && !toolbar" class="manuscript-row" :style="paper">
-        <button class="flex min-w-0 items-center gap-2" title="Show project toolbar" @click="toolbar = true">
-          <Icon name="eco" :size="17" class="text-accent" />
-          <span class="truncate">{{ state.displayName }}</span>
-          <span v-if="state.openPath" class="opacity-50">/</span>
-          <span class="truncate font-medium">{{ state.openPath }}</span>
-          <Icon name="expand_more" :size="15" />
-        </button>
+      <LayerDesk v-if="layers" @position="position" />
+      <header v-if="layers" class="manuscript-row" :style="paper">
+        <Dropdown class="min-w-0" width="14rem">
+          <template #trigger="{ toggle }">
+            <button class="flex max-w-full items-center gap-2" title="Project menu" @click="toggle">
+              <Icon name="eco" :size="17" class="text-accent" />
+              <span class="truncate">{{ state.displayName }}</span>
+              <span v-if="state.openPath" class="opacity-50">/</span>
+              <span class="truncate font-medium">{{ state.openPath }}</span>
+              <Icon name="expand_more" :size="15" />
+            </button>
+          </template>
+          <MenuItem icon="home" @select="closeProject()">All projects</MenuItem>
+          <MenuItem icon="edit" @select="renaming = true">Rename project</MenuItem>
+          <MenuItem icon="folder_open" @select="revealProject()">Show in Finder</MenuItem>
+          <MenuItem icon="history" @select="historyOpen = true">Version history</MenuItem>
+          <MenuItem v-if="state.info?.overleafName" icon="sync" @select="state.ui.syncOpen = true">Sync with Overleaf</MenuItem>
+          <div class="my-1 border-t border-surface-border" />
+          <MenuItem icon="build" @select="state.ui.settingsTab = 'compiler'; state.ui.settingsOpen = true">Compiler settings</MenuItem>
+          <MenuItem icon="view_column" @select="switchWorkspace">Classic layout</MenuItem>
+        </Dropdown>
+        <PromptModal v-if="renaming" title="Rename project" label="Project name" :initial="state.displayName"
+          confirm-label="Rename" @close="renaming = false" @confirm="renaming = false; renameProject($event)" />
         <span class="flex-1" />
         <span v-if="state.saveState !== 'saved'" role="status" :class="{ 'text-danger': state.saveState === 'error' }">{{ status }}</span>
         <div v-if="state.openPath?.endsWith('.tex')" class="flex rounded-xl bg-toolbar p-0.5">
@@ -215,8 +229,9 @@ onBeforeUnmount(() => {
 .light-layers {
   background:white; color:var(--surface-fg); color-scheme:light;
   --toolbar:#f4f6f4; --sidebar:var(--toolbar); --pdf-bg:var(--toolbar);
-  --sidebar-selected:#e3ebe5; --sidebar-selected-fg:#215640; --ol-green:#28684e;
-  --sidebar-fg:#303c36; --toolbar-fg:#38453e; --sidebar-hover:#e9eeeb;
+  --sidebar-selected:#b6d5c8; --sidebar-selected-fg:#103f31; --ol-green:#145238;
+  --surface-muted:#43584f; --sidebar-muted:#445b51;
+  --sidebar-fg:#192f28; --toolbar-fg:#1c382e; --sidebar-hover:#cce1d7;
   font-family:Inter, -apple-system, sans-serif;
 }
 .manuscript-row {

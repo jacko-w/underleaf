@@ -96,7 +96,8 @@ onBeforeUnmount(() => {
             <stop offset="1" stop-color="#849592" stop-opacity=".23" />
           </linearGradient>
         </defs>
-        <path :d="outline" fill="none" :stroke="'url(#'+rim+')'" stroke-width="1.4" />
+        <path :d="outline" fill="none" stroke="var(--glass-edge, transparent)" stroke-width="1.8" />
+        <path :d="outline" fill="none" :stroke="'url(#'+rim+')'" stroke-width=".75" />
       </svg>
     </div>
     <div class="contents" :style="reveal">
@@ -125,11 +126,12 @@ onBeforeUnmount(() => {
 .shadow { opacity:.105; filter:blur(8px); translate:0 4px; }
 .overlay .shadow { opacity:.18; filter:blur(13px); }
 @supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))) {
+  .glass .skin { --glass-edge:#597e70; }
   .glass .material {
-    background:linear-gradient(145deg,#ffffffdf, #f1f6f3ae 52%, #eef4f1a6);
+    background:linear-gradient(145deg,#edf8f2f5, #c4dfd3db 54%, #b2d2c4db);
   }
   .glass .overlay .material {
-    background:linear-gradient(140deg,#ffffffed,#f0f5f2e8 65%,#f7fcf8e0);
+    background:linear-gradient(140deg,#edf8f2f5,#cce4d9ed 58%,#bcd9cce6);
   }
   .glass .overlay .frost { background:#f8fbf9de; }
   .glass .frost {

@@ -12,7 +12,7 @@ import PdfPane from "./PdfPane.vue";
 import ReviewPanel from "./ReviewPanel.vue";
 import Sidebar from "./Sidebar.vue";
 
-const emit = defineEmits<{ position: [left: number, width: number]; toolbar: []; clear: [] }>();
+const emit = defineEmits<{ position: [left: number, width: number] }>();
 const transparency = matchMedia("(prefers-reduced-transparency: reduce)");
 const opaque = ref(transparency.matches);
 function updateTransparency() {
@@ -87,7 +87,6 @@ function arrange(id: Tool) {
 }
 
 function clear() {
-  emit("clear");
   history.value = [];
   for (const id of order.value) setOpen(id, false);
   editorBridge.focus?.();
@@ -221,7 +220,6 @@ const panels = computed(() => desk.value.columns.flatMap(col => col.ids
     <div class="corner">
       <button v-if="order.length" title="Clear desk (⇧Esc)" @click="clear">Clear desk</button>
       <button title="Customise shortcuts" @click="customise = true"><Icon name="tune" /></button>
-      <button title="Project toolbar" @click="emit('toolbar')"><Icon name="more_horiz" /></button>
     </div>
     <Modal v-if="customise" title="Layers" width="25rem" @close="customise = false; save()">
       <div class="space-y-4 p-5">
@@ -234,7 +232,7 @@ const panels = computed(() => desk.value.columns.flatMap(col => col.ids
             <option value="left">Left</option><option value="right">Right</option><option value="hidden">Hidden</option>
           </select>
         </label>
-        <p class="text-sm text-surface-muted">Use the three dots for project tools or to return to the classic layout.</p>
+        <p class="text-sm text-surface-muted">Click the project name for project tools or to return to the classic layout.</p>
       </div>
       <template #footer>
         <button class="mr-auto" @click="prefs = defaults()">Reset points</button>
@@ -274,19 +272,20 @@ const panels = computed(() => desk.value.columns.flatMap(col => col.ids
 }
 .point:hover, .point[aria-expanded=true] { color:var(--ol-green); }
 .grip { height:22px; cursor:ns-resize; }
-.grip:before { content:""; width:18px; height:4px; background:currentColor; opacity:.32; border-radius:9px; }
+.grip:before { content:""; width:18px; height:4px; background:currentColor; opacity:.75; border-radius:9px; }
 .grip:hover:before { opacity:1; }
 .target { outline:1px dashed currentColor; opacity:.45; }
 .ghost { z-index:50; transition:none; background:var(--ol-green); color:white; }
 .desk.moving * { transition:none; }
 @supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))) {
   .glass .point:not(.joined, .ghost), .glass .corner button, .glass .grip:before {
-    background:linear-gradient(150deg, #ffffffed, #e1e9e681 60%, #f9fffcad);
+    background:linear-gradient(150deg, #effbf6f2, #b3d3c6e6 65%, #d3e9deed);
     -webkit-backdrop-filter:blur(16px) saturate(155%);
     backdrop-filter:blur(16px) saturate(155%);
-    box-shadow:0 2px 7px #172d2314, 0 0 0 .6px #193a2b20, inset 0 1px 1px white, inset 0 -1px 2px #8291872a;
+    box-shadow:0 3px 9px #173a2c20, 0 0 0 1px #597e70, inset 0 1px 2px white, inset 0 -1px 3px #45745d42;
   }
-  .glass .grip:before { background:#40564c; }
+  .glass .grip:before { background:#365c4d; box-shadow:none; }
+  .glass .tree :deep(.material-symbols-outlined) { color:#345b4d !important; }
   .glass .layer .tree, .glass .layer .review, .glass .layer .preview { background:transparent; }
 }
 .priority { display:grid; place-items:center; width:28px; height:28px; border-radius:50%; }

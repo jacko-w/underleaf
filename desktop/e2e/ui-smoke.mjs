@@ -399,8 +399,15 @@ if (Math.abs(after.y - before.y - 100) > 1) throw new Error("group did not move:
 await tool("PDF").dragTo(tool("Files"));
 await page.waitForTimeout(400);
 if ((await tool("PDF").boundingBox()).x !== after.x) throw new Error("PDF did not change sides");
-await page.locator(".corner").getByTitle("Project toolbar").click();
-await page.getByTitle("Classic", { exact: true }).click();
+await page.getByTitle("Project menu").click();
+await page.getByRole("menuitem", { name: "Rename project" }).click();
+await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+await page.getByTitle("Project menu").click();
+await page.getByRole("menuitem", { name: "Version history" }).click();
+await page.getByRole("dialog").waitFor();
+await page.keyboard.press("Escape");
+await page.getByTitle("Project menu").click();
+await page.getByRole("menuitem", { name: "Classic layout" }).click();
 if (!await original.evaluate(el => el.isConnected)) throw new Error("replaced the editor on layout change");
 await page.waitForSelector(".pdf-page canvas");
 const activeLine = () => page.locator(".cm-activeLine").innerText();
