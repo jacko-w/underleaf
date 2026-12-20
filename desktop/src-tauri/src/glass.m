@@ -51,8 +51,7 @@ bool underleaf_glass(void *view, double width, const double groups[][2][5], size
                     container.clipsToBounds = NO;
                     [back addSubview:container];
                 }
-                // Only the matching panel can bridge the nine-point shortcut gap.
-                container.spacing = 24 * scale;
+                container.spacing = 14 * scale;
                 const NSUInteger parts = groups[i][1][2] > 0 ? 2 : 1;
                 NSRect rects[2];
                 NSRect bounds = NSZeroRect;
@@ -72,7 +71,8 @@ bool underleaf_glass(void *view, double width, const double groups[][2][5], size
                     } else {
                         glass = [[NSGlassEffectView alloc] initWithFrame:NSZeroRect];
                         glass.style = NSGlassEffectViewStyleRegular;
-                        glass.tintColor = [NSColor colorWithWhite:0.32 alpha:0.20];
+                        // Match the #224f43 active icon at a lighter concentration.
+                        glass.tintColor = [NSColor colorWithSRGBRed:0.133 green:0.310 blue:0.263 alpha:0.18];
                         [host addSubview:glass];
                     }
                     glass.frame = NSOffsetRect(rects[j], -NSMinX(bounds), -NSMinY(bounds));
