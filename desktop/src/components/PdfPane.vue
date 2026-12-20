@@ -43,11 +43,6 @@ function submitPage() {
         <input id="pdf-page-input" v-model="pageInput" aria-label="PDF page"
           class="w-7 rounded text-center hover:bg-white focus:bg-white" @keydown.enter="submitPage" @blur="pageInput = String(vs.page)" />
         <span>/ {{ vs.numPages }}</span>
-        <div class="zoom flex items-center">
-          <button class="pdf-btn" title="Zoom out" @click="viewer?.zoomOut()"><Icon name="remove" :size="16" /></button>
-          <button title="Fit to width" @click="viewer?.setZoom('fit-width')">{{ zoomLabel }}</button>
-          <button class="pdf-btn" title="Zoom in" @click="viewer?.zoomIn()"><Icon name="add" :size="16" /></button>
-        </div>
       </template>
       <Dropdown align="right" width="12rem">
         <template #trigger="{ toggle }">
@@ -56,8 +51,6 @@ function submitPage() {
         <MenuItem icon="play_arrow" :disabled="state.compiling" @select="compile()">Compile</MenuItem>
         <MenuItem icon="article" @select="state.ui.showLogs = !state.ui.showLogs">{{ state.ui.showLogs ? 'Hide' : 'Show' }} logs</MenuItem>
         <template v-if="state.pdfData">
-          <MenuItem v-for="p in presets.slice(0, 3)" :key="p.label" :checked="vs.mode === p.mode"
-            @select="viewer?.setZoom(p.mode)">{{ p.label }}</MenuItem>
           <template v-if="state.synctexAvailable">
             <MenuItem icon="my_location" @select="syncToPdf()">Show in PDF</MenuItem>
             <MenuItem icon="code" @select="syncFromPdfView()">Show in source</MenuItem>
@@ -156,7 +149,6 @@ function submitPage() {
   font-variant-numeric:tabular-nums; white-space:nowrap;
 }
 .pdf-pane header .pdf-btn { border-radius:50%; }
-.zoom { border-left:1px solid #10162224; margin-left:4px; padding-left:3px; }
 @media (hover:hover) {
   .pdf-pane header { opacity:0; pointer-events:none; }
   .pdf-pane:hover header, .pdf-pane header:focus-within { opacity:1; pointer-events:auto; }

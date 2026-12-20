@@ -193,7 +193,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <Modal title="Sync with Overleaf" width="62rem" @close="!busy && emit('close')">
+  <Modal layer title="Sync with Overleaf" width="62rem" @close="!busy && emit('close')">
     <div class="space-y-3 px-5 py-4 text-[13px]">
       <p class="font-semibold">{{ state.info?.overleafName }}</p>
       <p v-if="busy" role="status">{{ busy }}</p>

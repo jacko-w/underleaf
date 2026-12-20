@@ -109,7 +109,7 @@ onMounted(() => load());
 </script>
 
 <template>
-  <Modal title="Version history" width="64rem" @close="!busy && emit('close')">
+  <Modal layer title="Version history" width="64rem" @close="!busy && emit('close')">
     <div class="flex h-[min(56vh,34rem)] text-[13px]">
       <aside class="w-52 shrink-0 overflow-y-auto border-r border-surface-border bg-toolbar p-2">
         <button v-for="v in versions" :key="v.created" :disabled="!!busy || confirming"

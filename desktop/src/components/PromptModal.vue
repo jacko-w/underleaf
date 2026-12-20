@@ -35,7 +35,7 @@ function submit() {
 </script>
 
 <template>
-  <Modal :title="props.title" width="28rem" @close="emit('close')">
+  <Modal layer :title="props.title" width="28rem" @close="emit('close')">
     <form class="px-5 py-4" @submit.prevent="submit">
       <label class="mb-1.5 block text-[13px] font-semibold">{{ props.label }}</label>
       <input

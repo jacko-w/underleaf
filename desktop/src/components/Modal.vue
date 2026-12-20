@@ -1,24 +1,51 @@
 <script setup lang="ts">
-// Accessible dialog: labelled, focus moves inside on open, Tab stays inside, focus returns
-// to where it was on close.
-import { nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+// Floating tools leave the manuscript interactive. Only modal dialogs trap focus.
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import { state } from "../lib/state";
 import Icon from "./Icon.vue";
 
-const props = withDefaults(defineProps<{ title: string; width?: string }>(), { width: "32rem" });
+const props = withDefaults(defineProps<{ title: string; width?: string; layer?: boolean }>(), { width: "32rem" });
 const emit = defineEmits<{ close: [] }>();
 
 const dialog = ref<HTMLElement>();
-const titleId = `modal-title-${Math.random().toString(36).slice(2, 9)}`;
 let previousFocus: HTMLElement | null = null;
+const floating = computed(() => props.layer && state.info && state.ui.layers && state.ui.layout !== "pdf");
+const placement = ref({});
+
+function place() {
+  const el = dialog.value;
+  if (!el || !floating.value) return;
+  const trigger = previousFocus?.closest(".layer, .manuscript-row button") ?? document.querySelector(".manuscript-row button");
+  const anchor = trigger?.getBoundingClientRect();
+  const edge = 16;
+  let x = anchor?.left ?? edge;
+  let y = (anchor?.bottom ?? edge) + 10;
+  if (anchor && trigger?.matches(".layer")) {
+    x = anchor.left > innerWidth / 2 ? anchor.left - el.offsetWidth - 10 : anchor.right + 10;
+    y = anchor.top;
+  }
+  placement.value = {
+    left: Math.max(edge, Math.min(x, innerWidth - el.offsetWidth - edge)) + "px",
+    top: Math.max(edge, Math.min(y, innerHeight - el.offsetHeight - edge)) + "px",
+  };
+}
+
+function dismissLayer() {
+  if (floating.value) emit("close");
+}
+const titleId = `modal-title-${Math.random().toString(36).slice(2, 9)}`;
 
 const FOCUSABLE = "button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
 
 function onKey(e: KeyboardEvent) {
+  if (dialog.value !== Array.from(document.querySelectorAll('[role="dialog"]')).at(-1)) return;
   if (e.key === "Escape") {
+    if (floating.value && (e.shiftKey || document.querySelector('[role="menu"]'))) return;
+    e.preventDefault();
     emit("close");
     return;
   }
-  if (e.key !== "Tab" || !dialog.value) return;
+  if (floating.value || e.key !== "Tab" || !dialog.value) return;
   const els = [...dialog.value.querySelectorAll<HTMLElement>(FOCUSABLE)];
   if (!els.length) return;
   const first = els[0];
@@ -34,26 +61,34 @@ function onKey(e: KeyboardEvent) {
 
 onMounted(async () => {
   previousFocus = document.activeElement as HTMLElement | null;
+  if (floating.value) {
+    window.addEventListener("resize", place);
+    window.addEventListener("clear-layers", dismissLayer);
+  }
   document.addEventListener("keydown", onKey);
   await nextTick();
+  place();
   // An autofocus field inside (e.g. a name prompt) wins; otherwise focus the dialog itself.
   if (!dialog.value?.contains(document.activeElement)) dialog.value?.focus();
 });
 onBeforeUnmount(() => {
   document.removeEventListener("keydown", onKey);
-  previousFocus?.focus?.();
+  window.removeEventListener("resize", place);
+  window.removeEventListener("clear-layers", dismissLayer);
+  if (!floating.value || dialog.value?.contains(document.activeElement)) previousFocus?.focus?.();
 });
 </script>
 
 <template>
   <Teleport to="body">
-    <div class="fixed inset-0 z-[100] flex items-start justify-center bg-black/50 pt-[10vh]" @mousedown.self="emit('close')">
+    <div :class="floating ? 'contents' : 'fixed inset-0 z-[100] flex items-start justify-center bg-black/50 pt-[10vh]'" @mousedown.self="emit('close')">
       <div
         ref="dialog"
         class="flex max-h-[80vh] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-lg bg-surface text-surface-fg shadow-2xl outline-none"
-        :style="{ width: props.width }"
+        :class="{ 'tool-layer': floating }"
+        :style="{ width: props.width, ...(floating ? placement : {}) }"
         role="dialog"
-        aria-modal="true"
+        :aria-modal="!floating"
         :aria-labelledby="titleId"
         tabindex="-1"
       >
@@ -73,3 +108,12 @@ onBeforeUnmount(() => {
     </div>
   </Teleport>
 </template>
+
+<style scoped>
+.tool-layer {
+  position:fixed; z-index:100; max-width:min(42rem, calc(100vw - 32px));
+  max-height:min(36rem, calc(100vh - 96px)); border-radius:22px;
+  box-shadow:0 8px 36px #102b231c, 0 0 0 1px #18382e20;
+  --ol-green:#18614e; --ol-green-hover:#154e40;
+}
+</style>

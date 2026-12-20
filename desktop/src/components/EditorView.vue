@@ -229,9 +229,9 @@ onBeforeUnmount(() => {
 .light-layers {
   background:white; color:var(--surface-fg); color-scheme:light;
   --toolbar:#e6e8eb; --sidebar:var(--toolbar);
-  --sidebar-selected:#c9d2dc; --sidebar-selected-fg:#152334; --ol-green:#273344;
+  --sidebar-selected:#cee3da; --sidebar-selected-fg:#123e33; --ol-green:#18614e; --accent:#18614e;
   --surface-muted:#454d58; --sidebar-muted:#454d58;
-  --sidebar-fg:#202630; --toolbar-fg:#202630; --sidebar-hover:#dce1e7;
+  --sidebar-fg:#202630; --toolbar-fg:#202630; --sidebar-hover:#e4efe9;
   font-family:Inter, -apple-system, sans-serif;
 }
 .light-layers.native-glass { background:transparent; }

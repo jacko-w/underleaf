@@ -65,7 +65,7 @@ async function copy(text: string) {
 </script>
 
 <template>
-  <Modal title="Settings" width="46rem" @close="state.ui.settingsOpen = false">
+  <Modal layer title="Settings" width="46rem" @close="state.ui.settingsOpen = false">
     <div class="flex min-h-[26rem]">
       <nav class="w-48 shrink-0 border-r border-surface-border p-2">
         <button

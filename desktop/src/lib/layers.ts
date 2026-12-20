@@ -76,7 +76,7 @@ export function workspace(width: number, height: number, prefs: Shortcuts, open:
 
   function column(side: Side) {
     const ids = columns[side];
-    const end = height - 100 - Math.max(0, ids.length - 1) * pitch;
+    const end = height - 100 - (side === "left" ? ids.length : Math.max(0, ids.length - 1)) * pitch;
     const y = Math.max(58, Math.min(end, (prefs.heights[side] ?? 0.23) * height));
     const x = side === "left" ? left - 34 : left + page + 34;
     const available = (side === "left" ? left : spare - left) - margin;

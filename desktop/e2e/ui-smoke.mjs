@@ -265,10 +265,28 @@ await page.keyboard.press("Meta+ArrowUp");
 await page.keyboard.type("% Sample");
 await page.keyboard.press("Enter");
 await page.getByTitle("Layers", { exact: true }).click();
-await page.getByRole("button", { name: "Done", exact: true }).click();
+if (await page.getByRole("dialog").count()) throw new Error("opening Layers interrupted writing");
 const tool = name => page.locator(".point[title='" + name + "']");
 const initial = await source.boundingBox();
+const plus = page.getByTitle("Add shortcut");
+await plus.click();
+await page.getByRole("menuitem", { name: "Word count" }).click();
+await tool("Word count").click();
+await page.locator("[data-layer=words]").getByText("Total Words:").waitFor();
+if (await page.getByRole("dialog").count()) throw new Error("word count opened a modal");
+await tool("Word count").click();
+await page.locator("[data-layer=words]").waitFor({state: "detached"});
+await tool("Word count").hover();
+await page.mouse.down();
+const bin = page.getByTitle("Remove shortcut");
+await bin.waitFor({ timeout: 2000 });
+const target = await bin.boundingBox();
+await page.mouse.move(target.x + 20, target.y + 20, { steps: 8 });
+await page.mouse.up();
+await tool("Word count").waitFor({ state: "detached", timeout: 2000 });
+if (await bin.count() || !(await plus.isVisible())) throw new Error("shortcut removal left stale controls");
 await menu("app.settings");
+await page.locator(".tool-layer[aria-modal=false]").waitFor({timeout: 2000});
 await page.getByRole("button", { name: "Appearance" }).click();
 const glass = page.getByRole("switch", { name: "Liquid Glass" });
 await glass.click();
@@ -311,7 +329,10 @@ if (!await fileLayer.evaluate(el => {
 await tool("Files").click();
 await fileLayer.waitFor({ state: "detached" });
 await tool("Review").click();
+const clearPoint = await page.locator(".corner button").boundingBox();
 await tool("PDF").click();
+const afterPdf = await page.locator(".corner button").boundingBox();
+if (clearPoint.x !== afterPdf.x || clearPoint.y !== afterPdf.y) throw new Error("Clear desk moved on PDF open");
 await page.locator("[data-layer=review] .contents").waitFor();
 await page.locator("[data-layer=pdf] .contents").waitFor();
 const pdfBackgrounds = await page.locator("[data-layer=pdf] .bg-pdf").evaluateAll(
@@ -325,7 +346,7 @@ async function checkPdfCorners() {
   await page.waitForFunction(() => {
     const panel = document.querySelector("[data-layer=pdf]");
     const page = panel.querySelector(".pdf-page");
-    const buttons = document.querySelector(".corner.floating");
+    const buttons = document.querySelector(".corner");
     if (!page || !buttons) return false;
     const outer = panel.getBoundingClientRect();
     const inner = panel.querySelector(".bg-pdf.overflow-auto").getBoundingClientRect();
@@ -336,21 +357,30 @@ async function checkPdfCorners() {
       Math.abs(outer.right - inner.right + radius - 24) < 1 &&
       Math.abs(outer.bottom - inner.bottom + radius - 24) < 1 &&
       Math.abs(page.getBoundingClientRect().left - inner.left) < 1 &&
-      Math.abs(outer.bottom - dock.bottom - 20) < 1 &&
-      Math.abs(outer.right - dock.right - 20) < 1 &&
-      dock.left > inner.left && panel.style.maskImage !== "";
+      Math.abs(innerHeight - dock.bottom - 34) < 1 && Math.abs(innerWidth - dock.right - 32) < 1 &&
+      Math.abs(page.getBoundingClientRect().width - inner.width) < 1;
   }, null, { timeout: 3000 });
 }
 await checkPdfCorners();
-if (!await tool("PDF").evaluate(el => getComputedStyle(el, "::before").backgroundColor === "rgb(49, 56, 65)")) {
+const proof = page.locator("[data-layer=pdf] .overflow-auto");
+await proof.evaluate(el => { el.scrollTop = 96; });
+if (!await tool("PDF").evaluate(el => getComputedStyle(el, "::before").backgroundColor === "rgb(24, 97, 78)")) {
   throw new Error("open PDF shortcut has no active fill");
 }
 await page.locator("[data-layer=pdf] .pdf-pane").hover();
 await page.getByTitle("Make room for PDF").click();
 await checkGlassAlignment();
 await checkPdfCorners();
+await page.locator("[data-layer=pdf] .overflow-auto").evaluate(el => {
+  el.dispatchEvent(new WheelEvent("wheel", { deltaY: -800, ctrlKey: true, cancelable: true }));
+});
+await checkPdfCorners();
 await page.locator("[data-layer=pdf] .pdf-pane").hover();
 await page.getByTitle("Restore arrangement").click();
+await checkPdfCorners();
+if (!await proof.evaluate(el => Math.abs(el.scrollTop - 96) < 2 && el.scrollLeft === 0 && el.scrollWidth === el.clientWidth)) {
+  throw new Error("PDF lost the reading position or gained horizontal scroll");
+}
 await page.setViewportSize({ width: 1440, height: 720 });
 await checkGlassAlignment();
 await tool("PDF").click();
@@ -417,7 +447,8 @@ await page.locator(".manuscript-row").getByText("Code").click();
 if (await source.innerText() !== beforeVisual) throw new Error("switching view changed the source");
 await page.locator("[data-layer=pdf] .pdf-pane").hover();
 await page.getByTitle("PDF actions").click();
-await page.getByRole("menuitem", { name: "Fit to page" }).click();
+if (await page.getByRole("menuitem", { name: /Fit to|%/ }).count()) throw new Error("manual zoom in Layers");
+await page.keyboard.press("Escape");
 const both = await source.boundingBox();
 if (initial.width !== both.width || initial.x !== both.x) throw new Error("layers moved the manuscript");
 await page.getByTitle("Make room for PDF").click();

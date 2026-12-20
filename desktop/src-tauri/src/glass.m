@@ -49,7 +49,7 @@ bool underleaf_glass(void *view, double width, const double frames[][5], size_t 
                 } else {
                     glass = [[NSGlassEffectView alloc] initWithFrame:rect];
                     glass.style = NSGlassEffectViewStyleRegular;
-                    glass.tintColor = [NSColor colorWithWhite:0.33 alpha:0.16];
+                    glass.tintColor = [NSColor colorWithSRGBRed:0.24 green:0.46 blue:0.37 alpha:0.15];
                     [back addSubview:glass];
                 }
                 if (!NSEqualRects(glass.frame, rect)) glass.frame = rect;

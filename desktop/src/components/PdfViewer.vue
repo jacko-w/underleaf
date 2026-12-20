@@ -149,7 +149,7 @@ function buildSlots(sizes: Size[]) {
 
 function computeFitScale() {
   const sc = scroller.value;
-  if (!sc || !slots.length || typeof mode === "number") return;
+  if (!sc?.clientWidth || !slots.length || typeof mode === "number") return;
   const maxW = Math.max(...slots.map((s) => s.width));
   const availW = sc.clientWidth - 2 * margin;
   const fitW = availW / maxW;
@@ -158,7 +158,7 @@ function computeFitScale() {
     const maxH = Math.max(...slots.map((s) => s.height));
     scale = Math.min(fitW, (sc.clientHeight - 2 * margin) / maxH);
   }
-  scale = Math.max(0.1, scale);
+  if (!props.compact) scale = Math.max(0.1, scale);
 }
 
 function layout() {
@@ -266,6 +266,10 @@ async function renderPage(index: number) {
     const offset = offsetWithinPage(currentPage);
     slot.width = natural.width;
     slot.height = natural.height;
+    if (props.compact && sc && natural.width * scale > sc.clientWidth) {
+      setScale(scale, "fit-width");
+      if (scale !== renderScale) return;
+    }
     layout();
     if (sc) sc.scrollTop = pageTop(currentPage) + offset * scale;
   }
@@ -312,8 +316,18 @@ async function renderPage(index: number) {
 function setScale(next: number, nextMode: ZoomMode) {
   const sc = scroller.value;
   if (!sc) return; // unmounted (e.g. a resize timer firing after the project closed)
-  const page = currentPage;
+  // Anchor the top visible page even when the page indicator is already
+  // tracking the next page a third of the way down the viewport.
+  let page = currentPage;
+  if (props.compact) {
+    while (page > 1 && pageTop(page) > sc.scrollTop) page--;
+    while (page < slots.length && pageTop(page + 1) <= sc.scrollTop) page++;
+  }
   const offset = offsetWithinPage(page);
+  if (props.compact) {
+    nextMode = "fit-width";
+    sc.scrollLeft = 0;
+  }
   mode = nextMode;
   scale = Math.min(5, Math.max(0.1, next));
   if (typeof nextMode !== "number") computeFitScale();
@@ -385,6 +399,7 @@ function onWheel(e: WheelEvent) {
   // Pinch-to-zoom on trackpads arrives as ctrl+wheel.
   if (!e.ctrlKey) return;
   e.preventDefault();
+  if (props.compact) return;
   const factor = Math.exp(-e.deltaY / 100);
   setScale(scale * factor, scale * factor);
 }
@@ -398,6 +413,10 @@ let resizeTimer: ReturnType<typeof setTimeout> | undefined;
 
 onMounted(() => {
   resizeObserver = new ResizeObserver(() => {
+    if (props.compact) {
+      if (scroller.value?.clientWidth) setScale(scale, "fit-width");
+      return;
+    }
     if (typeof mode === "number") return scheduleRender();
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => setScale(scale, mode), 60);
@@ -432,6 +451,7 @@ watch(
   <div
     ref="scroller"
     class="relative h-full overflow-auto bg-pdf"
+    :class="{ 'fit-only': compact }"
     @scroll.passive="scheduleRender"
     @dblclick="onDblClick"
     @wheel="onWheel"
@@ -447,6 +467,8 @@ watch(
 </template>
 
 <style scoped>
+.fit-only { overflow-x:hidden; touch-action:pan-y; }
+.fit-only :deep(.pdf-canvas) { width:100% !important; height:100% !important; }
 :deep(.pdf-page) {
   position: relative;
   flex-shrink: 0;
