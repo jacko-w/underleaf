@@ -213,6 +213,7 @@ await page.addInitScript(() => {
       }
       if (cmd === "layer_glass") {
         window.__glassFrames = args.frames;
+        window.__clearFrame = args.clear;
         return window.__nativeGlass && args.frames.length > 0;
       }
       if (cmd === "cached_review") return window.__cached ?? null;
@@ -311,7 +312,8 @@ async function checkGlassAlignment() {
     return [...controls].every(el => {
       const rect = el.getBoundingClientRect();
       // The native origin is at the bottom, regardless of the window title bar.
-      return window.__glassFrames.some(([x, bottom, w, h]) =>
+      const frames = el.closest(".corner") ? [window.__clearFrame].filter(Boolean) : window.__glassFrames;
+      return frames.some(([x, bottom, w, h]) =>
         Math.abs(x - rect.left) < 1 && Math.abs(innerHeight - bottom - rect.bottom) < 1 &&
         Math.abs(w - rect.width) < 1 && Math.abs(h - rect.height) < 1);
     });
@@ -363,8 +365,13 @@ async function checkPdfCorners() {
 }
 await checkPdfCorners();
 const proof = page.locator("[data-layer=pdf] .overflow-auto");
+if (!await proof.evaluate(el => {
+  const clear = document.querySelector(".corner button");
+  return window.__clearFrame && !el.closest(".layer").style.maskImage &&
+    getComputedStyle(clear).color === "rgba(0, 0, 0, 0)";
+})) throw new Error("the foreground control should leave the PDF intact");
 await proof.evaluate(el => { el.scrollTop = 96; });
-if (!await tool("PDF").evaluate(el => getComputedStyle(el, "::before").backgroundColor === "rgb(24, 97, 78)")) {
+if (!await tool("PDF").evaluate(el => getComputedStyle(el, "::before").backgroundColor === "rgb(0, 117, 73)")) {
   throw new Error("open PDF shortcut has no active fill");
 }
 await page.locator("[data-layer=pdf] .pdf-pane").hover();
@@ -387,6 +394,21 @@ await tool("PDF").click();
 await tool("Review").click();
 await page.setViewportSize({ width: 1440, height: 900 });
 await checkGlassAlignment();
+await tool("Files").click();
+await plus.click();
+await page.getByRole("menuitem", { name: "Word count" }).click();
+await tool("Word count").click();
+await checkGlassAlignment();
+await page.waitForFunction(() => {
+  const mask = document.querySelector(".manuscript").style.maskImage;
+  const frame = document.querySelector("[data-layer=words] .glass-frame");
+  return decodeURIComponent(mask).includes('fill-opacity=".84"') &&
+    getComputedStyle(frame).backdropFilter.includes("blur");
+}, null, { timeout: 3000 });
+await page.getByTitle("Clear desk", { exact: false }).click();
+await page.waitForFunction(() => !window.__clearFrame && !document.querySelector(".manuscript").style.maskImage);
+await plus.click();
+await page.getByRole("menuitemradio", { name: "Word count" }).click();
 await page.emulateMedia({ reducedMotion: "no-preference" });
 await tool("Files").click();
 await page.waitForFunction(() => document.querySelector("[data-layer=files] .contents")?.style.transform.startsWith("scale("));

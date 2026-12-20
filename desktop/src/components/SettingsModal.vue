@@ -140,7 +140,7 @@ async function copy(text: string) {
         </template>
 
         <template v-else-if="state.ui.settingsTab === 'appearance'">
-          <SettingRow label="Liquid Glass" :hint="nativeGlassActive ? 'Native macOS Liquid Glass is active in Layers.' : 'Requires Layers and macOS 26 or later. Uses opaque controls when unavailable.'">
+          <SettingRow label="Liquid Glass" :hint="nativeGlassActive ? 'macOS Liquid Glass is active. WebKit softens text beneath panels.' : 'Requires Layers and macOS 26 or later. Uses opaque controls when unavailable.'">
             <Toggle v-model="settings.liquidGlass" aria-label="Liquid Glass" />
           </SettingRow>
           <SettingRow label="Overall theme">

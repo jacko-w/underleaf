@@ -1,12 +1,23 @@
 #import <Cocoa/Cocoa.h>
 #import <objc/runtime.h>
 
-// The transparent WKWebView remains frontmost for keyboard, pointer and accessibility.
-@interface UnderleafBackdrop : NSView
+// WebKit owns input and accessibility, including the button under the front glass.
+@interface UnderleafSurface : NSView
+@end
+
+@implementation UnderleafSurface
+- (NSView *)hitTest:(NSPoint)point { return nil; }
+@end
+
+@interface UnderleafBackdrop : UnderleafSurface
+@property(nonatomic, strong) UnderleafSurface *clearOverlay;
 @end
 
 @implementation UnderleafBackdrop
-- (NSView *)hitTest:(NSPoint)point { return nil; }
+- (void)removeFromSuperview {
+    [self.clearOverlay removeFromSuperview];
+    [super removeFromSuperview];
+}
 - (void)drawRect:(NSRect)rect {
     [NSColor.whiteColor setFill];
     NSRectFill(rect);
@@ -15,7 +26,50 @@
 
 static char backdropKey;
 
-bool underleaf_glass(void *view, double width, const double frames[][5], size_t count) {
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 260000
+// The button must sample the actual PDF, including its moving page edges.
+// Keep the label inside the glass so it stays sharp above the material.
+API_AVAILABLE(macos(26.0))
+static void updateClear(UnderleafBackdrop *back, NSView *web, const double *frame, CGFloat scale) {
+    if (!frame) {
+        [back.clearOverlay removeFromSuperview];
+        back.clearOverlay = nil;
+        return;
+    }
+    NSRect rect = NSMakeRect(frame[0]*scale, frame[1]*scale, frame[2]*scale, frame[3]*scale);
+    NSRect position = [web.superview convertRect:rect fromView:back];
+    UnderleafSurface *overlay = back.clearOverlay;
+    if (overlay && NSEqualRects(overlay.frame, position)) return;
+    if (!overlay) {
+        overlay = [[UnderleafSurface alloc] initWithFrame:position];
+        overlay.appearance = back.appearance;
+        overlay.clipsToBounds = NO;
+        [overlay setAccessibilityElement:NO];
+        NSGlassEffectView *glass = [[NSGlassEffectView alloc] initWithFrame:overlay.bounds];
+        glass.style = NSGlassEffectViewStyleClear;
+        glass.tintColor = [NSColor colorWithSRGBRed:0.38 green:1 blue:0.63 alpha:0.20];
+        glass.contentView = [[NSView alloc] initWithFrame:glass.bounds];
+        NSTextField *label = [NSTextField labelWithString:@"Clear desk"];
+        label.textColor = [NSColor colorWithSRGBRed:0.03 green:0.18 blue:0.12 alpha:1];
+        [label setAccessibilityElement:NO];
+        [glass.contentView addSubview:label];
+        [overlay addSubview:glass];
+        [web.superview addSubview:overlay positioned:NSWindowAbove relativeTo:web];
+        back.clearOverlay = overlay;
+    }
+    overlay.frame = position;
+    NSGlassEffectView *glass = (NSGlassEffectView *)overlay.subviews.firstObject;
+    glass.frame = overlay.bounds;
+    glass.cornerRadius = frame[4]*scale;
+    NSTextField *label = (NSTextField *)glass.contentView.subviews.firstObject;
+    label.font = [NSFont systemFontOfSize:13*scale weight:NSFontWeightMedium];
+    [label sizeToFit];
+    [label setFrameOrigin:NSMakePoint((NSWidth(rect)-NSWidth(label.frame))/2,
+                                     (NSHeight(rect)-NSHeight(label.frame))/2)];
+}
+#endif
+
+bool underleaf_glass(void *view, double width, const double frames[][5], size_t count, const double *clear) {
 #if __MAC_OS_X_VERSION_MAX_ALLOWED >= 260000
     if (@available(macOS 26.0, *)) {
         NSView *web = (__bridge NSView *)view;
@@ -49,13 +103,14 @@ bool underleaf_glass(void *view, double width, const double frames[][5], size_t 
                 } else {
                     glass = [[NSGlassEffectView alloc] initWithFrame:rect];
                     glass.style = NSGlassEffectViewStyleRegular;
-                    glass.tintColor = [NSColor colorWithSRGBRed:0.24 green:0.46 blue:0.37 alpha:0.15];
+                    glass.tintColor = [NSColor colorWithSRGBRed:0.08 green:0.90 blue:0.54 alpha:0.14];
                     [back addSubview:glass];
                 }
                 if (!NSEqualRects(glass.frame, rect)) glass.frame = rect;
                 CGFloat radius = r[4]*scale;
                 if (glass.cornerRadius != radius) glass.cornerRadius = radius;
             }
+            updateClear(back, web, clear, scale);
             return true;
         } @catch (NSException *exception) {
             [back removeFromSuperview];

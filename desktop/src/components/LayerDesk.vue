@@ -326,10 +326,11 @@ const showBin = computed(() => drag.value?.tool && (drag.value.held || drag.valu
   background:#e6e8eb;
   box-shadow:inset 0 0 0 1px #81868d;
 }
-.native-glass .desk .point:not(.ghost), .native-glass .desk .corner button {
+.native-glass .desk .point:not(.ghost) {
   background:transparent;
   box-shadow:none;
 }
+.native-glass .desk .corner button { background:transparent; color:transparent; box-shadow:none; }
 .native-glass .layer .tree, .native-glass .layer .review, .native-glass .layer .preview { background:transparent; }
 .tree :deep(.material-symbols-outlined) { color:#3e4853 !important; }
 .priority { display:grid; place-items:center; width:28px; height:28px; border-radius:50%; }
