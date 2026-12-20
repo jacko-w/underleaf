@@ -6,7 +6,6 @@
 @end
 
 @implementation UnderleafBackdrop
-- (BOOL)isFlipped { return YES; }
 - (NSView *)hitTest:(NSPoint)point { return nil; }
 - (void)drawRect:(NSRect)rect {
     [NSColor.whiteColor setFill];
@@ -20,7 +19,7 @@ bool underleaf_glass(void *view, double width, const double frames[][5], size_t 
 #if __MAC_OS_X_VERSION_MAX_ALLOWED >= 260000
     if (@available(macOS 26.0, *)) {
         NSView *web = (__bridge NSView *)view;
-        if (!NSThread.isMainThread || !web.superview) return false;
+        if (!NSThread.isMainThread || !web.window || !web.superview) return false;
         UnderleafBackdrop *back = objc_getAssociatedObject(web, &backdropKey);
         @try {
             if (!count || NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency) {
@@ -35,7 +34,10 @@ bool underleaf_glass(void *view, double width, const double frames[][5], size_t 
                 [web.superview addSubview:back positioned:NSWindowBelow relativeTo:web];
                 objc_setAssociatedObject(web, &backdropKey, back, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             }
-            back.frame = web.frame;
+            // Anchor both views to the bottom of the content area. The web view
+            // can extend under the title bar while the CSS viewport starts below it.
+            NSRect content = [web.superview convertRect:web.window.contentLayoutRect fromView:nil];
+            back.frame = NSIntersectionRect(web.frame, content);
             const CGFloat scale = NSWidth(back.bounds) / width;
             while (back.subviews.count > count) [back.subviews.lastObject removeFromSuperview];
             for (size_t i = 0; i < count; ++i) {

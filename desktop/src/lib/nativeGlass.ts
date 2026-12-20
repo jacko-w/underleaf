@@ -52,10 +52,16 @@ export function mountGlass(desk: HTMLElement) {
     const frames = panels.map(surface);
     const buttons = Array.from(desk.querySelectorAll<HTMLElement>(".point:not(.ghost), .corner button"), surface);
     const width = window.innerWidth;
-    const signature = JSON.stringify([width, frames, buttons]);
+    const height = window.innerHeight;
+    const signature = JSON.stringify([width, height, frames, buttons]);
     if (signature !== previous) {
       pending = true;
-      const ok = await invoke<boolean>("layer_glass", { width, frames: [...frames].reverse().concat(buttons) })
+      // AppKit measures from the bottom left. Use the CSS viewport height here
+      // so the native title bar never enters the coordinate conversion.
+      const nativeFrames = [...frames].reverse().concat(buttons).map(
+        ([x, y, w, h, radius]) => [x, height - y - h, w, h, radius],
+      );
+      const ok = await invoke<boolean>("layer_glass", { width, frames: nativeFrames })
         .catch(() => false);
       pending = false;
       if (disposed) return;

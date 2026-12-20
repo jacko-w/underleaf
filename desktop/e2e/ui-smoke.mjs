@@ -287,7 +287,19 @@ const fileLayer = page.locator("[data-layer=files]");
 if (await fileLayer.locator(".contents").evaluate(el => getComputedStyle(el).opacity) !== "1") {
   throw new Error("Reduce Motion should reveal the complete panel immediately");
 }
-await page.waitForFunction(() => window.__glassFrames.some(f => f[2] > 250));
+async function checkGlassAlignment() {
+  await page.waitForFunction(() => {
+    const controls = document.querySelectorAll(".desk .point, .desk .corner button, .desk .layer:not([inert])");
+    return [...controls].every(el => {
+      const rect = el.getBoundingClientRect();
+      // The native origin is at the bottom, regardless of the window title bar.
+      return window.__glassFrames.some(([x, bottom, w, h]) =>
+        Math.abs(x - rect.left) < 1 && Math.abs(innerHeight - bottom - rect.bottom) < 1 &&
+        Math.abs(w - rect.width) < 1 && Math.abs(h - rect.height) < 1);
+    });
+  }, null, { timeout: 3000 });
+}
+await checkGlassAlignment();
 if (!await fileLayer.evaluate(el => {
   const panel = el.getBoundingClientRect();
   const frame = window.__glassFrames.find(f => f[2] > 250);
@@ -298,6 +310,17 @@ if (!await fileLayer.evaluate(el => {
 })) throw new Error("web surfaces obscure native glass or misalign with Files");
 await tool("Files").click();
 await fileLayer.waitFor({ state: "detached" });
+await tool("Review").click();
+await tool("PDF").click();
+await page.locator("[data-layer=review] .contents").waitFor();
+await page.locator("[data-layer=pdf] .contents").waitFor();
+await checkGlassAlignment();
+await page.setViewportSize({ width: 1440, height: 720 });
+await checkGlassAlignment();
+await tool("PDF").click();
+await tool("Review").click();
+await page.setViewportSize({ width: 1440, height: 900 });
+await checkGlassAlignment();
 await page.evaluate(() => { window.__nativeGlass = false; });
 await page.emulateMedia({ reducedMotion: "no-preference" });
 await tool("Files").evaluate(button => button.click());
