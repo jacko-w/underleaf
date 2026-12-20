@@ -212,8 +212,9 @@ await page.addInitScript(() => {
         return next++;
       }
       if (cmd === "layer_glass") {
-        window.__glassFrames = args.frames;
-        return window.__nativeGlass && args.frames.length > 0;
+        window.__glassGroups = args.groups;
+        window.__glassFrames = args.groups.flat().filter(frame => frame[2] > 0);
+        return window.__nativeGlass && args.groups.length > 0;
       }
       if (cmd === "cached_review") return window.__cached ?? null;
       if (cmd === "overleaf_review") {
@@ -290,6 +291,16 @@ if (await fileLayer.locator(".contents").evaluate(el => getComputedStyle(el).opa
 async function checkGlassAlignment() {
   await page.waitForFunction(() => {
     const controls = document.querySelectorAll(".desk .point, .desk .corner button, .desk .layer:not([inert])");
+    const pairs = window.__glassGroups.filter(([, panel]) => panel[2] > 0);
+    const layers = document.querySelectorAll(".desk .layer:not([inert])");
+    if (pairs.length !== layers.length) return false;
+    for (const layer of layers) {
+      const button = document.querySelector(`[data-tool="${layer.dataset.layer}"]`).getBoundingClientRect();
+      const panel = layer.getBoundingClientRect();
+      if (!pairs.some(([dot, body]) =>
+        Math.abs(dot[0] - button.left) < 1 && Math.abs(innerHeight - dot[1] - button.bottom) < 1 &&
+        Math.abs(body[0] - panel.left) < 1 && Math.abs(innerHeight - body[1] - panel.bottom) < 1)) return false;
+    }
     return [...controls].every(el => {
       const rect = el.getBoundingClientRect();
       // The native origin is at the bottom, regardless of the window title bar.

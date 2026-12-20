@@ -50,18 +50,23 @@ export function mountGlass(desk: HTMLElement) {
       .filter(el => el.getBoundingClientRect().width > 1)
       .sort((a, b) => Number(b.parentElement!.style.zIndex) - Number(a.parentElement!.style.zIndex));
     const frames = panels.map(surface);
-    const buttons = Array.from(desk.querySelectorAll<HTMLElement>(".point:not(.ghost), .corner button"), surface);
+    const buttons = Array.from(desk.querySelectorAll<HTMLElement>(".point:not(.ghost), .corner button"));
     const width = window.innerWidth;
     const height = window.innerHeight;
-    const signature = JSON.stringify([width, height, frames, buttons]);
+    // AppKit uses bottom-left coordinates. Keep the shortcut first in each
+    // container so it stays mounted while its panel grows and retracts.
+    function nativeFrame([x, y, w, h, radius]: Frame): Frame {
+      return [x, height - y - h, w, h, radius];
+    }
+    const groups = buttons.map(button => {
+      const index = panels.findIndex(panel => panel.parentElement!.dataset.layer === button.dataset.tool);
+      const panel = index < 0 ? [0, 0, 0, 0, 0] : nativeFrame(frames[index]);
+      return [nativeFrame(surface(button)), panel];
+    });
+    const signature = JSON.stringify([width, groups, panels.map(el => el.parentElement!.dataset.layer)]);
     if (signature !== previous) {
       pending = true;
-      // AppKit measures from the bottom left. Use the CSS viewport height here
-      // so the native title bar never enters the coordinate conversion.
-      const nativeFrames = [...frames].reverse().concat(buttons).map(
-        ([x, y, w, h, radius]) => [x, height - y - h, w, h, radius],
-      );
-      const ok = await invoke<boolean>("layer_glass", { width, frames: nativeFrames })
+      const ok = await invoke<boolean>("layer_glass", { width, groups })
         .catch(() => false);
       pending = false;
       if (disposed) return;
@@ -88,7 +93,7 @@ export function mountGlass(desk: HTMLElement) {
     nativeGlassActive.value = false;
     workspace.classList.remove("native-glass");
     for (const el of [...paper, ...desk.querySelectorAll<HTMLElement>(".layer")]) el.style.removeProperty("mask-image");
-    void invoke("layer_glass", { width: window.innerWidth, frames: [] }).catch(() => {});
+    void invoke("layer_glass", { width: window.innerWidth, groups: [] }).catch(() => {});
   }
 
   observer.observe(desk, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style"] });

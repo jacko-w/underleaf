@@ -15,7 +15,7 @@
 
 static char backdropKey;
 
-bool underleaf_glass(void *view, double width, const double frames[][5], size_t count) {
+bool underleaf_glass(void *view, double width, const double groups[][2][5], size_t count) {
 #if __MAC_OS_X_VERSION_MAX_ALLOWED >= 260000
     if (@available(macOS 26.0, *)) {
         NSView *web = (__bridge NSView *)view;
@@ -41,18 +41,43 @@ bool underleaf_glass(void *view, double width, const double frames[][5], size_t 
             const CGFloat scale = NSWidth(back.bounds) / width;
             while (back.subviews.count > count) [back.subviews.lastObject removeFromSuperview];
             for (size_t i = 0; i < count; ++i) {
-                const double *r = frames[i];
-                NSRect rect = NSMakeRect(r[0]*scale, r[1]*scale, r[2]*scale, r[3]*scale);
-                NSGlassEffectView *glass;
+                NSGlassEffectContainerView *container;
                 if (i < back.subviews.count) {
-                    glass = (NSGlassEffectView *)back.subviews[i];
+                    container = (NSGlassEffectContainerView *)back.subviews[i];
                 } else {
-                    glass = [[NSGlassEffectView alloc] initWithFrame:rect];
-                    glass.style = NSGlassEffectViewStyleRegular;
-                    [back addSubview:glass];
+                    container = [[NSGlassEffectContainerView alloc] initWithFrame:NSZeroRect];
+                    container.contentView = [[NSView alloc] initWithFrame:NSZeroRect];
+                    container.contentView.clipsToBounds = NO;
+                    container.clipsToBounds = NO;
+                    [back addSubview:container];
                 }
-                glass.frame = rect;
-                glass.cornerRadius = r[4]*scale;
+                // Only the matching panel can bridge the nine-point shortcut gap.
+                container.spacing = 24 * scale;
+                const NSUInteger parts = groups[i][1][2] > 0 ? 2 : 1;
+                NSRect rects[2];
+                NSRect bounds = NSZeroRect;
+                for (NSUInteger j = 0; j < parts; ++j) {
+                    const double *r = groups[i][j];
+                    rects[j] = NSMakeRect(r[0]*scale, r[1]*scale, r[2]*scale, r[3]*scale);
+                    bounds = NSUnionRect(bounds, rects[j]);
+                }
+                container.frame = bounds;
+                NSView *host = container.contentView;
+                host.frame = container.bounds;
+                if (host.subviews.count > parts) [host.subviews.lastObject removeFromSuperview];
+                for (NSUInteger j = 0; j < parts; ++j) {
+                    NSGlassEffectView *glass;
+                    if (j < host.subviews.count) {
+                        glass = (NSGlassEffectView *)host.subviews[j];
+                    } else {
+                        glass = [[NSGlassEffectView alloc] initWithFrame:NSZeroRect];
+                        glass.style = NSGlassEffectViewStyleRegular;
+                        glass.tintColor = [NSColor colorWithWhite:0.32 alpha:0.20];
+                        [host addSubview:glass];
+                    }
+                    glass.frame = NSOffsetRect(rects[j], -NSMinX(bounds), -NSMinY(bounds));
+                    glass.cornerRadius = groups[i][j][4]*scale;
+                }
             }
             return true;
         } @catch (NSException *exception) {
