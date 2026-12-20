@@ -199,7 +199,7 @@ const panels = computed(() => desk.value.columns.flatMap(col => col.ids
         @pointerdown="start($event, col.side)"
         @keydown.up.prevent="slide(col.side, -16, $event.shiftKey); save()"
         @keydown.down.prevent="slide(col.side, 16, $event.shiftKey); save()" />
-      <button v-for="(id, i) in col.ids" :key="id" class="point" :data-tool="id"
+      <button v-for="(id, i) in col.ids" :key="id" class="point"
         :class="{ target: drag?.moving && drag.tool === id, joined: present.has(id) }"
         :style="{ left: col.x+'px', top: col.y+i*pitch+'px' }"
         :title="tools[id].label" :aria-label="tools[id].label" :aria-expanded="order.includes(id)"

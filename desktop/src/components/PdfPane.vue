@@ -152,7 +152,8 @@ function submitPage() {
 .zoom { opacity:0; transition:opacity .15s; }
 .pdf-pane:hover .zoom, .pdf-pane:focus-within .zoom { opacity:1; }
 .pdf-pane header + div { border-radius:12px; overflow:hidden; }
-.pdf-pane header + div :deep(.pdf-page) { box-shadow:0 1px 3px #20342a14; border-radius:6px; overflow:hidden; }
+.pdf-pane header + div :deep(.bg-pdf) { background:transparent; }
+.pdf-pane header + div :deep(.pdf-page) { box-shadow:0 1px 3px #20342a14; border-radius:2px; overflow:hidden; }
 .pdf-pane { container-type:inline-size; }
 @container (max-width: 310px) {
   .pdf-pane > div > .pdf-btn[title="Zoom in"], .pdf-pane > div > .pdf-btn[title="Zoom out"] { display:none; }

@@ -228,7 +228,7 @@ onBeforeUnmount(() => {
 @reference "../style.css";
 .light-layers {
   background:white; color:var(--surface-fg); color-scheme:light;
-  --toolbar:#e6e8eb; --sidebar:var(--toolbar); --pdf-bg:#f2f3f5;
+  --toolbar:#e6e8eb; --sidebar:var(--toolbar);
   --sidebar-selected:#c9d2dc; --sidebar-selected-fg:#152334; --ol-green:#224f43;
   --surface-muted:#454d58; --sidebar-muted:#454d58;
   --sidebar-fg:#202630; --toolbar-fg:#202630; --sidebar-hover:#dce1e7;

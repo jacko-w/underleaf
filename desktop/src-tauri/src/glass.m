@@ -15,7 +15,7 @@
 
 static char backdropKey;
 
-bool underleaf_glass(void *view, double width, const double groups[][2][5], size_t count) {
+bool underleaf_glass(void *view, double width, const double frames[][5], size_t count) {
 #if __MAC_OS_X_VERSION_MAX_ALLOWED >= 260000
     if (@available(macOS 26.0, *)) {
         NSView *web = (__bridge NSView *)view;
@@ -41,43 +41,19 @@ bool underleaf_glass(void *view, double width, const double groups[][2][5], size
             const CGFloat scale = NSWidth(back.bounds) / width;
             while (back.subviews.count > count) [back.subviews.lastObject removeFromSuperview];
             for (size_t i = 0; i < count; ++i) {
-                NSGlassEffectContainerView *container;
+                const double *r = frames[i];
+                NSRect rect = NSMakeRect(r[0]*scale, r[1]*scale, r[2]*scale, r[3]*scale);
+                NSGlassEffectView *glass;
                 if (i < back.subviews.count) {
-                    container = (NSGlassEffectContainerView *)back.subviews[i];
+                    glass = (NSGlassEffectView *)back.subviews[i];
                 } else {
-                    container = [[NSGlassEffectContainerView alloc] initWithFrame:NSZeroRect];
-                    container.contentView = [[NSView alloc] initWithFrame:NSZeroRect];
-                    container.contentView.clipsToBounds = NO;
-                    container.clipsToBounds = NO;
-                    [back addSubview:container];
+                    glass = [[NSGlassEffectView alloc] initWithFrame:rect];
+                    glass.style = NSGlassEffectViewStyleRegular;
+                    glass.tintColor = [NSColor colorWithSRGBRed:0.133 green:0.310 blue:0.263 alpha:0.18];
+                    [back addSubview:glass];
                 }
-                container.spacing = 14 * scale;
-                const NSUInteger parts = groups[i][1][2] > 0 ? 2 : 1;
-                NSRect rects[2];
-                NSRect bounds = NSZeroRect;
-                for (NSUInteger j = 0; j < parts; ++j) {
-                    const double *r = groups[i][j];
-                    rects[j] = NSMakeRect(r[0]*scale, r[1]*scale, r[2]*scale, r[3]*scale);
-                    bounds = NSUnionRect(bounds, rects[j]);
-                }
-                container.frame = bounds;
-                NSView *host = container.contentView;
-                host.frame = container.bounds;
-                if (host.subviews.count > parts) [host.subviews.lastObject removeFromSuperview];
-                for (NSUInteger j = 0; j < parts; ++j) {
-                    NSGlassEffectView *glass;
-                    if (j < host.subviews.count) {
-                        glass = (NSGlassEffectView *)host.subviews[j];
-                    } else {
-                        glass = [[NSGlassEffectView alloc] initWithFrame:NSZeroRect];
-                        glass.style = NSGlassEffectViewStyleRegular;
-                        // Match the #224f43 active icon at a lighter concentration.
-                        glass.tintColor = [NSColor colorWithSRGBRed:0.133 green:0.310 blue:0.263 alpha:0.18];
-                        [host addSubview:glass];
-                    }
-                    glass.frame = NSOffsetRect(rects[j], -NSMinX(bounds), -NSMinY(bounds));
-                    glass.cornerRadius = groups[i][j][4]*scale;
-                }
+                glass.frame = rect;
+                glass.cornerRadius = r[4]*scale;
             }
             return true;
         } @catch (NSException *exception) {
