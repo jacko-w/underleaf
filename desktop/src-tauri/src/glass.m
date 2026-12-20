@@ -27,6 +27,11 @@
 static char backdropKey;
 
 #if __MAC_OS_X_VERSION_MAX_ALLOWED >= 260000
+// Match the Layers accent (#138654) without a second tint in WebKit.
+static NSColor *layerTint(CGFloat alpha) {
+    return [NSColor colorWithSRGBRed:19/255.0 green:134/255.0 blue:84/255.0 alpha:alpha];
+}
+
 // The button must sample the actual PDF, including its moving page edges.
 // Keep the label inside the glass so it stays sharp above the material.
 API_AVAILABLE(macos(26.0))
@@ -47,7 +52,7 @@ static void updateClear(UnderleafBackdrop *back, NSView *web, const double *fram
         [overlay setAccessibilityElement:NO];
         NSGlassEffectView *glass = [[NSGlassEffectView alloc] initWithFrame:overlay.bounds];
         glass.style = NSGlassEffectViewStyleClear;
-        glass.tintColor = [NSColor colorWithSRGBRed:0.38 green:1 blue:0.63 alpha:0.20];
+        glass.tintColor = layerTint(0.20);
         glass.contentView = [[NSView alloc] initWithFrame:glass.bounds];
         NSTextField *label = [NSTextField labelWithString:@"Clear desk"];
         label.textColor = [NSColor colorWithSRGBRed:0.03 green:0.18 blue:0.12 alpha:1];
@@ -103,7 +108,7 @@ bool underleaf_glass(void *view, double width, const double frames[][5], size_t 
                 } else {
                     glass = [[NSGlassEffectView alloc] initWithFrame:rect];
                     glass.style = NSGlassEffectViewStyleRegular;
-                    glass.tintColor = [NSColor colorWithSRGBRed:0.08 green:0.90 blue:0.54 alpha:0.14];
+                    glass.tintColor = layerTint(0.18);
                     [back addSubview:glass];
                 }
                 if (!NSEqualRects(glass.frame, rect)) glass.frame = rect;

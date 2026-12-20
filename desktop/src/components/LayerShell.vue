@@ -135,9 +135,8 @@ onBeforeUnmount(() => {
 .glass-frame { position:absolute; inset:0; pointer-events:none; }
 .native-glass .glass-frame {
   border-radius:24px;
-  background:linear-gradient(120deg, #26e8cd2b, #5cf57c19 48%, #d9fa4740);
-  -webkit-backdrop-filter:blur(5px) saturate(135%);
-  backdrop-filter:blur(5px) saturate(135%);
+  -webkit-backdrop-filter:blur(5px);
+  backdrop-filter:blur(5px);
 }
 .shadow { opacity:.105; filter:blur(8px); translate:0 4px; }
 .overlay .shadow { opacity:.18; filter:blur(13px); }

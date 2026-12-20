@@ -371,7 +371,7 @@ if (!await proof.evaluate(el => {
     getComputedStyle(clear).color === "rgba(0, 0, 0, 0)";
 })) throw new Error("the foreground control should leave the PDF intact");
 await proof.evaluate(el => { el.scrollTop = 96; });
-if (!await tool("PDF").evaluate(el => getComputedStyle(el, "::before").backgroundColor === "rgb(0, 117, 73)")) {
+if (!await tool("PDF").evaluate(el => getComputedStyle(el, "::before").backgroundColor === "rgb(19, 134, 84)")) {
   throw new Error("open PDF shortcut has no active fill");
 }
 await page.locator("[data-layer=pdf] .pdf-pane").hover();
@@ -402,7 +402,8 @@ await checkGlassAlignment();
 await page.waitForFunction(() => {
   const mask = document.querySelector(".manuscript").style.maskImage;
   const frame = document.querySelector("[data-layer=words] .glass-frame");
-  return decodeURIComponent(mask).includes('fill-opacity=".84"') &&
+  return getComputedStyle(frame).backgroundImage === "none" &&
+    decodeURIComponent(mask).includes('fill-opacity=".84"') &&
     getComputedStyle(frame).backdropFilter.includes("blur");
 }, null, { timeout: 3000 });
 await page.getByTitle("Clear desk", { exact: false }).click();
@@ -498,6 +499,12 @@ await menu("theme:light");
 await page.evaluate(() => { window.__twoThreads = true; });
 await tool("Review").click();
 await page.getByText("Could we define this term?").waitFor();
+for (const name of ["Reply", "Resolve"]) {
+  const action = page.getByRole("button", { name, exact: true });
+  if (await action.evaluate(el => getComputedStyle(el).color) !== "rgb(11, 80, 50)") {
+    throw new Error(name + " should use the darker green on glass");
+  }
+}
 await shot("layers-compact");
 await page.getByTitle("Next thread").click();
 await page.getByText("Check the greeting.").waitFor();

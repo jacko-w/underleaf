@@ -229,11 +229,15 @@ onBeforeUnmount(() => {
 .light-layers {
   background:white; color:var(--surface-fg); color-scheme:light;
   --toolbar:#e6e8eb; --sidebar:var(--toolbar);
-  --sidebar-selected:#bbf6d7; --sidebar-selected-fg:#123e33; --ol-green:#007549; --accent:#007549;
+  --ol-green:#138654; --ol-green-hover:#0b5032;
+  --sidebar-selected:color-mix(in srgb, var(--ol-green) 24%, white);
+  --sidebar-selected-fg:var(--ol-green-hover);
   --surface-muted:#454d58; --sidebar-muted:#454d58;
-  --sidebar-fg:#202630; --toolbar-fg:#202630; --sidebar-hover:#dcfbea;
+  --sidebar-fg:#202630; --toolbar-fg:#202630;
+  --sidebar-hover:color-mix(in srgb, var(--ol-green) 10%, white);
   font-family:Inter, -apple-system, sans-serif;
 }
+.light-layers :deep(.layer .text-accent) { color:var(--ol-green-hover); }
 .light-layers.native-glass { background:transparent; }
 .manuscript-row {
   position:absolute; top:24px; display:flex; align-items:center; gap:10px;
