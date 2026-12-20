@@ -20,6 +20,7 @@ export interface ViewerState {
 const props = defineProps<{
   data: Uint8Array | null;
   version: number;
+  compact?: boolean;
   highlights?: PdfLocation[];
   highlightVersion?: number;
 }>();
@@ -27,7 +28,7 @@ const emit = defineEmits<{ state: [s: ViewerState]; inverse: [page: number, x: n
 
 const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5];
 const PAGE_GAP = 12;
-const MARGIN = 16;
+const margin = props.compact ? 0 : 16;
 
 interface PageSlot {
   el: HTMLDivElement;
@@ -148,16 +149,16 @@ function buildSlots(sizes: Size[]) {
 
 function computeFitScale() {
   const sc = scroller.value;
-  if (!sc || !slots.length || typeof mode === "number") return;
+  if (!sc?.clientWidth || !slots.length || typeof mode === "number") return;
   const maxW = Math.max(...slots.map((s) => s.width));
-  const availW = sc.clientWidth - 2 * MARGIN;
+  const availW = sc.clientWidth - 2 * margin;
   const fitW = availW / maxW;
   if (mode === "fit-width") scale = fitW;
   else {
     const maxH = Math.max(...slots.map((s) => s.height));
-    scale = Math.min(fitW, (sc.clientHeight - 2 * MARGIN) / maxH);
+    scale = Math.min(fitW, (sc.clientHeight - 2 * margin) / maxH);
   }
-  scale = Math.max(0.1, scale);
+  if (!props.compact) scale = Math.max(0.1, scale);
 }
 
 function layout() {
@@ -173,7 +174,7 @@ function layout() {
 
 function pageTop(page: number): number {
   const s = slots[page - 1];
-  return s ? s.el.offsetTop - MARGIN : 0;
+  return s ? s.el.offsetTop - margin : 0;
 }
 
 function offsetWithinPage(page: number): number {
@@ -265,6 +266,10 @@ async function renderPage(index: number) {
     const offset = offsetWithinPage(currentPage);
     slot.width = natural.width;
     slot.height = natural.height;
+    if (props.compact && sc && natural.width * scale > sc.clientWidth) {
+      setScale(scale, "fit-width");
+      if (scale !== renderScale) return;
+    }
     layout();
     if (sc) sc.scrollTop = pageTop(currentPage) + offset * scale;
   }
@@ -311,8 +316,18 @@ async function renderPage(index: number) {
 function setScale(next: number, nextMode: ZoomMode) {
   const sc = scroller.value;
   if (!sc) return; // unmounted (e.g. a resize timer firing after the project closed)
-  const page = currentPage;
+  // Anchor the top visible page even when the page indicator is already
+  // tracking the next page a third of the way down the viewport.
+  let page = currentPage;
+  if (props.compact) {
+    while (page > 1 && pageTop(page) > sc.scrollTop) page--;
+    while (page < slots.length && pageTop(page + 1) <= sc.scrollTop) page++;
+  }
   const offset = offsetWithinPage(page);
+  if (props.compact) {
+    nextMode = "fit-width";
+    sc.scrollLeft = 0;
+  }
   mode = nextMode;
   scale = Math.min(5, Math.max(0.1, next));
   if (typeof nextMode !== "number") computeFitScale();
@@ -384,6 +399,7 @@ function onWheel(e: WheelEvent) {
   // Pinch-to-zoom on trackpads arrives as ctrl+wheel.
   if (!e.ctrlKey) return;
   e.preventDefault();
+  if (props.compact) return;
   const factor = Math.exp(-e.deltaY / 100);
   setScale(scale * factor, scale * factor);
 }
@@ -397,6 +413,10 @@ let resizeTimer: ReturnType<typeof setTimeout> | undefined;
 
 onMounted(() => {
   resizeObserver = new ResizeObserver(() => {
+    if (props.compact) {
+      if (scroller.value?.clientWidth) setScale(scale, "fit-width");
+      return;
+    }
     if (typeof mode === "number") return scheduleRender();
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => setScale(scale, mode), 60);
@@ -431,11 +451,12 @@ watch(
   <div
     ref="scroller"
     class="relative h-full overflow-auto bg-pdf"
+    :class="{ 'fit-only': compact }"
     @scroll.passive="scheduleRender"
     @dblclick="onDblClick"
     @wheel="onWheel"
   >
-    <div ref="pagesHost" class="flex flex-col items-center gap-3 py-4" />
+    <div ref="pagesHost" class="flex flex-col items-center gap-3" :class="compact ? 'pb-16' : 'py-4'" />
     <div v-if="loading && !pageCount" class="absolute inset-0 flex items-center justify-center text-[13px] text-white/80">
       Loading PDF…
     </div>
@@ -446,6 +467,8 @@ watch(
 </template>
 
 <style scoped>
+.fit-only { overflow-x:hidden; touch-action:pan-y; }
+.fit-only :deep(.pdf-canvas) { width:100% !important; height:100% !important; }
 :deep(.pdf-page) {
   position: relative;
   flex-shrink: 0;

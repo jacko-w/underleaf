@@ -11,7 +11,7 @@ import RecompileButton from "./RecompileButton.vue";
 import ToolbarButton from "./ToolbarButton.vue";
 
 defineEmits<{ workspace: [] }>();
-const historyOpen = ref(false);
+const historyOpen = defineModel<boolean>("historyOpen", { required: true });
 let backupTimer: ReturnType<typeof setInterval>;
 async function backup() {
   try {

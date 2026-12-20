@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import { nativeGlassActive } from "../lib/nativeGlass";
 import { ENGINE_LABELS } from "../lib/ipc";
 import { EDITOR_THEMES } from "../lib/editor";
 import { FONT_FAMILIES, LINE_HEIGHTS, settings } from "../lib/settings";
@@ -64,7 +65,7 @@ async function copy(text: string) {
 </script>
 
 <template>
-  <Modal title="Settings" width="46rem" @close="state.ui.settingsOpen = false">
+  <Modal layer title="Settings" width="46rem" @close="state.ui.settingsOpen = false">
     <div class="flex min-h-[26rem]">
       <nav class="w-48 shrink-0 border-r border-surface-border p-2">
         <button
@@ -139,6 +140,9 @@ async function copy(text: string) {
         </template>
 
         <template v-else-if="state.ui.settingsTab === 'appearance'">
+          <SettingRow label="Liquid Glass" :hint="nativeGlassActive ? 'macOS Liquid Glass is active. WebKit softens text beneath panels.' : 'Requires Layers and macOS 26 or later. Uses opaque controls when unavailable.'">
+            <Toggle v-model="settings.liquidGlass" aria-label="Liquid Glass" />
+          </SettingRow>
           <SettingRow label="Overall theme">
             <select v-model="settings.overallTheme" class="select">
               <option value="dark">Dark</option>

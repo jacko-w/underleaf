@@ -13,7 +13,7 @@ import WordCountModal from "./components/WordCountModal.vue";
   <ProjectsView v-else />
   <!-- App-level so the menu bar can open them from the dashboard too. -->
   <SettingsModal v-if="state.ui.settingsOpen" />
-  <WordCountModal v-if="state.ui.wordCountOpen && state.info" />
+  <WordCountModal v-if="state.ui.wordCountOpen && state.info && (!state.ui.layers || state.ui.layout === 'pdf')" />
   <ConflictModal />
   <Toasts />
 </template>

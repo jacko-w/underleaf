@@ -211,6 +211,12 @@ await page.addInitScript(() => {
         listeners.push({ event: args.event, handler: args.handler });
         return next++;
       }
+      if (cmd === "layer_glass") {
+        window.__glassFrames = args.frames;
+        window.__glassDark = args.dark;
+        window.__clearFrame = args.clear;
+        return window.__nativeGlass && args.frames.length > 0;
+      }
       if (cmd === "cached_review") return window.__cached ?? null;
       if (cmd === "overleaf_review") {
         if (window.__offline) throw { kind: "timeout" };
@@ -261,9 +267,200 @@ await page.keyboard.press("Meta+ArrowUp");
 await page.keyboard.type("% Sample");
 await page.keyboard.press("Enter");
 await page.getByTitle("Layers", { exact: true }).click();
-await page.getByRole("button", { name: "Done", exact: true }).click();
+if (await page.getByRole("dialog").count()) throw new Error("opening Layers interrupted writing");
 const tool = name => page.locator(".point[title='" + name + "']");
+await menu("theme:dark");
+await page.waitForFunction(() => getComputedStyle(document.querySelector(".cm-editor")).backgroundColor === "rgb(23, 39, 33)");
+await tool("Files").click();
+const gutter = page.locator(".layered .cm-gutters-before");
+if (await gutter.evaluate(el => getComputedStyle(el).borderRightWidth) !== "0px") {
+  throw new Error("unexpected divider beside line numbers");
+}
+await shot("forest-files");
+await tool("Files").click();
+await page.locator("[data-layer=files]").waitFor({state:"detached"});
 const initial = await source.boundingBox();
+const plus = page.getByTitle("Add shortcut");
+await plus.click();
+await page.getByRole("menuitem", { name: "Word count" }).click();
+await tool("Word count").click();
+await page.locator("[data-layer=words]").getByText("Total Words:").waitFor();
+if (await page.getByRole("dialog").count()) throw new Error("word count opened a modal");
+await tool("Word count").click();
+await page.locator("[data-layer=words]").waitFor({state: "detached"});
+await tool("Word count").hover();
+await page.mouse.down();
+const bin = page.getByTitle("Remove shortcut");
+await bin.waitFor({ timeout: 2000 });
+const target = await bin.boundingBox();
+await page.mouse.move(target.x + 20, target.y + 20, { steps: 8 });
+await page.mouse.up();
+await tool("Word count").waitFor({ state: "detached", timeout: 2000 });
+if (await bin.count() || !(await plus.isVisible())) throw new Error("shortcut removal left stale controls");
+await menu("app.settings");
+await page.locator(".tool-layer[aria-modal=false]").waitFor({timeout: 2000});
+await page.getByRole("button", { name: "Appearance" }).click();
+const glass = page.getByRole("switch", { name: "Liquid Glass" });
+await glass.click();
+await page.waitForSelector(".desk:not(.glass)");
+if (JSON.parse(await page.evaluate(() => localStorage.getItem("underleaf:settings"))).liquidGlass !== false) {
+  throw new Error("glass preference was not saved");
+}
+// Simulate the native acknowledgement only. AppKit rendering needs a Mac.
+await page.evaluate(() => { window.__nativeGlass = true; });
+await glass.click();
+await page.waitForSelector(".native-glass");
+await page.keyboard.press("Escape");
+await page.emulateMedia({ reducedMotion: "reduce" });
+await tool("Files").click();
+const fileLayer = page.locator("[data-layer=files]");
+if (await fileLayer.locator(".contents").evaluate(el => getComputedStyle(el).opacity) !== "1") {
+  throw new Error("Reduce Motion should reveal the complete panel immediately");
+}
+async function checkGlassAlignment() {
+  await page.waitForFunction(() => {
+    const controls = document.querySelectorAll(".desk .point, .desk .corner button, .desk .layer:not([inert])");
+    return [...controls].every(el => {
+      const rect = el.getBoundingClientRect();
+      // The native origin is at the bottom, regardless of the window title bar.
+      const frames = el.closest(".corner") ? [window.__clearFrame].filter(Boolean) : window.__glassFrames;
+      return frames.some(([x, bottom, w, h]) =>
+        Math.abs(x - rect.left) < 1 && Math.abs(innerHeight - bottom - rect.bottom) < 1 &&
+        Math.abs(w - rect.width) < 1 && Math.abs(h - rect.height) < 1);
+    });
+  }, null, { timeout: 3000 });
+}
+await checkGlassAlignment();
+await page.waitForFunction(() => window.__glassDark === true);
+await page.emulateMedia({ colorScheme: "dark" });
+await menu("theme:system");
+await page.emulateMedia({ colorScheme: "light" });
+await page.waitForFunction(() => window.__glassDark === false &&
+  getComputedStyle(document.querySelector(".cm-editor")).backgroundColor === "rgb(255, 255, 255)");
+const themeSwitch = page.locator(".theme-switch");
+const themePosition = await themeSwitch.boundingBox();
+const rim = () => fileLayer.locator(".glass-frame").evaluate(el => getComputedStyle(el).boxShadow);
+const lightRim = await rim();
+await page.getByRole("button", { name: "Switch to dark mode" }).click();
+await page.waitForFunction(() => window.__glassDark === true);
+if (await rim() === lightRim || !lightRim.includes("9px")) throw new Error("glass rims should differ by theme");
+await page.getByRole("button", { name: "Switch to light mode" }).click();
+await page.waitForFunction(() => window.__glassDark === false);
+if (await rim() !== lightRim) throw new Error("light glow did not return");
+await page.emulateMedia({ colorScheme: null });
+if (!await fileLayer.evaluate(el => {
+  const panel = el.getBoundingClientRect();
+  const frame = window.__glassFrames.find(f => f[2] > 250);
+  const transparent = node => getComputedStyle(node).backgroundColor === "rgba(0, 0, 0, 0)";
+  return Math.abs(frame[0] - panel.x) < 1 && Math.abs(frame[2] - panel.width) < 1 &&
+    transparent(document.body) && transparent(document.querySelector(".native-glass")) &&
+    transparent(el.querySelector(".tree")) && !el.querySelector(".skin");
+})) throw new Error("web surfaces obscure native glass or misalign with Files");
+await tool("Files").click();
+await fileLayer.waitFor({ state: "detached" });
+await tool("Review").click();
+const clearPoint = await page.locator(".corner button").boundingBox();
+await tool("PDF").click();
+const afterPdf = await page.locator(".corner button").boundingBox();
+if (clearPoint.x !== afterPdf.x || clearPoint.y !== afterPdf.y) throw new Error("Clear desk moved on PDF open");
+await page.locator("[data-layer=review] .contents").waitFor();
+await page.locator("[data-layer=pdf] .contents").waitFor();
+const pdfBackgrounds = await page.locator("[data-layer=pdf] .bg-pdf").evaluateAll(
+  nodes => nodes.map(el => getComputedStyle(el).backgroundColor),
+);
+if (pdfBackgrounds.length !== 2 || pdfBackgrounds.some(color => color !== "rgba(0, 0, 0, 0)")) {
+  throw new Error("PDF backdrop obscures the glass");
+}
+await checkGlassAlignment();
+async function checkPdfCorners() {
+  await page.waitForFunction(() => {
+    const panel = document.querySelector("[data-layer=pdf]");
+    const page = panel.querySelector(".pdf-page");
+    const buttons = document.querySelector(".corner");
+    if (!page || !buttons) return false;
+    const outer = panel.getBoundingClientRect();
+    const inner = panel.querySelector(".bg-pdf.overflow-auto").getBoundingClientRect();
+    const dock = buttons.getBoundingClientRect();
+    const radius = parseFloat(getComputedStyle(page).borderBottomLeftRadius);
+    return Math.abs(inner.left - outer.left + radius - 24) < 1 &&
+      Math.abs(inner.top - outer.top + radius - 24) < 1 &&
+      Math.abs(outer.right - inner.right + radius - 24) < 1 &&
+      Math.abs(outer.bottom - inner.bottom + radius - 24) < 1 &&
+      Math.abs(page.getBoundingClientRect().left - inner.left) < 1 &&
+      Math.abs(innerHeight - dock.bottom - 34) < 1 && Math.abs(innerWidth - dock.right - 32) < 1 &&
+      Math.abs(page.getBoundingClientRect().width - inner.width) < 1;
+  }, null, { timeout: 3000 });
+}
+await checkPdfCorners();
+const proof = page.locator("[data-layer=pdf] .overflow-auto");
+if (!await proof.evaluate(el => {
+  const clear = document.querySelector(".corner button");
+  return window.__clearFrame && !el.closest(".layer").style.maskImage &&
+    getComputedStyle(clear).color === "rgba(0, 0, 0, 0)";
+})) throw new Error("the foreground control should leave the PDF intact");
+await proof.evaluate(el => { el.scrollTop = 96; });
+if (!await tool("PDF").evaluate(el => getComputedStyle(el, "::before").backgroundColor === "rgb(19, 134, 84)")) {
+  throw new Error("open PDF shortcut has no active fill");
+}
+await page.locator("[data-layer=pdf] .pdf-pane").hover();
+await page.getByTitle("Make room for PDF").click();
+await checkGlassAlignment();
+const afterPriority = await themeSwitch.boundingBox();
+if (themePosition.x !== afterPriority.x || themePosition.y !== afterPriority.y) {
+  throw new Error("theme switch moved on PDF priority");
+}
+await checkPdfCorners();
+await page.locator("[data-layer=pdf] .overflow-auto").evaluate(el => {
+  el.dispatchEvent(new WheelEvent("wheel", { deltaY: -800, ctrlKey: true, cancelable: true }));
+});
+await checkPdfCorners();
+await page.locator("[data-layer=pdf] .pdf-pane").hover();
+await page.getByTitle("Restore arrangement").click();
+await checkPdfCorners();
+if (!await proof.evaluate(el => Math.abs(el.scrollTop - 96) < 2 && el.scrollLeft === 0 && el.scrollWidth === el.clientWidth)) {
+  throw new Error("PDF lost the reading position or gained horizontal scroll");
+}
+await page.setViewportSize({ width: 1440, height: 720 });
+await checkGlassAlignment();
+await tool("PDF").click();
+await tool("Review").click();
+await page.setViewportSize({ width: 1440, height: 900 });
+await checkGlassAlignment();
+await tool("Files").click();
+await plus.click();
+await page.getByRole("menuitem", { name: "Word count" }).click();
+await tool("Word count").click();
+await checkGlassAlignment();
+await page.waitForFunction(() => {
+  const mask = document.querySelector(".manuscript").style.maskImage;
+  const frame = document.querySelector("[data-layer=words] .glass-frame");
+  return getComputedStyle(frame).backgroundImage === "none" &&
+    decodeURIComponent(mask).includes('fill-opacity=".66"') &&
+    getComputedStyle(frame).backdropFilter.includes("blur");
+}, null, { timeout: 3000 });
+await page.getByTitle("Clear desk", { exact: false }).click();
+await page.waitForFunction(() => !window.__clearFrame && !document.querySelector(".manuscript").style.maskImage);
+await plus.click();
+await page.getByRole("menuitemradio", { name: "Word count" }).click();
+await page.emulateMedia({ reducedMotion: "no-preference" });
+await tool("Files").click();
+await page.waitForFunction(() => document.querySelector("[data-layer=files] .contents")?.style.transform.startsWith("scale("));
+await tool("Files").evaluate(button => button.click());
+await fileLayer.waitFor({ state: "detached" });
+await page.evaluate(() => { window.__nativeGlass = false; });
+await tool("Files").evaluate(button => button.click());
+await page.waitForFunction(() => {
+  const contents = document.querySelector("[data-layer=files] .contents");
+  return contents && getComputedStyle(contents).clipPath !== "none";
+});
+await tool("Files").evaluate(button => button.click());
+await tool("Files").evaluate(button => button.click());
+await page.waitForFunction(() => document.querySelector("[data-layer=files] .contents")?.style.clipPath === "");
+if (!await fileLayer.locator(".material").evaluate(el => getComputedStyle(el).clipPath.startsWith("path("))) {
+  throw new Error("missing continuous panel outline");
+}
+await tool("Files").click();
+await fileLayer.waitFor({ state: "detached" });
 await tool("Review").click();
 const reviewLayer = page.locator("[data-layer=review]");
 await page.getByText("Could we define this term?").waitFor();
@@ -303,8 +500,10 @@ await page.locator(".formula").first().click();
 await page.locator(".formula").waitFor({ state: "hidden" });
 await page.locator(".manuscript-row").getByText("Code").click();
 if (await source.innerText() !== beforeVisual) throw new Error("switching view changed the source");
+await page.locator("[data-layer=pdf] .pdf-pane").hover();
 await page.getByTitle("PDF actions").click();
-await page.getByRole("menuitem", { name: "Fit to page" }).click();
+if (await page.getByRole("menuitem", { name: /Fit to|%/ }).count()) throw new Error("manual zoom in Layers");
+await page.keyboard.press("Escape");
 const both = await source.boundingBox();
 if (initial.width !== both.width || initial.x !== both.x) throw new Error("layers moved the manuscript");
 await page.getByTitle("Make room for PDF").click();
@@ -320,8 +519,9 @@ await page.getByTitle("Restore arrangement").click();
 await tool("PDF").click();
 await page.waitForSelector("[data-layer=files]");
 await page.getByTitle("Clear desk", { exact: false }).click();
-await page.waitForTimeout(400);
-if ((await source.boundingBox()).x !== initial.x) throw new Error("clear desk did not restore source");
+await page.waitForFunction(x => document.querySelector(".cm-content").getBoundingClientRect().x === x,
+  initial.x, { timeout: 2000 });
+await page.locator(".desk .point.joined").first().waitFor({ state: "detached", timeout: 2000 });
 await source.focus();
 await page.keyboard.press("Meta+z");
 if ((await source.innerText()).includes("% Sample")) await page.keyboard.press("Meta+z");
@@ -331,6 +531,12 @@ await menu("theme:light");
 await page.evaluate(() => { window.__twoThreads = true; });
 await tool("Review").click();
 await page.getByText("Could we define this term?").waitFor();
+for (const name of ["Reply", "Resolve"]) {
+  const action = page.getByRole("button", { name, exact: true });
+  if (await action.evaluate(el => getComputedStyle(el).color) !== "rgb(11, 80, 50)") {
+    throw new Error(name + " should use the darker green on glass");
+  }
+}
 await shot("layers-compact");
 await page.getByTitle("Next thread").click();
 await page.getByText("Check the greeting.").waitFor();
@@ -366,8 +572,15 @@ if (Math.abs(after.y - before.y - 100) > 1) throw new Error("group did not move:
 await tool("PDF").dragTo(tool("Files"));
 await page.waitForTimeout(400);
 if ((await tool("PDF").boundingBox()).x !== after.x) throw new Error("PDF did not change sides");
-await page.locator(".corner").getByTitle("Project toolbar").click();
-await page.getByTitle("Classic", { exact: true }).click();
+await page.getByTitle("Project menu").click();
+await page.getByRole("menuitem", { name: "Rename project" }).click();
+await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+await page.getByTitle("Project menu").click();
+await page.getByRole("menuitem", { name: "Version history" }).click();
+await page.getByRole("dialog").waitFor();
+await page.keyboard.press("Escape");
+await page.getByTitle("Project menu").click();
+await page.getByRole("menuitem", { name: "Classic layout" }).click();
 if (!await original.evaluate(el => el.isConnected)) throw new Error("replaced the editor on layout change");
 await page.waitForSelector(".pdf-page canvas");
 const activeLine = () => page.locator(".cm-activeLine").innerText();

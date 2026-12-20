@@ -76,7 +76,7 @@ export function workspace(width: number, height: number, prefs: Shortcuts, open:
 
   function column(side: Side) {
     const ids = columns[side];
-    const end = height - 100 - Math.max(0, ids.length - 1) * pitch;
+    const end = height - 100 - (side === "left" ? ids.length : Math.max(0, ids.length - 1)) * pitch;
     const y = Math.max(58, Math.min(end, (prefs.heights[side] ?? 0.23) * height));
     const x = side === "left" ? left - 34 : left + page + 34;
     const available = (side === "left" ? left : spare - left) - margin;
@@ -96,5 +96,5 @@ export function panelPosition(column: ReturnType<typeof workspace>["columns"][nu
   const x = column.x + (right ? 30 : -30 - width);
   const center = column.y + column.ids.indexOf(id) * pitch;
   const top = id === "pdf" ? 14 : Math.max(14, Math.min(center - 74, height - 440));
-  return { x, top, width, center, right, outside };
+  return { x, anchor: column.x, top, width, center, right, outside };
 }

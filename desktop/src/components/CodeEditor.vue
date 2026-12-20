@@ -103,7 +103,7 @@ const spellConf = new Compartment();
 
 function themeExt(): Extension {
   return editorTheme(
-    layered.value ? "manuscript" : effectiveEditorTheme(),
+    layered.value ? (isDarkUi() ? "forest" : "manuscript") : effectiveEditorTheme(),
     settings.fontSize + (formatted.value ? 4 : layered.value ? 2 : 0),
     formatted.value ? "Inter, -apple-system, sans-serif" : FONT_FAMILIES[settings.fontFamily].css,
     LINE_HEIGHTS[settings.lineHeight].value,
@@ -307,12 +307,13 @@ watch(() => settings.spellCheck, () => reconfigure(spellConf, spellExt));
   font-size: 13px;
 }
 .layered :deep(.comment-selection) {
-  background:white; color:#215640; padding:5px 12px; border-radius:14px;
+  background:var(--surface); color:var(--action-ink); padding:5px 12px; border-radius:14px;
   font:500 13px Inter, -apple-system, sans-serif; box-shadow:0 2px 9px #1c2e2426;
 }
 .layered :deep(.commented) { cursor:pointer; text-decoration:underline dotted #ab7925; text-underline-offset:4px; }
-.layered :deep(.commented:hover) { background:#ffedbe; }
+.layered :deep(.commented:hover) { background:var(--ol-yellow-light); }
 .layered :deep(.cm-content) { padding:16px 20px 30vh 0; }
+.layered :deep(.cm-gutters.cm-gutters-before) { border:none; padding-right:1px; }
 .layered :deep(.cm-lineNumbers .cm-gutterElement) { font-size:11px; padding-right:17px; }
 .formatted :deep(.cm-content) { padding-left:24px; letter-spacing:-.02em; }
 .formatted :deep(.cm-line span) { color:inherit; }

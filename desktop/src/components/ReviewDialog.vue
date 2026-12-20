@@ -45,7 +45,7 @@ async function submit() {
 </script>
 
 <template>
-  <Modal :title="label + ' on Overleaf'" @close="!sending && emit('close')">
+  <Modal layer :title="label + ' on Overleaf'" @close="!sending && emit('close')">
     <div class="space-y-3 px-5 py-4 text-[14px]">
       <blockquote class="max-h-36 overflow-auto border-l-2 border-accent pl-3 font-mono text-[13px] whitespace-pre-wrap [overflow-wrap:anywhere]">{{ quote }}</blockquote>
       <textarea

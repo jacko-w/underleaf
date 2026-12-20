@@ -4,26 +4,47 @@ import { defaults, loadShortcuts, moveTool, panelPosition, pitch, sides, toolIds
 import { readStored, writeStored } from "../lib/storage";
 import { editorBridge, state } from "../lib/store";
 import { insertTable } from "../lib/menu";
+import { mountGlass } from "../lib/nativeGlass";
+import { isDarkUi, settings } from "../lib/settings";
+import LayerShell from "./LayerShell.vue";
 import Icon from "./Icon.vue";
-import Modal from "./Modal.vue";
+import Dropdown from "./Dropdown.vue";
+import MenuItem from "./MenuItem.vue";
+import WordCount from "./WordCount.vue";
 import PdfPane from "./PdfPane.vue";
 import ReviewPanel from "./ReviewPanel.vue";
 import Sidebar from "./Sidebar.vue";
 
-const emit = defineEmits<{ position: [left: number, width: number]; toolbar: []; clear: [] }>();
+const emit = defineEmits<{ position: [left: number, width: number] }>();
+const transparency = matchMedia("(prefers-reduced-transparency: reduce)");
+const opaque = ref(transparency.matches);
+function updateTransparency() {
+  opaque.value = transparency.matches;
+}
+const nextTheme = computed(() => isDarkUi() ? "light" : "dark");
+const themeLabel = computed(() => `Switch to ${nextTheme.value} mode`);
+const deskElement = ref<HTMLElement>();
+const glass = computed(() => settings.liquidGlass && !opaque.value);
+watch([deskElement, glass], ([element, enabled], _, cleanup) => {
+  if (element && enabled) cleanup(mountGlass(element));
+}, { flush: "post" });
+
 const prefs = ref(loadShortcuts(readStored("layers")));
-const customise = ref(!readStored("layers"));
+const bin = ref<HTMLElement>();
+let hold: number | undefined;
 const size = ref({ width: window.innerWidth, height: window.innerHeight });
 const linked = computed(() => !!state.info?.overleafName);
 const ui = state.ui;
 const order = ref<Tool[]>([]);
 const previewLoaded = ref(false);
+const present = ref(new Set<Tool>());
 const history = ref<{ id: Tool; before: Tool[] }[]>([]);
 const priority = computed(() => history.value.at(-1)?.id);
 const desk = computed(() => workspace(size.value.width, size.value.height, prefs.value, order.value, linked.value, priority.value));
 watch(desk, ({ left, page }) => emit("position", left, page), { immediate: true });
 
 function setOpen(id: Tool, open: boolean) {
+  if (id === "words") ui.wordCountOpen = open;
   if (id === "files") ui.sidebarCollapsed = !open;
   if (id === "review") ui.showReview = open;
   if (id === "pdf") {
@@ -45,15 +66,15 @@ function close(id: Tool) {
 }
 
 function toggle(id: Tool) {
-  if (id === "words") ui.wordCountOpen = true;
-  else if (id === "table") insertTable();
+  if (id === "table") insertTable();
   else if (order.value.includes(id)) close(id);
   else setOpen(id, true);
 }
 
 // The native View menu and existing panels also drive these flags.
-watch(() => [!ui.sidebarCollapsed, ui.showReview && linked.value, ui.layout !== "editor"], flags => {
-  const active = (["files", "review", "pdf"] as Tool[]).filter((_, i) => flags[i]);
+watch(() => [!ui.sidebarCollapsed, ui.showReview && linked.value, ui.layout !== "editor", ui.wordCountOpen], flags => {
+  const active = (["files", "review", "pdf", "words"] as Tool[]).filter((_, i) => flags[i]);
+  for (const id of active) present.value.add(id);
   if (active.includes("pdf")) previewLoaded.value = true;
   const previous = order.value;
   order.value = [...previous.filter(id => active.includes(id)), ...active.filter(id => !previous.includes(id))];
@@ -78,7 +99,7 @@ function arrange(id: Tool) {
 }
 
 function clear() {
-  emit("clear");
+  window.dispatchEvent(new Event("clear-layers"));
   history.value = [];
   for (const id of order.value) setOpen(id, false);
   editorBridge.focus?.();
@@ -88,20 +109,31 @@ function save() {
   writeStored("layers", JSON.stringify(prefs.value));
 }
 
+function pinned(id: Tool) {
+  return sides.some(side => prefs.value[side].includes(id));
+}
+
 function choose(id: Tool, value: Side | "hidden") {
-  if (value === "hidden") close(id);
+  if (value === "hidden") {
+    close(id);
+    present.value.delete(id);
+  }
   prefs.value = moveTool(prefs.value, id, value);
+  save();
 }
 
 const drag = ref<{
   tool?: Tool; side: Side; startX: number; startY: number; x: number; y: number;
-  both: boolean; moving: boolean; initial: typeof prefs.value;
+  both: boolean; moving: boolean; held: boolean; removing: boolean; initial: typeof prefs.value;
 }>();
 function start(e: PointerEvent, side: Side, tool?: Tool) {
   if (e.button !== 0 || drag.value || !e.isPrimary) return;
   (e.currentTarget as HTMLElement).parentElement!.setPointerCapture(e.pointerId);
   drag.value = { tool, side, startX: e.clientX, startY: e.clientY, x: e.clientX, y: e.clientY,
-    both: e.shiftKey, moving: false, initial: prefs.value };
+    both: e.shiftKey, moving: false, held: false, removing: false, initial: prefs.value };
+  if (tool) hold = window.setTimeout(() => {
+    if (drag.value) drag.value.held = true;
+  }, 250);
 }
 
 function slide(side: Side, dy: number, both: boolean, initial = prefs.value) {
@@ -127,6 +159,12 @@ function move(e: PointerEvent) {
   d.x = e.clientX;
   d.y = e.clientY;
   if (!d.tool) return slide(d.side, dy, d.both, d.initial);
+  const rect = bin.value?.getBoundingClientRect();
+  d.removing = !!rect && d.x >= rect.left && d.x <= rect.right && d.y >= rect.top && d.y <= rect.bottom;
+  if (d.removing) {
+    prefs.value = d.initial;
+    return;
+  }
   const { left, page, columns } = desk.value;
   const col = columns[e.clientX < left + page / 2 ? 0 : 1];
   const row = Math.max(0, Math.round((e.clientY - col.y) / pitch));
@@ -137,17 +175,20 @@ function move(e: PointerEvent) {
 
 function finish(cancel = false) {
   const d = drag.value;
+  clearTimeout(hold);
   drag.value = undefined;
   if (!d) return;
   if (cancel) prefs.value = d.initial;
+  else if (d.tool && d.removing) choose(d.tool, "hidden");
   else if (d.moving) save();
-  else if (d.tool) toggle(d.tool);
+  else if (d.tool && !d.held) toggle(d.tool);
 }
 
 function key(e: KeyboardEvent) {
-  if (e.key !== "Escape" || e.defaultPrevented || document.querySelector('[role="dialog"], [role="menu"]')) return;
+  if (e.key !== "Escape" || e.defaultPrevented || document.querySelector('[aria-modal=true], [role="menu"]')) return;
   if (drag.value) return finish(true);
   if (e.shiftKey) return clear();
+  if (document.querySelector('[role="dialog"]')) return;
   const top = order.value.at(-1);
   if (top && !document.querySelector(".cm-tooltip-autocomplete, .cm-search")) close(top);
 }
@@ -155,23 +196,31 @@ function resize() {
   size.value = { width: window.innerWidth, height: window.innerHeight };
 }
 onMounted(() => {
+  transparency.addEventListener("change", updateTransparency);
   window.addEventListener("resize", resize);
   window.addEventListener("keydown", key);
 });
 onBeforeUnmount(() => {
+  clearTimeout(hold);
+  transparency.removeEventListener("change", updateTransparency);
   window.removeEventListener("resize", resize);
   window.removeEventListener("keydown", key);
 });
 
-// Keep a dismissed PDF mounted so returning to it preserves zoom and scroll.
+// Keep a dismissed PDF mounted so returning to it preserves the reading position.
 const panels = computed(() => desk.value.columns.flatMap(col => col.ids
-  .filter(id => order.value.includes(id) || (id === "pdf" && previewLoaded.value))
+  .filter(id => present.value.has(id) || (id === "pdf" && previewLoaded.value))
   .map(id => ({ id, ...panelPosition(col, id, size.value.height, id === priority.value) })),
 ));
+const addPoint = computed(() => {
+  const col = desk.value.columns[0];
+  return { x: col.x, y: col.y + col.ids.length * pitch };
+});
+const showBin = computed(() => drag.value?.tool && (drag.value.held || drag.value.moving));
 </script>
 
 <template>
-  <div class="desk" :class="{ moving: drag?.moving }"
+  <div ref="deskElement" class="desk" :class="{ moving: drag?.moving, glass }"
     @pointermove="move" @pointerup="$event.isPrimary && finish()" @pointercancel="finish(true)" @lostpointercapture="finish(true)">
     <template v-for="col in desk.columns" :key="col.side">
       <button v-if="col.ids.length" class="grip" :style="{ left: col.x+'px', top: col.y-36+'px' }"
@@ -180,7 +229,7 @@ const panels = computed(() => desk.value.columns.flatMap(col => col.ids
         @keydown.up.prevent="slide(col.side, -16, $event.shiftKey); save()"
         @keydown.down.prevent="slide(col.side, 16, $event.shiftKey); save()" />
       <button v-for="(id, i) in col.ids" :key="id" class="point"
-        :class="{ target: drag?.moving && drag.tool === id }"
+        :class="{ target: drag?.moving && drag.tool === id, joined: present.has(id) }"
         :style="{ left: col.x+'px', top: col.y+i*pitch+'px' }"
         :title="tools[id].label" :aria-label="tools[id].label" :aria-expanded="order.includes(id)"
         :disabled="id === 'table' && state.openKind !== 'text'"
@@ -192,95 +241,138 @@ const panels = computed(() => desk.value.columns.flatMap(col => col.ids
       <Icon :name="tools[drag.tool].icon" />
     </div>
 
-    <TransitionGroup name="grow">
-      <section v-for="p in panels"
-        :inert="!order.includes(p.id)" :key="p.id"
-        class="layer" :class="{ right: p.right, overlay: !p.outside }" :data-layer="p.id"
-        :style="{ left: p.x+'px', top: p.top+'px', width: p.width+'px', zIndex: 10 + order.indexOf(p.id),
-          '--join': p.center-p.top+'px', '--limit': size.height-p.top-66+'px' }">
-        <component :is="p.id === 'files' ? Sidebar : p.id === 'review' ? ReviewPanel : PdfPane"
-          compact :class="p.id === 'files' ? 'tree' : p.id === 'review' ? 'review' : 'preview'" @close="close(p.id)">
-          <button class="priority" :title="priority === p.id ? 'Restore arrangement' : 'Make room for '+tools[p.id].label"
-            :aria-pressed="priority === p.id" @click="arrange(p.id)">
-            <Icon :name="priority === p.id ? 'close_fullscreen' : 'open_in_full'" :size="16" />
-          </button>
-        </component>
-      </section>
-    </TransitionGroup>
-    <div class="corner">
-      <button v-if="order.length" title="Clear desk (⇧Esc)" @click="clear">Clear desk</button>
-      <button title="Customise shortcuts" @click="customise = true"><Icon name="tune" /></button>
-      <button title="Project toolbar" @click="emit('toolbar')"><Icon name="more_horiz" /></button>
-    </div>
-    <Modal v-if="customise" title="Layers" width="25rem" @close="customise = false; save()">
-      <div class="space-y-4 p-5">
-        <p>Open a tool without moving your writing. Choose <b>Make room</b> to place it alongside the source.</p>
-        <p>Drag circles to reorder or change sides. Drag the grip above them to move a group. Hold Shift to move both.</p>
-        <label v-for="id in toolIds.filter(t => linked || t !== 'review')" :key="id" class="flex items-center gap-2">
-          <Icon :name="tools[id].icon" /> {{ tools[id].label }}
-          <select class="ml-auto rounded bg-toolbar p-1" :value="sides.find(side => prefs[side].includes(id)) ?? 'hidden'"
-            @change="choose(id, ($event.target as HTMLSelectElement).value as Side | 'hidden')">
-            <option value="left">Left</option><option value="right">Right</option><option value="hidden">Hidden</option>
-          </select>
-        </label>
-        <p class="text-sm text-surface-muted">Use the three dots for project tools or to return to the classic layout.</p>
+    <LayerShell v-for="p in panels" :key="p.id" :panel="p" :height="size.height"
+      :open="order.includes(p.id)" :data-layer="p.id"
+      :style="{ zIndex: 10 + order.indexOf(p.id), visibility: present.has(p.id) ? 'visible' : 'hidden' }"
+      @folded="present.delete(p.id)">
+      <div v-if="p.id === 'words'" class="counts">
+        <header class="flex items-center justify-between px-5 pt-3 font-semibold">
+          Word count
+          <button title="Close word count" @click="close('words')"><Icon name="close" :size="16" /></button>
+        </header>
+        <WordCount />
       </div>
-      <template #footer>
-        <button class="mr-auto" @click="prefs = defaults()">Reset points</button>
-        <button class="rounded-full bg-accent px-4 py-1 text-white" @click="customise = false; save()">Done</button>
+      <component v-else :is="p.id === 'files' ? Sidebar : p.id === 'review' ? ReviewPanel : PdfPane"
+        compact :class="p.id === 'files' ? 'tree' : p.id === 'review' ? 'review' : 'preview'" @close="close(p.id)">
+        <button class="priority" :title="priority === p.id ? 'Restore arrangement' : 'Make room for '+tools[p.id].label"
+          :aria-pressed="priority === p.id" @click="arrange(p.id)">
+          <Icon :name="priority === p.id ? 'close_fullscreen' : 'open_in_full'" :size="16" />
+        </button>
+      </component>
+    </LayerShell>
+    <Dropdown class="add-point" :class="{ above: addPoint.y > size.height / 2 }"
+      :style="{ left: addPoint.x+'px', top: addPoint.y+'px' }" width="13rem">
+      <template #trigger="{ toggle: show, open }">
+        <button class="point" title="Add shortcut" aria-label="Add shortcut" :aria-expanded="open" @click="show">
+          <Icon name="add" />
+        </button>
       </template>
-    </Modal>
+      <MenuItem v-for="id in toolIds.filter(t => linked || t !== 'review')" :key="id"
+        :icon="tools[id].icon" :checked="pinned(id)"
+        @select="choose(id, pinned(id) ? 'hidden' : 'left')">
+        {{ tools[id].label }}
+      </MenuItem>
+      <div class="my-1 border-t border-surface-border" />
+      <MenuItem icon="restart_alt" @select="prefs = defaults(); save()">Reset points</MenuItem>
+    </Dropdown>
+    <button class="point theme-switch" :title="themeLabel" :aria-label="themeLabel"
+      @click="settings.overallTheme = nextTheme">
+      <Icon :name="nextTheme === 'light' ? 'light_mode' : 'dark_mode'" :size="19" />
+    </button>
+    <div class="corner">
+      <div v-if="drag?.tool" ref="bin" class="bin" :style="{ visibility: showBin ? 'visible' : 'hidden' }" :class="{ removing: drag?.removing }" title="Remove shortcut">
+        <Icon name="delete" />
+      </div>
+      <button v-if="!showBin && order.length" title="Clear desk (⇧Esc)" @click="clear">Clear desk</button>
+    </div>
   </div>
 </template>
 
 
 <style scoped>
 .desk { position:absolute; inset:0; pointer-events:none; color:var(--toolbar-fg); }
-.desk button, .layer { pointer-events:auto; }
+.desk button { pointer-events:auto; }
 .point, .grip {
-  position:absolute; z-index:30; transform:translate(-50%,-50%);
+  position:absolute; z-index:30; translate:-50% -50%;
   width:42px; display:grid; place-items:center; touch-action:none;
-  transition:left .28s ease, top .2s ease;
+  transition:left .28s ease, top .34s cubic-bezier(.2,1.55,.38,1), scale .26s cubic-bezier(.18,1.6,.34,1);
 }
 .point { height:42px; background:var(--toolbar); border-radius:50%; cursor:grab; }
-.point:hover, .point[aria-expanded=true] { color:var(--ol-green); }
+.point:not(.joined):hover { scale:1.07; }
+.point:not(.joined):active { scale:.88; }
+.point.joined { background:transparent; }
+@media (prefers-reduced-motion: no-preference) {
+  .point[aria-expanded=true] :deep(span) { animation:pop .44s ease-out; }
+  .point.joined[aria-expanded=false] :deep(span) { animation:returning .215s ease-in-out; }
+}
+@keyframes returning {
+  0%, 100% { scale:1; }
+  40% { scale:.88; }
+  78% { scale:1.12; }
+}
+@keyframes pop {
+  0% { scale:1; }
+  22% { scale:.82; }
+  56% { scale:1.13; }
+  100% { scale:1; }
+}
+.point:hover { color:var(--action-ink); }
+.point[aria-expanded=true] { color:white; }
+.point[aria-expanded=true]::before {
+  content:""; position:absolute; inset:4px; border-radius:50%; background:var(--ol-green); z-index:-1;
+}
 .grip { height:22px; cursor:ns-resize; }
-.grip:before { content:""; width:18px; height:4px; background:currentColor; opacity:.32; border-radius:9px; }
+.grip:before { content:""; width:18px; height:4px; background:currentColor; opacity:.75; border-radius:9px; }
 .grip:hover:before { opacity:1; }
 .target { outline:1px dashed currentColor; opacity:.45; }
 .ghost { z-index:50; transition:none; background:var(--ol-green); color:white; }
 .desk.moving * { transition:none; }
-.layer {
-  position:absolute; display:flex; flex-direction:column; padding:9px;
-  background:var(--toolbar); border-radius:22px; max-height:var(--limit);
-  min-height:calc(var(--join) + 32px);
-  transition:transform .26s cubic-bezier(.2,.78,.3,1.08), left .28s ease, top .22s ease, visibility .26s;
-  transform-origin:calc(100% + 30px) var(--join);
+/* Opaque neutral controls remain available if the native material is unavailable. */
+.point:not(.joined, .ghost), .corner button {
+  background:var(--toolbar);
+  box-shadow:inset 0 0 0 1px #81868d;
 }
-.layer.right { transform-origin:-30px var(--join); }
-.layer.overlay { filter:drop-shadow(0 5px 14px #0002); }
-.layer:before {
-  content:""; position:absolute; top:calc(var(--join) - 36px); right:-31px;
-  height:72px; width:32px;
-  background:radial-gradient(circle at top right,transparent 15px,var(--toolbar) 16px) top/100% 51% no-repeat,
-    radial-gradient(circle at bottom right,transparent 15px,var(--toolbar) 16px) bottom/100% 51% no-repeat;
+.native-glass .desk .point:not(.ghost) {
+  background:transparent;
+  box-shadow:var(--glass-rim);
 }
-.layer.right:before { right:auto; left:-31px; transform:scaleX(-1); }
-.layer[inert] { visibility:hidden; transform:scale(0); }
-.layer.grow-enter-from, .layer.grow-leave-to { transform:scale(0); }
-.layer.grow-leave-active { pointer-events:none; }
+.native-glass .desk .corner button { background:transparent; color:transparent; box-shadow:var(--glass-rim); }
+.native-glass .layer .tree, .native-glass .layer .review, .native-glass .layer .preview { background:transparent; }
+.tree :deep(.material-symbols-outlined) { color:inherit !important; }
 .priority { display:grid; place-items:center; width:28px; height:28px; border-radius:50%; }
-.priority:hover, .priority[aria-pressed=true] { background:white; }
-.layer .tree, .layer .review, .layer .preview { width:100%; height:auto; min-height:0; border:none; border-radius:14px; }
+.priority:hover { background:var(--sidebar-hover); }
+.priority[aria-pressed=true] { background:var(--sidebar-hover); }
+.layer .tree, .layer .review, .layer .preview { width:100%; height:auto; min-height:0; border:none; border-radius:15px; }
 .layer .tree, .layer .review { flex:1 1 auto; }
 .tree :deep(ul), .tree :deep(section), .tree :deep(.flex-1), .review :deep(.overflow-auto) { flex-basis:auto; }
 .tree :deep(section) { height:auto; border:none; }
 .tree :deep(.group) { height:35px; border-radius:10px; }
-.layer .preview { height:var(--limit); }
-.corner { position:absolute; bottom:14px; right:16px; display:flex; gap:7px; z-index:31; }
-.corner button { padding:0 12px; height:40px; color:var(--toolbar-fg); border-radius:24px; font-size:13px; }
+.layer .preview { height:100vh; }
+.point.theme-switch {
+  left:32px; bottom:34px; translate:none; width:40px; height:40px; cursor:pointer; z-index:31;
+}
+/* A left-hand PDF can put white paper directly behind the switch. */
+.native-glass .desk .point.theme-switch {
+  background:color-mix(in srgb, var(--surface) 70%, transparent);
+  backdrop-filter:blur(5px);
+}
+.corner { position:absolute; bottom:34px; right:32px; display:flex; gap:7px; z-index:31; }
+.corner button { padding:0 12px; height:40px; color:var(--toolbar-fg); border-radius:24px; font-size:13px;
+  box-shadow:0 2px 10px #10162226, 0 0 0 1px #10162218; }
+.add-point { position:absolute; z-index:40; }
+.add-point .point { cursor:pointer; }
+.add-point :deep([role=menu]) {
+  pointer-events:auto; left:30px; top:-24px; margin:0; border-radius:16px;
+}
+.add-point.above :deep([role=menu]) { top:auto; bottom:-24px; }
+.counts { overflow:auto; }
+.bin {
+  position:absolute; right:0; bottom:0; display:grid; place-items:center; width:56px; height:56px; border-radius:50%;
+  color:#923b35; background:#fff4f1; box-shadow:0 2px 14px #10162222;
+}
+.bin.removing { color:white; background:#a43e35; }
 .corner button:hover { background:var(--header-hover); }
 @media (prefers-reduced-motion: reduce) {
-  .desk .layer, .desk .point, .desk .grip, .layer.grow-enter-active, .layer.grow-leave-active { transition:none; }
+  .desk .layer, .desk .point, .desk .grip { transition:none; }
 }
 </style>

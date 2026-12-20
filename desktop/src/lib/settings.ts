@@ -1,5 +1,5 @@
 // Editor preferences (Overleaf's Settings modal), persisted per machine.
-import { reactive, watch } from "vue";
+import { reactive, ref, watch, watchEffect } from "vue";
 import { readStored, writeStored } from "./storage";
 
 export type OverallTheme = "dark" | "light" | "system";
@@ -11,6 +11,7 @@ export type LineHeight = "compact" | "normal" | "wide";
 export interface Settings {
   /** Schema version, used to migrate saved preferences. */
   version: number;
+  liquidGlass: boolean;
   overallTheme: OverallTheme;
   editorTheme: EditorThemeId | "auto";
   fontSize: number;
@@ -29,6 +30,7 @@ const SETTINGS_VERSION = 2;
 
 const DEFAULTS: Settings = {
   version: SETTINGS_VERSION,
+  liquidGlass: true,
   overallTheme: "dark",
   editorTheme: "auto",
   fontSize: 14,
@@ -91,9 +93,10 @@ watch(
 );
 
 const systemDark = window.matchMedia("(prefers-color-scheme: dark)");
+const systemDarkActive = ref(systemDark.matches);
 
 export function isDarkUi(): boolean {
-  return settings.overallTheme === "system" ? systemDark.matches : settings.overallTheme === "dark";
+  return settings.overallTheme === "system" ? systemDarkActive.value : settings.overallTheme === "dark";
 }
 
 export function effectiveEditorTheme(): EditorThemeId {
@@ -103,7 +106,6 @@ export function effectiveEditorTheme(): EditorThemeId {
 
 /** Keeps the `dark` class on <html> in sync with the overall theme. */
 export function applyUiTheme() {
-  const update = () => document.documentElement.classList.toggle("dark", isDarkUi());
-  watch(() => settings.overallTheme, update, { immediate: true });
-  systemDark.addEventListener("change", update);
+  systemDark.addEventListener("change", event => { systemDarkActive.value = event.matches; });
+  watchEffect(() => { document.documentElement.classList.toggle("dark", isDarkUi()); });
 }
