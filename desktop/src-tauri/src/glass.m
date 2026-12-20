@@ -1,0 +1,63 @@
+#import <Cocoa/Cocoa.h>
+#import <objc/runtime.h>
+
+// The transparent WKWebView remains frontmost for keyboard, pointer and accessibility.
+@interface UnderleafBackdrop : NSView
+@end
+
+@implementation UnderleafBackdrop
+- (BOOL)isFlipped { return YES; }
+- (NSView *)hitTest:(NSPoint)point { return nil; }
+- (void)drawRect:(NSRect)rect {
+    [NSColor.whiteColor setFill];
+    NSRectFill(rect);
+}
+@end
+
+static char backdropKey;
+
+bool underleaf_glass(void *view, double width, const double frames[][5], size_t count) {
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 260000
+    if (@available(macOS 26.0, *)) {
+        NSView *web = (__bridge NSView *)view;
+        if (!NSThread.isMainThread || !web.superview) return false;
+        UnderleafBackdrop *back = objc_getAssociatedObject(web, &backdropKey);
+        @try {
+            if (!count || NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency) {
+                [back removeFromSuperview];
+                objc_setAssociatedObject(web, &backdropKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                return false;
+            }
+            if (!back) {
+                back = [[UnderleafBackdrop alloc] initWithFrame:web.frame];
+                back.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+                back.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+                [web.superview addSubview:back positioned:NSWindowBelow relativeTo:web];
+                objc_setAssociatedObject(web, &backdropKey, back, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
+            back.frame = web.frame;
+            const CGFloat scale = NSWidth(back.bounds) / width;
+            while (back.subviews.count > count) [back.subviews.lastObject removeFromSuperview];
+            for (size_t i = 0; i < count; ++i) {
+                const double *r = frames[i];
+                NSRect rect = NSMakeRect(r[0]*scale, r[1]*scale, r[2]*scale, r[3]*scale);
+                NSGlassEffectView *glass;
+                if (i < back.subviews.count) {
+                    glass = (NSGlassEffectView *)back.subviews[i];
+                } else {
+                    glass = [[NSGlassEffectView alloc] initWithFrame:rect];
+                    glass.style = NSGlassEffectViewStyleRegular;
+                    [back addSubview:glass];
+                }
+                glass.frame = rect;
+                glass.cornerRadius = r[4]*scale;
+            }
+            return true;
+        } @catch (NSException *exception) {
+            [back removeFromSuperview];
+            objc_setAssociatedObject(web, &backdropKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+    }
+#endif
+    return false;
+}

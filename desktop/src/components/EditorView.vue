@@ -228,12 +228,13 @@ onBeforeUnmount(() => {
 @reference "../style.css";
 .light-layers {
   background:white; color:var(--surface-fg); color-scheme:light;
-  --toolbar:#f4f6f4; --sidebar:var(--toolbar); --pdf-bg:var(--toolbar);
-  --sidebar-selected:#b6d5c8; --sidebar-selected-fg:#103f31; --ol-green:#145238;
-  --surface-muted:#43584f; --sidebar-muted:#445b51;
-  --sidebar-fg:#192f28; --toolbar-fg:#1c382e; --sidebar-hover:#cce1d7;
+  --toolbar:#e6e8eb; --sidebar:var(--toolbar); --pdf-bg:#f2f3f5;
+  --sidebar-selected:#c9d2dc; --sidebar-selected-fg:#152334; --ol-green:#224f43;
+  --surface-muted:#454d58; --sidebar-muted:#454d58;
+  --sidebar-fg:#202630; --toolbar-fg:#202630; --sidebar-hover:#dce1e7;
   font-family:Inter, -apple-system, sans-serif;
 }
+.light-layers.native-glass { background:transparent; }
 .manuscript-row {
   position:absolute; top:24px; display:flex; align-items:center; gap:10px;
   padding:0 24px 0 46px; font-size:13px; color:var(--toolbar-fg); transition:left .28s ease;

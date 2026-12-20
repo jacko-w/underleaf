@@ -4,6 +4,7 @@ import { defaults, loadShortcuts, moveTool, panelPosition, pitch, sides, toolIds
 import { readStored, writeStored } from "../lib/storage";
 import { editorBridge, state } from "../lib/store";
 import { insertTable } from "../lib/menu";
+import { mountGlass } from "../lib/nativeGlass";
 import { settings } from "../lib/settings";
 import LayerShell from "./LayerShell.vue";
 import Icon from "./Icon.vue";
@@ -18,6 +19,12 @@ const opaque = ref(transparency.matches);
 function updateTransparency() {
   opaque.value = transparency.matches;
 }
+const deskElement = ref<HTMLElement>();
+const glass = computed(() => settings.liquidGlass && !opaque.value);
+watch([deskElement, glass], ([element, enabled], _, cleanup) => {
+  if (element && enabled) cleanup(mountGlass(element));
+}, { flush: "post" });
+
 const prefs = ref(loadShortcuts(readStored("layers")));
 const customise = ref(!readStored("layers"));
 const size = ref({ width: window.innerWidth, height: window.innerHeight });
@@ -184,7 +191,7 @@ const panels = computed(() => desk.value.columns.flatMap(col => col.ids
 </script>
 
 <template>
-  <div class="desk" :class="{ moving: drag?.moving, glass: settings.liquidGlass && !opaque }"
+  <div ref="deskElement" class="desk" :class="{ moving: drag?.moving, glass }"
     @pointermove="move" @pointerup="$event.isPrimary && finish()" @pointercancel="finish(true)" @lostpointercapture="finish(true)">
     <template v-for="col in desk.columns" :key="col.side">
       <button v-if="col.ids.length" class="grip" :style="{ left: col.x+'px', top: col.y-36+'px' }"
@@ -277,17 +284,17 @@ const panels = computed(() => desk.value.columns.flatMap(col => col.ids
 .target { outline:1px dashed currentColor; opacity:.45; }
 .ghost { z-index:50; transition:none; background:var(--ol-green); color:white; }
 .desk.moving * { transition:none; }
-@supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))) {
-  .glass .point:not(.joined, .ghost), .glass .corner button, .glass .grip:before {
-    background:linear-gradient(150deg, #effbf6f2, #b3d3c6e6 65%, #d3e9deed);
-    -webkit-backdrop-filter:blur(16px) saturate(155%);
-    backdrop-filter:blur(16px) saturate(155%);
-    box-shadow:0 3px 9px #173a2c20, 0 0 0 1px #597e70, inset 0 1px 2px white, inset 0 -1px 3px #45745d42;
-  }
-  .glass .grip:before { background:#365c4d; box-shadow:none; }
-  .glass .tree :deep(.material-symbols-outlined) { color:#345b4d !important; }
-  .glass .layer .tree, .glass .layer .review, .glass .layer .preview { background:transparent; }
+/* Opaque neutral controls remain available if the native material is unavailable. */
+.point:not(.joined, .ghost), .corner button {
+  background:#e6e8eb;
+  box-shadow:inset 0 0 0 1px #81868d;
 }
+.native-glass .desk .point:not(.ghost), .native-glass .desk .corner button {
+  background:transparent;
+  box-shadow:none;
+}
+.native-glass .layer .tree, .native-glass .layer .review, .native-glass .layer .preview { background:transparent; }
+.tree :deep(.material-symbols-outlined) { color:#3e4853 !important; }
 .priority { display:grid; place-items:center; width:28px; height:28px; border-radius:50%; }
 .priority:hover, .priority[aria-pressed=true] { background:white; }
 .layer .tree, .layer .review, .layer .preview { width:100%; height:auto; min-height:0; border:none; border-radius:14px; }

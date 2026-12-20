@@ -211,6 +211,10 @@ await page.addInitScript(() => {
         listeners.push({ event: args.event, handler: args.handler });
         return next++;
       }
+      if (cmd === "layer_glass") {
+        window.__glassFrames = args.frames;
+        return window.__nativeGlass && args.frames.length > 0;
+      }
       if (cmd === "cached_review") return window.__cached ?? null;
       if (cmd === "overleaf_review") {
         if (window.__offline) throw { kind: "timeout" };
@@ -272,7 +276,10 @@ await page.waitForSelector(".desk:not(.glass)");
 if (JSON.parse(await page.evaluate(() => localStorage.getItem("underleaf:settings"))).liquidGlass !== false) {
   throw new Error("glass preference was not saved");
 }
+// Simulate the native acknowledgement only. AppKit rendering needs a Mac.
+await page.evaluate(() => { window.__nativeGlass = true; });
 await glass.click();
+await page.waitForSelector(".native-glass");
 await page.keyboard.press("Escape");
 await page.emulateMedia({ reducedMotion: "reduce" });
 await tool("Files").click();
@@ -280,8 +287,18 @@ const fileLayer = page.locator("[data-layer=files]");
 if (await fileLayer.locator(".contents").evaluate(el => getComputedStyle(el).opacity) !== "1") {
   throw new Error("Reduce Motion should reveal the complete panel immediately");
 }
+await page.waitForFunction(() => window.__glassFrames.some(f => f[2] > 250));
+if (!await fileLayer.evaluate(el => {
+  const panel = el.getBoundingClientRect();
+  const frame = window.__glassFrames.find(f => f[2] > 250);
+  const transparent = node => getComputedStyle(node).backgroundColor === "rgba(0, 0, 0, 0)";
+  return Math.abs(frame[0] - panel.x) < 1 && Math.abs(frame[2] - panel.width) < 1 &&
+    transparent(document.body) && transparent(document.querySelector(".native-glass")) &&
+    transparent(el.querySelector(".tree")) && getComputedStyle(el.querySelector(".skin")).display === "none";
+})) throw new Error("web surfaces obscure native glass or misalign with Files");
 await tool("Files").click();
 await fileLayer.waitFor({ state: "detached" });
+await page.evaluate(() => { window.__nativeGlass = false; });
 await page.emulateMedia({ reducedMotion: "no-preference" });
 await tool("Files").evaluate(button => button.click());
 await page.waitForFunction(() => {

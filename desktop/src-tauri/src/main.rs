@@ -8,6 +8,7 @@
 //! picked up by the file watcher and pushed to the UI as events.
 
 mod backups;
+mod glass;
 mod menu;
 mod overleaf_bridge;
 mod projects;
@@ -673,6 +674,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            glass::layer_glass,
             backups::local_backups,
             backups::export_backup,
             backups::history::preview_version,

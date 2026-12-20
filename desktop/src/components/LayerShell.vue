@@ -82,7 +82,8 @@ onBeforeUnmount(() => {
   <section ref="shell" class="layer" :inert="!open" :class="{ overlay: !shape.outside }"
     :style="{ left: panel.anchor+'px', marginLeft: (shape.x - shape.anchor)+'px', top: shape.top+'px', width: shape.width+'px',
       maxHeight: height-shape.top-66+'px', minHeight: join+32+'px' }">
-    <div class="frost" :style="reveal" />
+    <div class="glass-frame" :style="{ transform: 'scale(' + progress + ')',
+      transformOrigin: (shape.right ? 'left ' : 'right ') + join + 'px' }" />
     <div class="skin" :class="{ mirror: !shape.right }">
       <svg class="shadow" width="100%" height="100%" aria-hidden="true">
         <path :d="outline" fill="#203b31" />
@@ -96,7 +97,7 @@ onBeforeUnmount(() => {
             <stop offset="1" stop-color="#849592" stop-opacity=".23" />
           </linearGradient>
         </defs>
-        <path :d="outline" fill="none" stroke="var(--glass-edge, transparent)" stroke-width="1.8" />
+        <path :d="outline" fill="none" stroke="#81868d" stroke-width="1.8" />
         <path :d="outline" fill="none" :stroke="'url(#'+rim+')'" stroke-width=".75" />
       </svg>
     </div>
@@ -120,25 +121,13 @@ onBeforeUnmount(() => {
 .skin svg { position:absolute; overflow:visible; }
 .material {
   position:absolute; inset:0;
-  background:var(--toolbar);
+  background:#e6e8eb;
 }
-.frost { position:absolute; inset:1px; border-radius:24px; pointer-events:none; }
+.glass-frame { position:absolute; inset:0; pointer-events:none; }
 .shadow { opacity:.105; filter:blur(8px); translate:0 4px; }
 .overlay .shadow { opacity:.18; filter:blur(13px); }
-@supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))) {
-  .glass .skin { --glass-edge:#597e70; }
-  .glass .material {
-    background:linear-gradient(145deg,#edf8f2f5, #c4dfd3db 54%, #b2d2c4db);
-  }
-  .glass .overlay .material {
-    background:linear-gradient(140deg,#edf8f2f5,#cce4d9ed 58%,#bcd9cce6);
-  }
-  .glass .overlay .frost { background:#f8fbf9de; }
-  .glass .frost {
-    -webkit-backdrop-filter:blur(23px) saturate(155%);
-    backdrop-filter:blur(23px) saturate(155%);
-  }
-}
+.native-glass .skin { display:none; }
+
 .contents { display:flex; flex-direction:column; min-height:0; flex:1 1 auto; position:relative; }
 @media (prefers-reduced-motion: reduce) { .layer { transition:none; } }
 </style>

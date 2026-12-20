@@ -3876,6 +3876,7 @@ name = "underleaf"
 version = "1.0.1"
 dependencies = [
  "anyhow",
+ "cc",
  "notify",
  "serde",
  "serde_json",

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import { nativeGlassActive } from "../lib/nativeGlass";
 import { ENGINE_LABELS } from "../lib/ipc";
 import { EDITOR_THEMES } from "../lib/editor";
 import { FONT_FAMILIES, LINE_HEIGHTS, settings } from "../lib/settings";
@@ -139,7 +140,7 @@ async function copy(text: string) {
         </template>
 
         <template v-else-if="state.ui.settingsTab === 'appearance'">
-          <SettingRow label="Liquid Glass" hint="Use translucent controls and panels in Layers.">
+          <SettingRow label="Liquid Glass" :hint="nativeGlassActive ? 'Native macOS Liquid Glass is active in Layers.' : 'Requires Layers and macOS 26 or later. Uses opaque controls when unavailable.'">
             <Toggle v-model="settings.liquidGlass" aria-label="Liquid Glass" />
           </SettingRow>
           <SettingRow label="Overall theme">
