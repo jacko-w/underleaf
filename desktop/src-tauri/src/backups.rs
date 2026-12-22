@@ -6,7 +6,9 @@ use crate::{err, AppState, CmdResult};
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -37,6 +39,7 @@ pub(crate) struct Version {
     before_restore: bool,
 }
 
+#[derive(Clone)]
 pub(crate) struct History {
     root: PathBuf,
     pub(crate) dir: PathBuf,
@@ -78,10 +81,15 @@ impl History {
         Ok(Self { root, dir })
     }
 
+    #[cfg(test)]
     pub(crate) fn cache(&self, review: &Review) -> Result<()> {
+        self.cache_bytes(&serde_json::to_vec_pretty(review)?)
+    }
+
+    pub(crate) fn cache_bytes(&self, bytes: &[u8]) -> Result<()> {
         let _lock = CACHE_WRITER.lock().unwrap();
         let temp = self.dir.join(".review.tmp");
-        fs::write(&temp, serde_json::to_vec_pretty(review)?)?;
+        fs::write(&temp, bytes)?;
         fs::rename(temp, self.dir.join("review.json"))?;
         Ok(())
     }
@@ -217,9 +225,22 @@ impl History {
     }
 }
 
+pub(super) struct TreeSnapshot {
+    pub(super) files: Vec<PathBuf>,
+    pub(super) hashes: HashMap<PathBuf, [u8; 32]>,
+    pub(super) digest: String,
+}
+
 fn contents(root: &Path) -> Result<(Vec<PathBuf>, String)> {
+    let snap = contents_with_hashes(root)?;
+    Ok((snap.files, snap.digest))
+}
+
+pub(super) fn contents_with_hashes(root: &Path) -> Result<TreeSnapshot> {
     let mut files = Vec::new();
+    let mut hashes = HashMap::new();
     let mut digest = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
     let entries = WalkDir::new(root)
         .min_depth(1)
         .sort_by_file_name()
@@ -250,10 +271,24 @@ fn contents(root: &Path) -> Result<(Vec<PathBuf>, String)> {
         let mut file = fs::File::open(entry.path())?;
         digest.update(serde_json::to_vec(path)?);
         digest.update(file.metadata()?.len().to_le_bytes());
-        std::io::copy(&mut file, &mut digest)?;
-        files.push(path.to_owned());
+        let mut per_file = Sha256::new();
+        loop {
+            let n = file.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            digest.update(&buf[..n]);
+            per_file.update(&buf[..n]);
+        }
+        let rel = path.to_owned();
+        hashes.insert(rel.clone(), per_file.finalize().into());
+        files.push(rel);
     }
-    Ok((files, format!("{:x}", digest.finalize())))
+    Ok(TreeSnapshot {
+        files,
+        hashes,
+        digest: format!("{:x}", digest.finalize()),
+    })
 }
 
 fn copy_project(root: &Path, dest: &Path, version: &Version) -> Result<()> {
@@ -281,17 +316,20 @@ fn copy_project(root: &Path, dest: &Path, version: &Version) -> Result<()> {
     Ok(())
 }
 
-fn current(app: &AppHandle, state: &AppState) -> CmdResult<History> {
-    let root = state.open_root().ok_or("No open project")?;
-    History::open(app, &root).map_err(err)
-}
-
 #[tauri::command]
 pub(crate) async fn cached_review(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> CmdResult<Option<Review>> {
-    current(&app, &state)?.review().map_err(err)
+    let root = state.open_root().ok_or("No open project")?;
+    tokio::task::spawn_blocking(move || {
+        History::open(&app, &root)
+            .map_err(err)?
+            .review()
+            .map_err(err)
+    })
+    .await
+    .map_err(err)?
 }
 
 #[tauri::command]
@@ -300,8 +338,9 @@ pub(crate) async fn local_backups(
     state: State<'_, AppState>,
     capture: bool,
 ) -> CmdResult<Vec<Version>> {
-    let history = current(&app, &state)?;
+    let root = state.open_root().ok_or("No open project")?;
     tokio::task::spawn_blocking(move || {
+        let history = History::open(&app, &root).map_err(err)?;
         if capture {
             history.capture(false).map_err(err)?;
         }
@@ -318,10 +357,15 @@ pub(crate) async fn export_backup(
     id: u64,
     parent: PathBuf,
 ) -> CmdResult<PathBuf> {
-    let history = current(&app, &state)?;
-    tokio::task::spawn_blocking(move || history.export(id, &parent).map_err(err))
-        .await
-        .map_err(err)?
+    let root = state.open_root().ok_or("No open project")?;
+    tokio::task::spawn_blocking(move || {
+        History::open(&app, &root)
+            .map_err(err)?
+            .export(id, &parent)
+            .map_err(err)
+    })
+    .await
+    .map_err(err)?
 }
 
 #[cfg(test)]

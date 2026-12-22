@@ -3,6 +3,8 @@
 //! Every path coming from an agent (MCP) or the desktop UI is relative to the project
 //! root and is rejected if it escapes it, through `..`, absolute paths or symlinks.
 
+use std::collections::HashMap;
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -158,6 +160,10 @@ impl Project {
     /// Writes a file atomically (temp file + rename), creating parent directories.
     pub async fn write(&self, rel: &str, contents: &[u8]) -> Result<()> {
         let path = self.resolve(rel)?;
+        self.write_resolved(&path, rel, contents).await
+    }
+
+    async fn write_resolved(&self, path: &Path, rel: &str, contents: &[u8]) -> Result<()> {
         if path == self.root {
             bail!("cannot write to the project root");
         }
@@ -175,7 +181,7 @@ impl Project {
         tokio::fs::write(&tmp, contents)
             .await
             .with_context(|| format!("cannot write {rel}"))?;
-        if let Err(e) = tokio::fs::rename(&tmp, &path).await {
+        if let Err(e) = tokio::fs::rename(&tmp, path).await {
             let _ = tokio::fs::remove_file(&tmp).await;
             return Err(e).with_context(|| format!("cannot write {rel}"));
         }
@@ -187,7 +193,7 @@ impl Project {
         if path.exists() {
             bail!("{rel} already exists");
         }
-        self.write(rel, b"").await
+        self.write_resolved(&path, rel, b"").await
     }
 
     pub async fn create_dir(&self, rel: &str) -> Result<()> {
@@ -247,10 +253,16 @@ impl Project {
     /// Recursively lists the project, folders first, then files, both alphabetically.
     /// `exclude` names root-level directories to hide (e.g. the build output dir).
     pub fn tree(&self, exclude: &[&str]) -> Result<Vec<FileNode>> {
-        self.walk(&self.root, exclude, 0)
+        self.walk(&self.root, "", exclude, 0)
     }
 
-    fn walk(&self, dir: &Path, exclude: &[&str], depth: usize) -> Result<Vec<FileNode>> {
+    fn walk(
+        &self,
+        dir: &Path,
+        rel_prefix: &str,
+        exclude: &[&str],
+        depth: usize,
+    ) -> Result<Vec<FileNode>> {
         if depth > 16 {
             return Ok(Vec::new());
         }
@@ -274,31 +286,32 @@ impl Project {
             if name == ".DS_Store" || name.ends_with(".texcraft-tmp") {
                 continue;
             }
-            if file_type.is_dir()
+            let is_dir = file_type.is_dir();
+            if is_dir
                 && (HIDDEN_DIRS.contains(&name.as_str())
                     || (depth == 0 && exclude.contains(&name.as_str())))
             {
                 continue;
             }
-            let path = entry.path();
+            let rel_path = if rel_prefix.is_empty() {
+                name.clone()
+            } else {
+                format!("{rel_prefix}/{name}")
+            };
             // Symlinks are listed but never followed, so the tree can't escape the root.
-            let is_dir = file_type.is_dir();
+            let children = if is_dir {
+                Some(self.walk(&entry.path(), &rel_path, exclude, depth + 1)?)
+            } else {
+                None
+            };
             nodes.push(FileNode {
                 name,
-                path: self.relative(&path),
+                path: rel_path,
                 is_dir,
-                children: if is_dir {
-                    Some(self.walk(&path, exclude, depth + 1)?)
-                } else {
-                    None
-                },
+                children,
             });
         }
-        nodes.sort_by(|a, b| {
-            b.is_dir
-                .cmp(&a.is_dir)
-                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-        });
+        nodes.sort_by_cached_key(|n| (!n.is_dir, n.name.to_lowercase()));
         Ok(nodes)
     }
 
@@ -315,9 +328,15 @@ impl Project {
 
     /// The main document: the one saved in the settings if it still exists, else the guess.
     pub fn main_document(&self) -> Option<String> {
-        self.load_settings()
-            .and_then(|s| s.main_document)
+        self.main_document_from(self.load_settings().as_ref())
+    }
+
+    /// Same as [`Self::main_document`], reusing already-loaded settings.
+    pub fn main_document_from(&self, settings: Option<&ProjectSettings>) -> Option<String> {
+        settings
+            .and_then(|s| s.main_document.as_deref())
             .filter(|m| self.resolve(m).map(|p| p.is_file()).unwrap_or(false))
+            .map(str::to_owned)
             .or_else(|| self.guess_main_document())
     }
 
@@ -334,16 +353,25 @@ impl Project {
         }
         let workdir = entry.parent().unwrap_or(&self.root);
         let entry_rel = self.relative(entry);
+        let mut cache: HashMap<String, String> = HashMap::new();
         for list in ["errors", "warnings"] {
             if let Some(Value::Array(items)) = value.get_mut(list) {
                 for item in items {
-                    let resolved = item
-                        .get("file")
-                        .and_then(Value::as_str)
-                        .and_then(|f| workdir.join(f).canonicalize().ok())
-                        .filter(|p| p.starts_with(&self.root))
-                        .map(|p| self.relative(&p))
-                        .unwrap_or_else(|| entry_rel.clone());
+                    let resolved = match item.get("file").and_then(Value::as_str) {
+                        Some(f) => cache
+                            .entry(f.to_string())
+                            .or_insert_with(|| {
+                                workdir
+                                    .join(f)
+                                    .canonicalize()
+                                    .ok()
+                                    .filter(|p| p.starts_with(&self.root))
+                                    .map(|p| self.relative(&p))
+                                    .unwrap_or_else(|| entry_rel.clone())
+                            })
+                            .clone(),
+                        None => entry_rel.clone(),
+                    };
                     item["file"] = Value::String(resolved);
                 }
             }
@@ -359,18 +387,26 @@ impl Project {
             .filter_map(|e| e.ok())
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .filter(|n| n.ends_with(".tex"))
-            .filter(|n| {
-                std::fs::read_to_string(self.root.join(n))
-                    .map(|s| s.contains("\\documentclass"))
-                    .unwrap_or(false)
-            })
             .collect();
         candidates.sort();
-        candidates
-            .iter()
-            .find(|n| n.as_str() == "main.tex")
-            .or_else(|| candidates.first())
-            .cloned()
+        // Check `main.tex` first so we stop after a single small prefix read in the common case.
+        if let Some(pos) = candidates.iter().position(|n| n == "main.tex") {
+            candidates.swap(0, pos);
+            candidates[1..].sort();
+        }
+        let mut buf = Vec::with_capacity(16 * 1024);
+        for name in candidates {
+            let Ok(file) = std::fs::File::open(self.root.join(&name)) else {
+                continue;
+            };
+            buf.clear();
+            if file.take(16 * 1024).read_to_end(&mut buf).is_ok()
+                && String::from_utf8_lossy(&buf).contains("\\documentclass")
+            {
+                return Some(name);
+            }
+        }
+        None
     }
 }
 

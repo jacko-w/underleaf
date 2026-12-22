@@ -5,12 +5,16 @@
 //! list of errors and warnings. For the classic LaTeX engines we also run the small
 //! latexmk-style loop (bibtex/biber + reruns) that tectonic performs on its own.
 
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
 use std::fmt;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 use std::str::FromStr;
-use std::sync::OnceLock;
-use std::time::{Duration, Instant};
+use std::sync::{OnceLock, RwLock};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
 use regex::Regex;
@@ -168,7 +172,7 @@ impl Default for CompileOptions {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DiagnosticKind {
     Error,
@@ -177,7 +181,7 @@ pub enum DiagnosticKind {
 }
 
 /// A single error or warning extracted from TeX output.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct TeXError {
     pub kind: DiagnosticKind,
     pub message: String,
@@ -250,7 +254,10 @@ pub async fn compile_with(
     if engine != TeXEngine::Tectonic {
         // `\include{chapters/intro}` writes `chapters/intro.aux` into the output dir,
         // which fails unless the folder structure already exists there.
-        mirror_dirs(&workdir, &output_dir, &output_dir, 0);
+        let src_dir = workdir.clone();
+        let dst_dir = output_dir.clone();
+        let _ =
+            tokio::task::spawn_blocking(move || mirror_dirs(&src_dir, &dst_dir, &dst_dir, 0)).await;
     }
 
     let binary = engine
@@ -275,6 +282,8 @@ pub async fn compile_with(
 
     // Rerun/bibliography whenever a PDF came out, even with non-fatal errors (e.g. a missing
     // image in "try compiling despite errors" mode), as latexmk does on Overleaf.
+    let log_file = output_dir.join(format!("{stem}.log"));
+    let mut cached_log: Option<String> = None;
     let produced = |out: &Output| out.status.success() || pdf_path.is_file();
     if engine != TeXEngine::Tectonic && produced(&output) {
         let mut passes = 0;
@@ -283,11 +292,17 @@ pub async fn compile_with(
             passes = 1;
             output = run_tool(&binary, &engine_args, &workdir, &[]).await?;
         }
-        let log_file = output_dir.join(format!("{stem}.log"));
-        while produced(&output) && passes < MAX_RERUNS && needs_rerun(&log_file).await {
+        while produced(&output) && passes < MAX_RERUNS {
+            let log = read_log(&log_file).await;
+            let rerun = log.as_deref().is_some_and(log_needs_rerun);
+            cached_log = log;
+            if !rerun {
+                break;
+            }
             passes += 1;
             tracing::debug!(passes, "rerunning for cross-references");
             output = run_tool(&binary, &engine_args, &workdir, &[]).await?;
+            cached_log = None;
         }
         if passes > 0 {
             stdout.push_str(&format!("\n[texcraft] {} extra LaTeX pass(es)\n", passes));
@@ -296,26 +311,25 @@ pub async fn compile_with(
         }
     }
 
-    let log_file = output_dir.join(format!("{stem}.log"));
     let log_path = log_file.is_file().then_some(log_file);
-    let log_text = match &log_path {
-        Some(p) => tokio::fs::read(p)
-            .await
-            .map(|b| String::from_utf8_lossy(&b).into_owned())
-            .unwrap_or_default(),
-        None => String::new(),
+    let log_text = match cached_log {
+        Some(text) => text,
+        None => match &log_path {
+            Some(p) => read_log(p).await.unwrap_or_default(),
+            None => String::new(),
+        },
     };
 
     // Prefer the .log file (most complete), fall back to the console streams.
-    let source = if log_text.is_empty() {
-        format!("{stdout}\n{stderr}")
+    let (mut errors, warnings) = if log_text.is_empty() {
+        parse_tex_log(&format!("{stdout}\n{stderr}"))
     } else {
-        log_text
+        let (mut errors, warnings) = parse_tex_log(&log_text);
+        if errors.is_empty() && (!output.status.success() || !stderr.trim().is_empty()) {
+            errors = parse_tex_log(&format!("{stdout}\n{stderr}")).0;
+        }
+        (errors, warnings)
     };
-    let (mut errors, warnings) = parse_tex_log(&source);
-    if errors.is_empty() {
-        errors = parse_tex_log(&format!("{stdout}\n{stderr}")).0;
-    }
 
     let pdf_exists = pdf_path.is_file();
     let success = output.status.success() && pdf_exists;
@@ -388,12 +402,17 @@ async fn run_tool(
         .with_context(|| format!("failed waiting for {name}"))
 }
 
-/// Runs biber or bibtex when the first pass asked for a bibliography.
-/// Returns the tool's console output, or `None` if no bibliography is needed.
+/// Runs biber or bibtex when bibliography inputs changed or `.bbl` is missing.
+/// Returns the tool's console output, or `None` if no bibliography run is needed.
 async fn run_bibliography(workdir: &Path, output_dir: &Path, stem: &str) -> Result<Option<String>> {
     let bcf = output_dir.join(format!("{stem}.bcf"));
     let aux = output_dir.join(format!("{stem}.aux"));
-    let (tool, args) = if bcf.is_file() {
+    let bbl = output_dir.join(format!("{stem}.bbl"));
+    let stamp_file = output_dir.join(format!("{stem}.texcraft-bib"));
+
+    let (tool, args, fingerprint) = if bcf.is_file() {
+        let bcf_bytes = tokio::fs::read(&bcf).await.unwrap_or_default();
+        let fp = bib_fingerprint(workdir, "biber", &bcf_bytes, None);
         (
             "biber",
             vec![
@@ -401,16 +420,26 @@ async fn run_bibliography(workdir: &Path, output_dir: &Path, stem: &str) -> Resu
                 workdir.to_string_lossy().into_owned(),
                 stem.to_string(),
             ],
+            fp,
         )
-    } else if tokio::fs::read_to_string(&aux)
-        .await
-        .map(|s| s.contains("\\bibdata"))
-        .unwrap_or(false)
-    {
-        ("bibtex", vec![stem.to_string()])
+    } else if let Ok(aux_text) = tokio::fs::read_to_string(&aux).await {
+        if !aux_text.contains("\\bibdata") {
+            return Ok(None);
+        }
+        let fp = bib_fingerprint(workdir, "bibtex", b"", Some(&aux_text));
+        ("bibtex", vec![stem.to_string()], fp)
     } else {
         return Ok(None);
     };
+
+    // Skip slow biber/bibtex + extra LaTeX pass when bibliography inputs are unchanged.
+    if bbl.is_file()
+        && tokio::fs::read_to_string(&stamp_file).await.ok().as_deref()
+            == Some(fingerprint.as_str())
+    {
+        return Ok(None);
+    }
+
     let Some(binary) = find_in_path(tool) else {
         tracing::warn!(tool, "bibliography requested but tool not installed");
         return Ok(None);
@@ -422,6 +451,9 @@ async fn run_bibliography(workdir: &Path, output_dir: &Path, stem: &str) -> Resu
         ("BSTINPUTS", format!("{}{sep}", workdir.display())),
     ];
     let out = run_tool(&binary, &args, output_dir, &env).await?;
+    if out.status.success() && bbl.is_file() {
+        let _ = tokio::fs::write(&stamp_file, &fingerprint).await;
+    }
     Ok(Some(format!(
         "\n[texcraft] {tool}\n{}{}",
         String::from_utf8_lossy(&out.stdout),
@@ -429,15 +461,82 @@ async fn run_bibliography(workdir: &Path, output_dir: &Path, stem: &str) -> Resu
     )))
 }
 
-async fn needs_rerun(log_file: &Path) -> bool {
-    let Ok(bytes) = tokio::fs::read(log_file).await else {
-        return false;
+/// Computes a fast fingerprint of bibliography directives and `.bib` file metadata so pure
+/// prose edits don't re-run `biber`/`bibtex` and a redundant LaTeX pass.
+fn bib_fingerprint(workdir: &Path, tool: &str, bcf_bytes: &[u8], aux_text: Option<&str>) -> String {
+    let mut h = DefaultHasher::new();
+    tool.hash(&mut h);
+    if !bcf_bytes.is_empty() {
+        bcf_bytes.hash(&mut h);
+    }
+    if let Some(aux) = aux_text {
+        for line in aux.lines() {
+            if line.starts_with("\\citation{")
+                || line.starts_with("\\abx@aux@cite")
+                || line.starts_with("\\bibdata{")
+                || line.starts_with("\\bibstyle{")
+            {
+                line.hash(&mut h);
+            }
+        }
+    }
+    // Hash mtime + size of `.bib` files in the project (including subfolders like `bib/`).
+    let mut bibs = Vec::new();
+    collect_bib_files(workdir, 0, &mut bibs);
+    bibs.sort();
+    for bib in bibs {
+        if let Ok(meta) = std::fs::metadata(&bib) {
+            bib.strip_prefix(workdir).unwrap_or(&bib).hash(&mut h);
+            meta.len().hash(&mut h);
+            if let Ok(modified) = meta.modified() {
+                if let Ok(dur) = modified.duration_since(UNIX_EPOCH) {
+                    dur.as_secs().hash(&mut h);
+                    dur.subsec_nanos().hash(&mut h);
+                }
+            }
+        }
+    }
+    format!("{:016x}", h.finish())
+}
+
+fn collect_bib_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+    if depth > 4 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
     };
-    let log = String::from_utf8_lossy(&bytes);
+    for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if name_str.starts_with('.') || matches!(name_str.as_ref(), "node_modules" | "target") {
+            continue;
+        }
+        let path = entry.path();
+        if ft.is_dir() {
+            collect_bib_files(&path, depth + 1, out);
+        } else if ft.is_file()
+            && path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("bib"))
+        {
+            out.push(path);
+        }
+    }
+}
+
+async fn read_log(log_file: &Path) -> Option<String> {
+    let bytes = tokio::fs::read(log_file).await.ok()?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+fn log_needs_rerun(log: &str) -> bool {
     log.contains("Rerun to get")
         || log.contains("Label(s) may have changed")
         || log.contains("Please rerun LaTeX")
-        || log.contains("Please (re)run Biber")
 }
 
 fn mirror_dirs(src: &Path, dst: &Path, skip: &Path, depth: usize) {
@@ -450,9 +549,11 @@ fn mirror_dirs(src: &Path, dst: &Path, skip: &Path, depth: usize) {
     for entry in entries.flatten() {
         let path = entry.path();
         let name = entry.file_name();
+        let name_str = name.to_string_lossy();
         if !entry.file_type().map(|t| t.is_dir()).unwrap_or(false)
             || path == skip
-            || name.to_string_lossy().starts_with('.')
+            || name_str.starts_with('.')
+            || matches!(name_str.as_ref(), "node_modules" | "target")
         {
             continue;
         }
@@ -516,8 +617,10 @@ pub fn parse_tex_log(text: &str) -> (Vec<TeXError>, Vec<TeXError>) {
     let lines = unwrap_log_lines(text);
     let mut errors: Vec<TeXError> = Vec::new();
     let mut warnings: Vec<TeXError> = Vec::new();
-    let push = |list: &mut Vec<TeXError>, d: TeXError| {
-        if !list.contains(&d) {
+    let mut seen_errors: HashSet<TeXError> = HashSet::new();
+    let mut seen_warnings: HashSet<TeXError> = HashSet::new();
+    let push = |list: &mut Vec<TeXError>, seen: &mut HashSet<TeXError>, d: TeXError| {
+        if seen.insert(d.clone()) {
             list.push(d);
         }
     };
@@ -527,7 +630,7 @@ pub fn parse_tex_log(text: &str) -> (Vec<TeXError>, Vec<TeXError>) {
             .iter()
             .skip(from + 1)
             .take(12)
-            .take_while(|l| !l.starts_with("! ") && !file_line.is_match(l))
+            .take_while(|l| !l.starts_with("! ") && (!l.contains(": ") || !file_line.is_match(l)))
             .find_map(|l| l_line.captures(l))
             .and_then(|c| c[1].parse().ok())
     };
@@ -552,17 +655,20 @@ pub fn parse_tex_log(text: &str) -> (Vec<TeXError>, Vec<TeXError>) {
     for (i, raw) in lines.iter().enumerate() {
         let line = raw.trim_end();
 
-        if let Some(c) = file_line.captures(line) {
-            push(
-                &mut errors,
-                TeXError {
-                    kind: DiagnosticKind::Error,
-                    message: with_continuation(i, &c[3]),
-                    file: Some(c[1].to_string()),
-                    line: c[2].parse().ok(),
-                },
-            );
-            continue;
+        if line.contains(": ") {
+            if let Some(c) = file_line.captures(line) {
+                push(
+                    &mut errors,
+                    &mut seen_errors,
+                    TeXError {
+                        kind: DiagnosticKind::Error,
+                        message: with_continuation(i, &c[3]),
+                        file: Some(c[1].to_string()),
+                        line: c[2].parse().ok(),
+                    },
+                );
+                continue;
+            }
         }
 
         if let Some(msg) = line
@@ -573,6 +679,7 @@ pub fn parse_tex_log(text: &str) -> (Vec<TeXError>, Vec<TeXError>) {
             if !msg.is_empty() {
                 push(
                     &mut errors,
+                    &mut seen_errors,
                     TeXError {
                         kind: DiagnosticKind::Error,
                         message: with_continuation(i, msg),
@@ -584,37 +691,43 @@ pub fn parse_tex_log(text: &str) -> (Vec<TeXError>, Vec<TeXError>) {
             continue;
         }
 
-        if let Some(c) = pkg_warning.captures(line) {
-            // Package warnings continue on lines prefixed with `(pkgname)`.
-            let mut message = c[2].trim().to_string();
-            let cont_prefix = format!("({})", &c[1]);
-            for next in lines.iter().skip(i + 1).take(8) {
-                match next.strip_prefix(&cont_prefix) {
-                    Some(rest) if !c[1].is_empty() => {
-                        message.push(' ');
-                        message.push_str(rest.trim());
+        if line.starts_with("LaTeX") || line.starts_with("Package") || line.starts_with("Class") {
+            if let Some(c) = pkg_warning.captures(line) {
+                // Package warnings continue on lines prefixed with `(pkgname)`.
+                let mut message = c[2].trim().to_string();
+                if !c[1].is_empty() {
+                    let cont_prefix = format!("({})", &c[1]);
+                    for next in lines.iter().skip(i + 1).take(8) {
+                        match next.strip_prefix(&cont_prefix) {
+                            Some(rest) => {
+                                message.push(' ');
+                                message.push_str(rest.trim());
+                            }
+                            None => break,
+                        }
                     }
-                    _ => break,
                 }
+                let line_no = input_line
+                    .captures(&message)
+                    .and_then(|c| c[1].parse().ok());
+                push(
+                    &mut warnings,
+                    &mut seen_warnings,
+                    TeXError {
+                        kind: DiagnosticKind::Warning,
+                        message,
+                        file: None,
+                        line: line_no,
+                    },
+                );
+                continue;
             }
-            let line_no = input_line
-                .captures(&message)
-                .and_then(|c| c[1].parse().ok());
-            push(
-                &mut warnings,
-                TeXError {
-                    kind: DiagnosticKind::Warning,
-                    message,
-                    file: None,
-                    line: line_no,
-                },
-            );
-            continue;
         }
 
         if line.starts_with("Overfull \\") || line.starts_with("Underfull \\") {
             push(
                 &mut warnings,
+                &mut seen_warnings,
                 TeXError {
                     kind: DiagnosticKind::BadBox,
                     message: line.to_string(),
@@ -628,18 +741,24 @@ pub fn parse_tex_log(text: &str) -> (Vec<TeXError>, Vec<TeXError>) {
 }
 
 /// Re-joins lines that TeX hard-wrapped at [`TEX_LOG_WRAP`] characters.
-fn unwrap_log_lines(text: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
+fn unwrap_log_lines(text: &str) -> Vec<Cow<'_, str>> {
+    let mut out: Vec<Cow<'_, str>> = Vec::new();
     let mut joining = false;
     for line in text.lines() {
         if joining {
             if let Some(last) = out.last_mut() {
-                last.push_str(line);
+                last.to_mut().push_str(line);
             }
         } else {
-            out.push(line.to_string());
+            out.push(Cow::Borrowed(line));
         }
-        joining = line.chars().count() == TEX_LOG_WRAP;
+        // Only count Unicode chars when byte length can possibly hold TEX_LOG_WRAP chars.
+        joining = line.len() >= TEX_LOG_WRAP
+            && (if line.is_ascii() {
+                line.len() == TEX_LOG_WRAP
+            } else {
+                line.chars().count() == TEX_LOG_WRAP
+            });
     }
     out
 }
@@ -653,16 +772,42 @@ pub fn detect_engines() -> Vec<(TeXEngine, PathBuf)> {
 }
 
 /// Finds an executable in `PATH` (with the `.exe` suffix on Windows).
+/// Positive hits are cached per `(PATH, binary)` so repeated compiles and engine checks
+/// avoid re-statting every directory in `PATH`.
 pub fn find_in_path(binary: &str) -> Option<PathBuf> {
+    static CACHE: OnceLock<RwLock<(OsString, HashMap<String, PathBuf>)>> = OnceLock::new();
     let path_var = std::env::var_os("PATH")?;
+    let cache = CACHE.get_or_init(|| RwLock::new((OsString::new(), HashMap::new())));
+
+    if let Ok(guard) = cache.read() {
+        if guard.0 == path_var {
+            if let Some(cached) = guard.1.get(binary) {
+                if is_executable(cached) {
+                    return Some(cached.clone());
+                }
+            }
+        }
+    }
+
     let file_name = if cfg!(windows) {
         format!("{binary}.exe")
     } else {
         binary.to_string()
     };
-    std::env::split_paths(&path_var)
+    let found = std::env::split_paths(&path_var)
         .map(|dir| dir.join(&file_name))
-        .find(|candidate| is_executable(candidate))
+        .find(|candidate| is_executable(candidate));
+
+    if let Some(ref resolved) = found {
+        if let Ok(mut guard) = cache.write() {
+            if guard.0 != path_var {
+                guard.0 = path_var;
+                guard.1.clear();
+            }
+            guard.1.insert(binary.to_string(), resolved.clone());
+        }
+    }
+    found
 }
 
 #[cfg(unix)]
@@ -773,8 +918,26 @@ Overfull \\hbox (12.0pt too wide) in paragraph at lines 30--32
     #[test]
     fn unwraps_hard_wrapped_lines() {
         let first = "x".repeat(TEX_LOG_WRAP);
-        let joined = unwrap_log_lines(&format!("{first}\nrest\nnext"));
+        let input = format!("{first}\nrest\nnext");
+        let joined = unwrap_log_lines(&input);
         assert_eq!(joined, vec![format!("{first}rest"), "next".to_string()]);
+    }
+
+    #[test]
+    fn bib_fingerprint_tracks_citations_and_ignores_unrelated_aux() {
+        let dir = std::env::temp_dir().join(format!("texcraft-bib-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("refs.bib"), "@book{a, title={A}}").unwrap();
+        let aux1 = "\\relax\n\\citation{a}\n\\bibdata{refs}\n\\newlabel{sec:1}{{1}{1}}\n";
+        let aux2 = "\\relax\n\\citation{a}\n\\bibdata{refs}\n\\newlabel{sec:1}{{1}{2}}\n";
+        let aux3 = "\\relax\n\\citation{a}\n\\citation{b}\n\\bibdata{refs}\n";
+        let fp1 = bib_fingerprint(&dir, "bibtex", b"", Some(aux1));
+        let fp2 = bib_fingerprint(&dir, "bibtex", b"", Some(aux2));
+        let fp3 = bib_fingerprint(&dir, "bibtex", b"", Some(aux3));
+        assert_eq!(fp1, fp2);
+        assert_ne!(fp1, fp3);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

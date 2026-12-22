@@ -85,10 +85,17 @@ export function parseOutline(text: string): OutlineItem[] {
   return roots;
 }
 
+const LABEL_RE = /\\label\{([^}]+)\}/g;
+const BIB_ENTRY_RE = /@(\w+)\s*\{\s*([^,\s]+)\s*,([\s\S]*?)(?=\n\s*@|$)/g;
+const BIB_TITLE_RE = /title\s*=\s*[{"]([^}"]*)/i;
+const INCLUDE_RE = /\\(?:input|include|subfile)\{([^}]+)\}/g;
+const TITLE_LABEL_RE = /\\(label|index)\{[^}]*\}/g;
+const TITLE_CMD_RE = /\\[a-zA-Z]+\*?\s*/g;
+
 function cleanTitle(title: string): string {
   return title
-    .replace(/\\(label|index)\{[^}]*\}/g, "")
-    .replace(/\\[a-zA-Z]+\*?\s*/g, "")
+    .replace(TITLE_LABEL_RE, "")
+    .replace(TITLE_CMD_RE, "")
     .replace(/[{}]/g, "")
     .replace(/\s+/g, " ")
     .trim() || "(untitled)";
@@ -98,7 +105,11 @@ function cleanTitle(title: string): string {
 export function extractLabels(text: string): string[] {
   const out: string[] = [];
   for (const line of text.split("\n")) {
-    for (const m of stripComment(line).matchAll(/\\label\{([^}]+)\}/g)) out.push(m[1].trim());
+    const clean = stripComment(line);
+    if (!clean.includes("\\label{")) continue;
+    LABEL_RE.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = LABEL_RE.exec(clean))) out.push(m[1].trim());
   }
   return out;
 }
@@ -106,12 +117,12 @@ export function extractLabels(text: string): string[] {
 /** Citation keys from a .bib file. */
 export function extractBibKeys(text: string): { key: string; info: string }[] {
   const out: { key: string; info: string }[] = [];
-  const re = /@(\w+)\s*\{\s*([^,\s]+)\s*,([\s\S]*?)(?=\n\s*@|$)/g;
+  BIB_ENTRY_RE.lastIndex = 0;
   let m: RegExpExecArray | null;
-  while ((m = re.exec(text))) {
+  while ((m = BIB_ENTRY_RE.exec(text))) {
     const type = m[1].toLowerCase();
     if (type === "comment" || type === "string" || type === "preamble") continue;
-    const title = /title\s*=\s*[{"]([^}"]*)/i.exec(m[3])?.[1] ?? "";
+    const title = BIB_TITLE_RE.exec(m[3])?.[1] ?? "";
     out.push({ key: m[2], info: title });
   }
   return out;
@@ -121,7 +132,11 @@ export function extractBibKeys(text: string): { key: string; info: string }[] {
 export function extractIncludes(text: string, fromDir: string): string[] {
   const out: string[] = [];
   for (const line of text.split("\n")) {
-    for (const m of stripComment(line).matchAll(/\\(?:input|include|subfile)\{([^}]+)\}/g)) {
+    const clean = stripComment(line);
+    if (!clean.includes("\\")) continue;
+    INCLUDE_RE.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = INCLUDE_RE.exec(clean))) {
       let p = m[1].trim();
       if (!p.endsWith(".tex")) p += ".tex";
       out.push(joinPath(fromDir, p));
@@ -158,7 +173,102 @@ export interface WordCount {
   files: number;
 }
 
-const NON_TEXT_ENVS = ["equation", "equation*", "align", "align*", "gather", "gather*", "multline", "multline*", "displaymath", "eqnarray", "eqnarray*", "figure", "figure*", "table", "table*", "tikzpicture", "verbatim", "lstlisting", "minted"];
+const NON_TEXT_ENVS = [
+  "equation", "equation*", "align", "align*", "gather", "gather*", "multline", "multline*",
+  "displaymath", "eqnarray", "eqnarray*", "figure", "figure*", "table", "table*",
+  "tikzpicture", "verbatim", "lstlisting", "minted",
+];
+const MATH_ENV_RE = /equation|align|gather|multline|displaymath|eqnarray/;
+const NON_TEXT_ENV_RULES = NON_TEXT_ENVS.map((env) => {
+  const escaped = env.replace("*", "\\*");
+  return {
+    isMath: MATH_ENV_RE.test(env),
+    re: new RegExp(`\\\\begin\\{${escaped}\\}[\\s\\S]*?\\\\end\\{${escaped}\\}`, "g"),
+  };
+});
+const CAPTION_RE = /\\caption\{([^}]*)\}/g;
+const DISPLAY_MATH_RE = /\\\[[\s\S]*?\\\]|\$\$[\s\S]*?\$\$/g;
+const INLINE_MATH_RE = /\\\([\s\S]*?\\\)|\$[^$]+\$/g;
+const HEADER_RE = /\\(?:part|chapter|section|subsection|subsubsection|paragraph|subparagraph)\*?\s*(?:\[[^\]]*\])?\s*\{([^}]*)\}/g;
+const NON_PROSE_CMD_RE = /\\(?:label|ref|eqref|autoref|cref|Cref|cite\w*|includegraphics|input|include|bibliography\w*|usepackage|documentclass|begin|end|url|vspace|hspace|pageref)\*?(?:\[[^\]]*\])*\{[^}]*\}/g;
+const CMD_NAME_RE = /\\[a-zA-Z@]+\*?/g;
+const PUNCT_RE = /[{}[\]&~\\]/g;
+const WORD_RE = /[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu;
+
+interface FileWordStats {
+  text: string;
+  inBody: boolean;
+  words: number;
+  headers: number;
+  mathInline: number;
+  mathDisplay: number;
+  includes: string[];
+}
+
+const wordCountCache = new Map<string, FileWordStats>();
+
+function countSingleFile(path: string, raw: string, inBody: boolean): FileWordStats {
+  const key = `${inBody ? "1" : "0"}:${path}`;
+  const cached = wordCountCache.get(key);
+  if (cached && cached.text === raw) return cached;
+
+  let src = raw.split("\n").map(stripComment).join("\n");
+  const begin = src.indexOf("\\begin{document}");
+  if (!inBody) {
+    if (begin < 0) {
+      const empty: FileWordStats = { text: raw, inBody, words: 0, headers: 0, mathInline: 0, mathDisplay: 0, includes: [] };
+      wordCountCache.set(key, empty);
+      return empty;
+    }
+    src = src.slice(begin + "\\begin{document}".length);
+  }
+  const end = src.indexOf("\\end{document}");
+  if (end >= 0) src = src.slice(0, end);
+
+  const includes = extractIncludes(src, dirname(path));
+  let headers = 0;
+  let mathInline = 0;
+  let mathDisplay = 0;
+
+  if (src.includes("\\begin{")) {
+    for (const rule of NON_TEXT_ENV_RULES) {
+      src = src.replace(rule.re, (block) => {
+        if (rule.isMath) mathDisplay++;
+        // Captions still count as text.
+        if (!block.includes("\\caption{")) return " ";
+        const captions: string[] = [];
+        CAPTION_RE.lastIndex = 0;
+        let m: RegExpExecArray | null;
+        while ((m = CAPTION_RE.exec(block))) captions.push(m[1]);
+        return ` ${captions.join(" ")} `;
+      });
+    }
+  }
+  src = src.replace(DISPLAY_MATH_RE, () => {
+    mathDisplay++;
+    return " ";
+  });
+  src = src.replace(INLINE_MATH_RE, () => {
+    mathInline++;
+    return " ";
+  });
+  src = src.replace(HEADER_RE, (_m, title: string) => {
+    headers++;
+    return ` ${title} `;
+  });
+  // Drop commands whose arguments are not prose, then remaining command names.
+  src = src
+    .replace(NON_PROSE_CMD_RE, " ")
+    .replace(CMD_NAME_RE, " ")
+    .replace(PUNCT_RE, " ");
+  const words = src.match(WORD_RE)?.length ?? 0;
+
+  // Keep cache bounded across project switches.
+  if (wordCountCache.size > 200) wordCountCache.clear();
+  const stats: FileWordStats = { text: raw, inBody, words, headers, mathInline, mathDisplay, includes };
+  wordCountCache.set(key, stats);
+  return stats;
+}
 
 /** texcount-style word count over the main document and everything it includes. */
 export function countWords(main: string, texts: Record<string, string>): WordCount {
@@ -166,49 +276,16 @@ export function countWords(main: string, texts: Record<string, string>): WordCou
   const visited = new Set<string>();
 
   const visit = (path: string, inBody: boolean) => {
-    if (visited.has(path) || texts[path] === undefined) return;
+    const raw = texts[path];
+    if (visited.has(path) || raw === undefined) return;
     visited.add(path);
     result.files++;
-    let src = texts[path].split("\n").map(stripComment).join("\n");
-    const begin = src.indexOf("\\begin{document}");
-    if (!inBody) {
-      if (begin < 0) return;
-      src = src.slice(begin + "\\begin{document}".length);
-    }
-    const end = src.indexOf("\\end{document}");
-    if (end >= 0) src = src.slice(0, end);
-
-    for (const inc of extractIncludes(src, dirname(path))) visit(inc, true);
-
-    for (const env of NON_TEXT_ENVS) {
-      const escaped = env.replace("*", "\\*");
-      const re = new RegExp(`\\\\begin\\{${escaped}\\}[\\s\\S]*?\\\\end\\{${escaped}\\}`, "g");
-      src = src.replace(re, (block) => {
-        if (/equation|align|gather|multline|displaymath|eqnarray/.test(env)) result.mathDisplay++;
-        // Captions still count as text.
-        const captions = [...block.matchAll(/\\caption\{([^}]*)\}/g)].map((m) => m[1]).join(" ");
-        return ` ${captions} `;
-      });
-    }
-    src = src.replace(/\\\[[\s\S]*?\\\]|\$\$[\s\S]*?\$\$/g, () => {
-      result.mathDisplay++;
-      return " ";
-    });
-    src = src.replace(/\\\([\s\S]*?\\\)|\$[^$]+\$/g, () => {
-      result.mathInline++;
-      return " ";
-    });
-    src = src.replace(/\\(?:part|chapter|section|subsection|subsubsection|paragraph|subparagraph)\*?\s*(?:\[[^\]]*\])?\s*\{([^}]*)\}/g, (_m, title: string) => {
-      result.headers++;
-      return ` ${title} `;
-    });
-    // Drop commands whose arguments are not prose, then remaining command names.
-    src = src
-      .replace(/\\(?:label|ref|eqref|autoref|cref|Cref|cite\w*|includegraphics|input|include|bibliography\w*|usepackage|documentclass|begin|end|url|vspace|hspace|pageref)\*?(?:\[[^\]]*\])*\{[^}]*\}/g, " ")
-      .replace(/\\[a-zA-Z@]+\*?/g, " ")
-      .replace(/[{}[\]&~\\]/g, " ");
-    const words = src.match(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu);
-    result.words += words?.length ?? 0;
+    const stats = countSingleFile(path, raw, inBody);
+    for (const inc of stats.includes) visit(inc, true);
+    result.words += stats.words;
+    result.headers += stats.headers;
+    result.mathInline += stats.mathInline;
+    result.mathDisplay += stats.mathDisplay;
   };
 
   visit(main, false);

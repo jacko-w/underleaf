@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { countWords } from "../lib/latex";
 import { state } from "../lib/store";
+import { useWordCount } from "../lib/wordCount";
 
-const count = computed(() => (state.mainDocument ? countWords(state.mainDocument, state.texts) : null));
+const count = useWordCount();
+
 const rows = computed(() =>
   count.value
     ? [

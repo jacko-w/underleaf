@@ -55,8 +55,6 @@ const PROJECT_ITEMS: &[&str] = &[
     "view.font_reset",
     "build.compile",
     "build.compile_scratch",
-    "build.sync_to_pdf",
-    "build.sync_to_code",
     "build.word_count",
     "build.set_main",
     "build.clear_cache",
@@ -73,6 +71,7 @@ const PDF_ITEMS: &[&str] = &[
 pub struct MenuHandles {
     items: HashMap<String, MenuItem<Wry>>,
     checks: HashMap<String, CheckMenuItem<Wry>>,
+    last_sync: Option<MenuSync>,
 }
 
 pub type MenuState = Mutex<MenuHandles>;
@@ -326,7 +325,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct MenuSync {
     project_open: bool,
@@ -346,57 +345,119 @@ pub struct MenuSync {
 
 #[tauri::command]
 pub fn update_menu_state(menu: tauri::State<'_, MenuState>, sync: MenuSync) -> CmdResult<()> {
-    let handles = menu.lock().map_err(err)?;
-    let set_check = |id: &str, checked: bool| {
-        if let Some(c) = handles.checks.get(id) {
+    let mut handles = menu.lock().map_err(err)?;
+    if handles.last_sync.as_ref() == Some(&sync) {
+        return Ok(());
+    }
+    let prev = handles.last_sync.as_ref();
+    let set_check = |checks: &HashMap<String, CheckMenuItem<Wry>>, id: &str, checked: bool| {
+        if let Some(c) = checks.get(id) {
             let _ = c.set_checked(checked);
         }
     };
-    let set_enabled_check = |id: &str, enabled: bool| {
-        if let Some(c) = handles.checks.get(id) {
-            let _ = c.set_enabled(enabled);
-        }
-    };
+    let set_enabled_check =
+        |checks: &HashMap<String, CheckMenuItem<Wry>>, id: &str, enabled: bool| {
+            if let Some(c) = checks.get(id) {
+                let _ = c.set_enabled(enabled);
+            }
+        };
 
-    if let Some(item) = handles.items.get("file.sync") {
-        let _ = item.set_enabled(sync.linked);
-    }
-    for id in PROJECT_ITEMS {
-        if let Some(i) = handles.items.get(*id) {
-            let _ = i.set_enabled(sync.project_open && (!PDF_ITEMS.contains(id) || sync.has_pdf));
+    if prev.is_none_or(|p| p.linked != sync.linked) {
+        if let Some(item) = handles.items.get("file.sync") {
+            let _ = item.set_enabled(sync.linked);
         }
     }
-    for id in PDF_ITEMS {
-        if let Some(i) = handles.items.get(*id) {
-            let _ = i.set_enabled(sync.project_open && sync.has_pdf);
+    if prev.is_none_or(|p| p.project_open != sync.project_open) {
+        for id in PROJECT_ITEMS {
+            if let Some(i) = handles.items.get(*id) {
+                let _ = i.set_enabled(sync.project_open);
+            }
+        }
+    }
+    let pdf_enabled = sync.project_open && sync.has_pdf;
+    if prev.is_none_or(|p| (p.project_open && p.has_pdf) != pdf_enabled) {
+        for id in PDF_ITEMS {
+            if let Some(i) = handles.items.get(*id) {
+                let _ = i.set_enabled(pdf_enabled);
+            }
         }
     }
 
-    for (engine, _) in ENGINES {
-        let id = format!("engine:{engine}");
-        set_check(&id, sync.engine == engine);
-        set_enabled_check(
-            &id,
-            sync.project_open && sync.installed_engines.iter().any(|e| e == engine),
-        );
+    if prev.is_none_or(|p| {
+        p.project_open != sync.project_open
+            || p.engine != sync.engine
+            || p.installed_engines != sync.installed_engines
+    }) {
+        for (engine, _) in ENGINES {
+            let id = format!("engine:{engine}");
+            set_check(&handles.checks, &id, sync.engine == engine);
+            set_enabled_check(
+                &handles.checks,
+                &id,
+                sync.project_open && sync.installed_engines.iter().any(|e| e == engine),
+            );
+        }
     }
-    for (id, value) in [
-        ("build.auto_compile", sync.auto_compile),
-        ("build.draft", sync.draft),
-        ("build.stop_on_error", sync.stop_on_first_error),
-        ("view.file_tree", sync.show_file_tree),
-        ("view.outline", sync.show_outline),
-        ("view.logs", sync.show_logs),
+    for (id, value, changed) in [
+        (
+            "build.auto_compile",
+            sync.auto_compile,
+            prev.is_none_or(|p| {
+                p.project_open != sync.project_open || p.auto_compile != sync.auto_compile
+            }),
+        ),
+        (
+            "build.draft",
+            sync.draft,
+            prev.is_none_or(|p| p.project_open != sync.project_open || p.draft != sync.draft),
+        ),
+        (
+            "build.stop_on_error",
+            sync.stop_on_first_error,
+            prev.is_none_or(|p| {
+                p.project_open != sync.project_open
+                    || p.stop_on_first_error != sync.stop_on_first_error
+            }),
+        ),
+        (
+            "view.file_tree",
+            sync.show_file_tree,
+            prev.is_none_or(|p| {
+                p.project_open != sync.project_open || p.show_file_tree != sync.show_file_tree
+            }),
+        ),
+        (
+            "view.outline",
+            sync.show_outline,
+            prev.is_none_or(|p| {
+                p.project_open != sync.project_open || p.show_outline != sync.show_outline
+            }),
+        ),
+        (
+            "view.logs",
+            sync.show_logs,
+            prev.is_none_or(|p| {
+                p.project_open != sync.project_open || p.show_logs != sync.show_logs
+            }),
+        ),
     ] {
-        set_check(id, value);
-        set_enabled_check(id, sync.project_open);
+        if changed {
+            set_check(&handles.checks, id, value);
+            set_enabled_check(&handles.checks, id, sync.project_open);
+        }
     }
-    for l in ["split", "editor", "pdf"] {
-        set_check(&format!("layout:{l}"), sync.layout == l);
-        set_enabled_check(&format!("layout:{l}"), sync.project_open);
+    if prev.is_none_or(|p| p.project_open != sync.project_open || p.layout != sync.layout) {
+        for l in ["split", "editor", "pdf"] {
+            let id = format!("layout:{l}");
+            set_check(&handles.checks, &id, sync.layout == l);
+            set_enabled_check(&handles.checks, &id, sync.project_open);
+        }
     }
-    for t in ["dark", "light", "system"] {
-        set_check(&format!("theme:{t}"), sync.theme == t);
+    if prev.is_none_or(|p| p.theme != sync.theme) {
+        for t in ["dark", "light", "system"] {
+            set_check(&handles.checks, &format!("theme:{t}"), sync.theme == t);
+        }
     }
+    handles.last_sync = Some(sync);
     Ok(())
 }

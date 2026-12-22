@@ -27,8 +27,6 @@ import {
 } from "@codemirror/autocomplete";
 import { gotoLine, highlightSelectionMatches, openSearchPanel, searchKeymap } from "@codemirror/search";
 import { toggleComment } from "@codemirror/commands";
-import { vim } from "@replit/codemirror-vim";
-import { emacs } from "@replit/codemirror-emacs";
 import {
   editorTheme,
   latexAutoClose,
@@ -40,9 +38,32 @@ import {
   wrapSelection,
 } from "../lib/editor";
 import { reviewPassages } from "../lib/review";
-import { visual } from "../lib/visual";
 import { FONT_FAMILIES, LINE_HEIGHTS, effectiveEditorTheme, isDarkUi, settings } from "../lib/settings";
-import { compile, editorBridge, recentlyRan, save, state, updateContent, type EditorCommand } from "../lib/store";
+import { compile, editorBridge, markContentDirty, recentlyRan, save, state, type EditorCommand } from "../lib/store";
+
+let cachedVisualExt: Extension | null = null;
+let cachedVimExt: Extension | null = null;
+let cachedEmacsExt: Extension | null = null;
+
+async function loadVisualExt(): Promise<Extension> {
+  if (!cachedVisualExt) {
+    const mod = await import("../lib/visual");
+    cachedVisualExt = mod.visual;
+  }
+  return cachedVisualExt;
+}
+
+async function loadKeybindingsExt(mode: typeof settings.keybindings): Promise<Extension> {
+  if (mode === "vim") {
+    if (!cachedVimExt) cachedVimExt = (await import("@replit/codemirror-vim")).vim();
+    return cachedVimExt;
+  }
+  if (mode === "emacs") {
+    if (!cachedEmacsExt) cachedEmacsExt = (await import("@replit/codemirror-emacs")).emacs();
+    return cachedEmacsExt;
+  }
+  return [];
+}
 
 const host = ref<HTMLDivElement>();
 let view: EditorView | null = null;
@@ -73,8 +94,10 @@ function openReview(keys: string[]) {
 
 function commentsExt() {
   const doc = view?.state.doc;
-  if (!doc || !layered.value || !state.reviewMarks.length) return [];
-  const passages = reviewPassages(state.reviewMarks, state.openPath, doc.toString(), state.reviewCached);
+  const path = state.openPath;
+  if (!doc || !path || !layered.value || !state.reviewMarks.length) return [];
+  if (!state.reviewMarks.some(m => m.path === path)) return [];
+  const passages = reviewPassages(state.reviewMarks, path, doc.toString(), state.reviewCached);
   const marks = passages.map(({ key, kind, from, to }) => {
     if (kind === "delete") return Decoration.widget({ widget: new Deletion(key), side: -1 }).range(from);
     return Decoration.mark({
@@ -94,30 +117,40 @@ function commentsExt() {
 }
 
 const layoutConf = new Compartment();
+const commentSelectionTooltip = showTooltip.compute(["selection"], ({ selection }) => {
+  const range = selection.main;
+  if (range.empty || selection.ranges.length > 1) return null;
+  return {
+    pos: range.head,
+    above: true,
+    create() {
+      const dom = document.createElement("button");
+      dom.textContent = "Comment";
+      dom.className = "comment-selection";
+      dom.onmousedown = e => e.preventDefault();
+      dom.onclick = () => {
+        const selection = editorBridge.selection?.();
+        if (!selection || !state.openPath) return;
+        state.ui.commentSelection = { path: state.openPath, ...selection };
+        state.ui.showReview = true;
+      };
+      return { dom };
+    },
+  };
+});
+
 function layoutExt(): Extension {
-  const mode = formatted.value ? visual : lineNumbers();
+  const mode = formatted.value ? (cachedVisualExt ?? []) : lineNumbers();
   if (!layered.value || !state.info?.overleafName) return mode;
-  return [mode, showTooltip.compute(["selection"], ({ selection }) => {
-    const range = selection.main;
-    if (range.empty || selection.ranges.length > 1) return null;
-    return {
-      pos: range.head,
-      above: true,
-      create() {
-        const dom = document.createElement("button");
-        dom.textContent = "Comment";
-        dom.className = "comment-selection";
-        dom.onmousedown = e => e.preventDefault();
-        dom.onclick = () => {
-          const selection = editorBridge.selection?.();
-          if (!selection || !state.openPath) return;
-          state.ui.commentSelection = { path: state.openPath, ...selection };
-          state.ui.showReview = true;
-        };
-        return { dom };
-      },
-    };
-  })];
+  return [mode, commentSelectionTooltip];
+}
+
+async function syncLayoutExt() {
+  if (formatted.value && !cachedVisualExt) {
+    await loadVisualExt();
+    if (!view || !formatted.value) return;
+  }
+  reconfigure(layoutConf, layoutExt);
 }
 
 const themeConf = new Compartment();
@@ -137,7 +170,16 @@ function themeExt(): Extension {
   );
 }
 const keybindingsExt = (): Extension =>
-  settings.keybindings === "vim" ? vim() : settings.keybindings === "emacs" ? emacs() : [];
+  settings.keybindings === "vim" ? (cachedVimExt ?? []) : settings.keybindings === "emacs" ? (cachedEmacsExt ?? []) : [];
+
+async function syncKeybindingsExt() {
+  const mode = settings.keybindings;
+  if (mode !== "default") {
+    await loadKeybindingsExt(mode);
+    if (!view || settings.keybindings !== mode) return;
+  }
+  reconfigure(keybindingsConf, keybindingsExt);
+}
 const wrapExt = (): Extension => (settings.lineWrapping ? EditorView.lineWrapping : []);
 const completeExt = (): Extension =>
   settings.autoComplete ? autocompletion({ override: [latexCompletions], icons: false }) : [];
@@ -162,13 +204,30 @@ const flashField = StateField.define({
   provide: (f) => EditorView.decorations.from(f),
 });
 
+const staticExtensions: Extension[] = [
+  Prec.high(keymap.of(overleafKeymap({ compile: () => void compile(), save: () => void save() }))),
+  tabAcceptsCompletion,
+  reliableDragSelection(),
+  highlightSpecialChars(),
+  drawSelection(),
+  dropCursor(),
+  EditorState.allowMultipleSelections.of(true),
+  indentOnInput(),
+  indentUnit.of("    "),
+  bracketMatching(),
+  rectangularSelection(),
+  crosshairCursor(),
+  highlightSelectionMatches(),
+  latexLanguage,
+  flashField,
+  keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...completionKeymap, indentWithTab]),
+];
+
 function extensions(): Extension[] {
   return [
     // Vim/Emacs must win over the default keymaps.
     Prec.highest(keybindingsConf.of(keybindingsExt())),
-    Prec.high(keymap.of(overleafKeymap({ compile: () => void compile(), save: () => void save() }))),
-    tabAcceptsCompletion,
-    reliableDragSelection(),
+    ...staticExtensions,
     layoutConf.of(layoutExt()),
     commentConf.of([]),
     EditorView.domEventHandlers({
@@ -181,32 +240,21 @@ function extensions(): Extension[] {
         return openReview(keys);
       },
     }),
-    highlightSpecialChars(),
     history(),
-    drawSelection(),
-    dropCursor(),
-    EditorState.allowMultipleSelections.of(true),
-    indentOnInput(),
-    indentUnit.of("    "),
-    bracketMatching(),
-    rectangularSelection(),
-    crosshairCursor(),
-    highlightSelectionMatches(),
-    latexLanguage,
-    flashField,
     activeLineConf.of(activeLineExt()),
     bracketsConf.of(bracketsExt()),
     completeConf.of(completeExt()),
     wrapConf.of(wrapExt()),
     themeConf.of(themeExt()),
-    keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...completionKeymap, indentWithTab]),
     spellConf.of(spellExt()),
     EditorView.updateListener.of((u) => {
-      if (u.docChanged) updateContent(u.state.doc.toString());
+      if (u.docChanged) markContentDirty();
       if (u.selectionSet || u.docChanged) {
         const head = u.state.selection.main.head;
         const line = u.state.doc.lineAt(head);
-        state.cursor = { line: line.number, col: head - line.from + 1 };
+        const col = head - line.from + 1;
+        if (state.cursor.line !== line.number) state.cursor.line = line.number;
+        if (state.cursor.col !== col) state.cursor.col = col;
       }
     }),
   ];
@@ -216,8 +264,11 @@ function setContent(text: string) {
   if (!view) return;
   // A fresh state per file gives each file its own undo history, like switching docs in Overleaf.
   view.setState(EditorState.create({ doc: text, extensions: extensions() }));
-  state.cursor = { line: 1, col: 1 };
+  state.cursor.line = 1;
+  state.cursor.col = 1;
   reconfigure(commentConf, commentsExt);
+  if (formatted.value && !cachedVisualExt) void syncLayoutExt();
+  if (settings.keybindings !== "default") void syncKeybindingsExt();
 }
 
 let flashTimer: ReturnType<typeof setTimeout> | undefined;
@@ -277,11 +328,14 @@ onMounted(() => {
     state: EditorState.create({ doc: state.content, extensions: extensions() }),
   });
   reconfigure(commentConf, commentsExt);
+  if (formatted.value && !cachedVisualExt) void syncLayoutExt();
+  if (settings.keybindings !== "default") void syncKeybindingsExt();
   editorBridge.selection = () => {
     if (!view || view.state.selection.ranges.length !== 1) return null;
     const { from, to } = view.state.selection.main;
     return { position: from, text: view.state.sliceDoc(from, to) };
   };
+  editorBridge.getContent = () => view?.state.doc.toString() ?? null;
   editorBridge.setContent = setContent;
   editorBridge.goto = goto;
   editorBridge.focus = () => view?.focus();
@@ -291,7 +345,8 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
-  editorBridge.setContent = editorBridge.goto = editorBridge.focus = undefined;
+  clearTimeout(flashTimer);
+  editorBridge.getContent = editorBridge.setContent = editorBridge.goto = editorBridge.focus = undefined;
   editorBridge.selection = editorBridge.command = editorBridge.insert = undefined;
   view?.destroy();
   view = null;
@@ -306,12 +361,12 @@ watch(
 );
 watch([layered, () => state.reviewMarks, () => state.reviewCached], () => reconfigure(commentConf, commentsExt));
 watch(() => state.content, (_, __, cleanup) => {
-  if (!layered.value || !state.reviewMarks.length) return;
+  if (!layered.value || !state.reviewMarks.length || !state.reviewMarks.some(m => m.path === state.openPath)) return;
   const timer = setTimeout(() => reconfigure(commentConf, commentsExt), 180);
   cleanup(() => clearTimeout(timer));
 });
-watch([formatted, layered, () => state.info?.overleafName], () => reconfigure(layoutConf, layoutExt));
-watch(() => settings.keybindings, () => reconfigure(keybindingsConf, keybindingsExt));
+watch([formatted, layered, () => state.info?.overleafName], () => void syncLayoutExt());
+watch(() => settings.keybindings, () => void syncKeybindingsExt());
 watch(() => settings.lineWrapping, () => reconfigure(wrapConf, wrapExt));
 watch(() => settings.autoComplete, () => reconfigure(completeConf, completeExt));
 watch(() => settings.autoCloseBrackets, () => reconfigure(bracketsConf, bracketsExt));

@@ -1,11 +1,20 @@
 <script setup lang="ts">
+import { defineAsyncComponent, watchEffect } from "vue";
 import { state } from "./lib/store";
 import EditorView from "./components/EditorView.vue";
 import ProjectsView from "./components/ProjectsView.vue";
 import Toasts from "./components/Toasts.vue";
 import ConflictModal from "./components/ConflictModal.vue";
-import SettingsModal from "./components/SettingsModal.vue";
-import WordCountModal from "./components/WordCountModal.vue";
+
+const SettingsModal = defineAsyncComponent(() => import("./components/SettingsModal.vue"));
+const WordCountModal = defineAsyncComponent(() => import("./components/WordCountModal.vue"));
+
+// Mirror workspace palette state on <html> to avoid expensive `:root:has(...)` invalidations in WebKit.
+watchEffect(() => {
+  if (typeof document === "undefined") return;
+  const desk = !state.info || (state.ui.layers && state.ui.layout !== "pdf");
+  document.documentElement.classList.toggle("desk-palette", desk);
+});
 </script>
 
 <template>

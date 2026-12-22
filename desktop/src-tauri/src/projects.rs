@@ -37,13 +37,18 @@ fn valid_name(name: &str) -> CmdResult<&str> {
 
 /// Renames the project folder in place. Returns the new absolute path.
 #[tauri::command]
-pub fn rename_project_folder(
+pub async fn rename_project_folder(
     state: State<'_, AppState>,
     root: String,
     new_name: String,
 ) -> CmdResult<String> {
-    let src = checked_project_dir(&state, &root)?;
-    rename_dir(&src, &new_name)
+    let open_root = state.open_root();
+    tokio::task::spawn_blocking(move || {
+        let src = checked_dir(open_root.as_deref(), &root)?;
+        rename_dir(&src, &new_name)
+    })
+    .await
+    .map_err(err)?
 }
 
 pub(crate) fn rename_dir(src: &Path, new_name: &str) -> CmdResult<String> {
@@ -127,9 +132,14 @@ fn move_dir(src: &Path, destination: &str, force_copy: bool) -> CmdResult<String
 
 /// Moves the project folder to the system Trash (recoverable).
 #[tauri::command]
-pub fn trash_project_folder(state: State<'_, AppState>, root: String) -> CmdResult<()> {
-    let path = checked_project_dir(&state, &root)?;
-    trash::delete(&path).map_err(err)
+pub async fn trash_project_folder(state: State<'_, AppState>, root: String) -> CmdResult<()> {
+    let open_root = state.open_root();
+    tokio::task::spawn_blocking(move || {
+        let path = checked_dir(open_root.as_deref(), &root)?;
+        trash::delete(&path).map_err(err)
+    })
+    .await
+    .map_err(err)?
 }
 
 /// Copies a directory tree; returns the number of files copied. Symlinks are recreated, not followed.

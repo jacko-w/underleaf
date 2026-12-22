@@ -10,6 +10,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
+use tokio::task::JoinSet;
 
 use crate::compiler::{self, CompileOptions, TeXEngine};
 use crate::project::Project;
@@ -51,6 +52,7 @@ pub async fn run(root: PathBuf) -> Result<()> {
         }
     });
 
+    let mut compiles = JoinSet::new();
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     while let Some(line) = lines.next_line().await? {
         if line.trim().is_empty() {
@@ -67,6 +69,8 @@ pub async fn run(root: PathBuf) -> Result<()> {
                 continue;
             }
         };
+        // Reap finished compile tasks so the JoinSet never grows unbounded.
+        while compiles.try_join_next().is_some() {}
         // Compilations run in the background so they never block `ping` or file reads.
         // Everything else is handled in arrival order, so a read that follows a write
         // always sees it.
@@ -75,7 +79,7 @@ pub async fn run(root: PathBuf) -> Result<()> {
         if is_compile {
             let server = Arc::clone(&server);
             let tx = tx.clone();
-            tokio::spawn(async move {
+            compiles.spawn(async move {
                 if let Some(resp) = server.handle_message(msg).await {
                     let _ = tx.send(resp);
                 }
@@ -85,6 +89,9 @@ pub async fn run(root: PathBuf) -> Result<()> {
         }
     }
 
+    // Cancel any in-flight compilations on EOF so child TeX processes exit immediately.
+    compiles.abort_all();
+    while compiles.join_next().await.is_some() {}
     drop(tx);
     let _ = writer.await;
     tracing::info!("stdin closed, shutting down");
@@ -93,25 +100,26 @@ pub async fn run(root: PathBuf) -> Result<()> {
 
 impl Server {
     /// Returns `None` for notifications and client responses, which need no reply.
-    async fn handle_message(&self, msg: Value) -> Option<Value> {
-        let id = msg.get("id").cloned();
-        let Some(method) = msg.get("method").and_then(Value::as_str) else {
+    async fn handle_message(&self, mut msg: Value) -> Option<Value> {
+        let obj = msg.as_object_mut()?;
+        let id = obj.remove("id");
+        let Some(method) = obj.get("method").and_then(Value::as_str).map(str::to_owned) else {
             // A response to a server-initiated request (we send none) or garbage.
             return match id {
-                Some(id) if msg.get("result").is_none() && msg.get("error").is_none() => {
+                Some(id) if !obj.contains_key("result") && !obj.contains_key("error") => {
                     Some(error_response(id, INVALID_REQUEST, "missing method"))
                 }
                 _ => None,
             };
         };
-        let params = msg.get("params").cloned().unwrap_or(Value::Null);
+        let params = obj.remove("params").unwrap_or(Value::Null);
 
         let Some(id) = id else {
             tracing::debug!(method, "notification");
             return None;
         };
 
-        let result = match method {
+        let result = match method.as_str() {
             "initialize" => Ok(self.initialize(&params)),
             "ping" => Ok(json!({})),
             "tools/list" => Ok(tools_list()),
@@ -195,16 +203,16 @@ impl Server {
         let args: Args =
             serde_json::from_value(args).context("invalid arguments for compile_tex")?;
 
-        let settings = self.project.load_settings().unwrap_or_default();
+        let settings = self.project.load_settings();
         let entry_rel = match args.entry_point {
             Some(e) => e,
             None => self
                 .project
-                .main_document()
+                .main_document_from(settings.as_ref())
                 .context("no entry_point given and no main document found in the project")?,
         };
         let entry = self.resolve(&entry_rel)?;
-        let engine = match (args.engine.as_deref(), settings.engine) {
+        let engine = match (args.engine.as_deref(), settings.and_then(|s| s.engine)) {
             (Some(name), _) => name.parse::<TeXEngine>()?,
             // The engine chosen in Underleaf for this project, if any…
             (None, Some(engine)) if engine.locate().is_some() => engine,

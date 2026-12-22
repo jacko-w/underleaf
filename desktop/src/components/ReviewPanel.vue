@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { overleaf, type OverleafError, type Review, type ReviewAction } from "../lib/overleaf";
 import { authorName, diagnostic, draftKey, reviewKey as itemKey, reviewTarget, type ReviewItem } from "../lib/review";
-import { ancestors, editorBridge, fileKind, findNode, flushSave, notify, openFile, state } from "../lib/store";
+import { ancestors, editorBridge, fileKind, findNode, flushSave, notify, openFile, state, syncContentFromEditor } from "../lib/store";
 import Dropdown from "./Dropdown.vue";
 import MenuItem from "./MenuItem.vue";
 import ReviewDialog from "./ReviewDialog.vue";
@@ -11,14 +11,16 @@ import Icon from "./Icon.vue";
 const props = defineProps<{ compact?: boolean }>();
 defineEmits<{ close: [] }>();
 
-const review = ref<Review>();
+const initialSnapshot = state.reviewSnapshot?.root === state.info?.root ? state.reviewSnapshot : null;
+const review = ref<Review | undefined>(initialSnapshot?.review);
 const busy = ref(false);
-const cached = ref(false);
+const cached = ref(initialSnapshot?.cached ?? false);
 const missing = ref(new Set<string>());
 const error = ref<OverleafError>();
 const active = ref("");
 const pending = ref<{ action: ReviewAction; quote: string; change?: "insert" | "delete" }>();
-const canAct = computed(() => !busy.value && !error.value && !cached.value && !!review.value);
+// Keep actions responsive during background refreshes when we already hold a live review.
+const canAct = computed(() => !error.value && !cached.value && !!review.value);
 const tabs = ["Open", "Resolved", "Changes"] as const;
 const tab = ref<(typeof tabs)[number]>("Open");
 const groups = computed(() => ({
@@ -27,10 +29,21 @@ const groups = computed(() => ({
   Changes: review.value?.changes ?? [],
 }));
 
+const docSource = ref(state.content);
+let sourceTimer: ReturnType<typeof setTimeout> | undefined;
+watch(() => state.openPath, () => {
+  clearTimeout(sourceTimer);
+  docSource.value = state.content;
+});
+watch(() => state.content, (text) => {
+  clearTimeout(sourceTimer);
+  sourceTimer = setTimeout(() => { docSource.value = text; }, 200);
+});
+
 const unplaced = computed(() => {
   const keys = new Set(missing.value);
   for (const item of visible.value) {
-    if (item.path === state.openPath && !reviewTarget(item, state.content, cached.value)) keys.add(itemKey(item));
+    if (item.path === state.openPath && !reviewTarget(item, docSource.value, cached.value)) keys.add(itemKey(item));
   }
   return keys;
 });
@@ -93,6 +106,16 @@ const problem = computed(() => {
 });
 
 let closed = false;
+let lastFetchedAt = initialSnapshot?.fetchedAt ?? 0;
+const FOCUS_REFRESH_COOLDOWN_MS = 30_000;
+
+function saveSnapshot(value: Review, isCached: boolean) {
+  const root = state.info?.root;
+  if (!root) return;
+  lastFetchedAt = Date.now();
+  state.reviewSnapshot = { root, review: value, fetchedAt: lastFetchedAt, cached: isCached };
+}
+
 async function refresh(signIn = false) {
   if (busy.value) return;
   busy.value = true;
@@ -106,20 +129,26 @@ async function refresh(signIn = false) {
     }
     if (signIn) await overleaf.signIn();
     if (closed) return;
-    review.value = await overleaf.review();
+    const fresh = await overleaf.review();
+    if (closed) return;
+    review.value = fresh;
     cached.value = false;
     missing.value.clear();
     error.value = undefined;
+    saveSnapshot(fresh, false);
   } catch (reason) {
     cached.value = !!review.value;
     error.value = reason as OverleafError;
+    if (review.value) saveSnapshot(review.value, true);
   } finally {
     busy.value = false;
   }
 }
 
 function onFocus() {
-  if (!pending.value && error.value?.kind !== "signInRequired") void refresh();
+  if (pending.value || error.value?.kind === "signInRequired") return;
+  if (!cached.value && Date.now() - lastFetchedAt < FOCUS_REFRESH_COOLDOWN_MS) return;
+  void refresh();
 }
 
 onMounted(() => {
@@ -128,6 +157,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   closed = true;
+  clearTimeout(sourceTimer);
   if (props.compact) {
     state.selectedReview = "";
     state.ui.commentSelection = null;
@@ -167,11 +197,45 @@ function respond(item: ReviewItem, kind: "reply" | "resolve" | "reopen" | "accep
   }
 }
 
-async function submitted() {
-  if (pending.value?.action.kind === "add") tab.value = "Open";
+function applyLocally(action: ReviewAction) {
+  const current = review.value;
+  if (!current) return;
+  if (action.kind === "resolve" || action.kind === "reopen") {
+    const resolved = action.kind === "resolve";
+    review.value = {
+      ...current,
+      comments: current.comments.map((t) => (t.threadId === action.id ? { ...t, resolved } : t)),
+    };
+  } else if (action.kind === "reply") {
+    review.value = {
+      ...current,
+      comments: current.comments.map((t) =>
+        t.threadId === action.id
+          ? {
+              ...t,
+              messages: [
+                ...t.messages,
+                { id: `local-${Date.now()}`, content: action.body, user: { name: "You", first_name: null, last_name: null } },
+              ],
+            }
+          : t,
+      ),
+    };
+  } else if (action.kind === "accept" || action.kind === "reject") {
+    review.value = {
+      ...current,
+      changes: current.changes.filter((c) => c.id !== action.id),
+    };
+  }
+  if (review.value) saveSnapshot(review.value, false);
+}
+
+function submitted(action: ReviewAction) {
+  if (action.kind === "add") tab.value = "Open";
   pending.value = undefined;
+  applyLocally(action);
   notify("Updated on Overleaf", "success");
-  await refresh();
+  void refresh();
 }
 
 async function copyReport() {
@@ -199,6 +263,7 @@ async function jump(item: ReviewItem) {
     await openFile(path);
   }
   if (closed || state.openPath !== path) return;
+  syncContentFromEditor();
   const target = reviewTarget(item, state.content, cached.value);
   if (!target) {
     missing.value.add(itemKey(item));
