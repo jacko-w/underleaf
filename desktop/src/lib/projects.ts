@@ -1,4 +1,5 @@
 // Project lifecycle: recent projects, per-project settings, opening and closing projects.
+import { overleaf } from "./overleaf";
 import { watch } from "vue";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -137,6 +138,13 @@ async function loadProject(info: ProjectInfo) {
   resetProjectState();
   state.info = info;
   state.tree = info.tree;
+  if (info.overleafName) {
+    const project = state.info;
+    void overleaf.cachedReview().then(review => {
+      if (!review || state.info !== project || !state.reviewCached) return;
+      state.reviewMarks = [...review.comments.filter(t => !t.resolved), ...review.changes];
+    }).catch(() => null);
+  }
 
   loadingProject = true;
   // Settings live in the project; older versions kept them in the WebView's storage.
@@ -217,8 +225,9 @@ function resetProjectState() {
   state.ui.showLogs = false;
   state.ui.showReview = false;
   state.ui.commentSelection = null;
-  state.comments = [];
-  state.selectedThread = "";
+  state.reviewCached = true;
+  state.reviewMarks = [];
+  state.selectedReview = "";
   state.ui.syncOpen = false;
 }
 

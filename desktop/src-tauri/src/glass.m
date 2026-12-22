@@ -31,9 +31,9 @@
 static char backdropKey;
 
 #if __MAC_OS_X_VERSION_MAX_ALLOWED >= 260000
-// Match the Layers accent (#138654) without a second tint in WebKit.
+// Match the Layers accent (#365b40) without a second tint in WebKit.
 static NSColor *layerTint(CGFloat alpha) {
-    return [NSColor colorWithSRGBRed:19/255.0 green:134/255.0 blue:84/255.0 alpha:alpha];
+    return [NSColor colorWithSRGBRed:54/255.0 green:91/255.0 blue:64/255.0 alpha:alpha];
 }
 
 // The button must sample the actual PDF, including its moving page edges.

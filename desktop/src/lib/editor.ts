@@ -124,7 +124,7 @@ export function editorTheme(id: EditorThemeId | "manuscript" | "forest", fontSiz
       ".cm-panels": { backgroundColor: p.gutterBg, color: p.fg, borderColor: p.gutterBorder },
       ".cm-panels.cm-panels-top": { borderBottom: `1px solid ${p.gutterBorder}` },
       ".cm-tooltip": { backgroundColor: p.bg, color: p.fg, border: `1px solid ${p.gutterBorder}`, borderRadius: "4px" },
-      ".cm-tooltip-autocomplete > ul > li[aria-selected]": { backgroundColor: "#098842", color: "#fff" },
+      ".cm-tooltip-autocomplete > ul > li[aria-selected]": { backgroundColor: "var(--sidebar-selected)", color: "var(--sidebar-selected-fg)" },
       ".cm-tooltip-autocomplete > ul": { fontFamily, maxHeight: "16em" },
       ".cm-completionDetail": { opacity: "0.65", fontStyle: "normal", marginLeft: "1em" },
       ".cm-texcraft-flash": { backgroundColor: p.dark ? "#3d4f2a" : "#fff3b0", transition: "background-color 1s" },

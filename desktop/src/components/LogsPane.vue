@@ -11,9 +11,9 @@ import Icon from "./Icon.vue";
 const d = computed(() => diagnostics());
 const rawLog = ref("");
 const groups = computed(() => [
-  { key: "error", label: "Error", items: d.value.errors, icon: "error", cls: "border-danger", head: "bg-danger text-white" },
-  { key: "warning", label: "Warning", items: d.value.warnings, icon: "warning", cls: "border-warning", head: "bg-warning text-white" },
-  { key: "bad_box", label: "Typesetting", items: d.value.badBoxes, icon: "info", cls: "border-info", head: "bg-info text-white" },
+  { key: "error", label: "Error", items: d.value.errors, icon: "error", head: "text-danger" },
+  { key: "warning", label: "Warning", items: d.value.warnings, icon: "warning", head: "text-surface-fg" },
+  { key: "bad_box", label: "Typesetting", items: d.value.badBoxes, icon: "info", head: "text-info" },
 ]);
 const total = computed(() => d.value.errors.length + d.value.warnings.length + d.value.badBoxes.length);
 
@@ -63,8 +63,8 @@ function location(item: Diagnostic) {
         <Icon name="progress_activity" class="spin" :size="18" /> Compiling…
       </div>
 
-      <div v-if="state.compileError" class="overflow-hidden rounded border border-danger">
-        <div class="flex items-center gap-2 bg-danger px-3 py-2 text-[13px] font-semibold text-white">
+      <div v-if="state.compileError" class="overflow-hidden rounded-xl bg-sidebar-hover">
+        <div class="flex items-center gap-2 px-3 py-2 text-[13px] font-semibold text-danger">
           <Icon name="error" :size="18" /> Compilation could not start
         </div>
         <p class="px-3 py-2 text-[13px]">{{ state.compileError }}</p>
@@ -92,23 +92,22 @@ function location(item: Diagnostic) {
         </div>
 
         <template v-for="g in groups" :key="g.key">
-          <button
-            v-for="(item, i) in g.items"
-            :key="`${g.key}-${i}`"
-            class="block w-full overflow-hidden rounded border text-left transition-shadow hover:shadow-md"
-            :class="g.cls"
-            :title="item.line ? 'Go to this line' : 'Open file'"
-            @click="gotoLocation(item.file, item.line)"
-          >
-            <div class="flex items-center gap-2 px-3 py-1.5 text-[13px] font-semibold" :class="g.head">
-              <Icon :name="g.icon" :size="17" />
-              <span class="flex-1 truncate">{{ g.label }}</span>
-              <span class="shrink-0 text-[12px] font-normal underline-offset-2 opacity-90 hover:underline">{{ location(item) }}</span>
-            </div>
-            <p class="px-3 py-2 font-mono text-[12px] break-words whitespace-pre-wrap">{{ item.message }}</p>
+          <article v-for="(item, i) in g.items" :key="`${g.key}-${i}`">
+            <button
+              class="block w-full overflow-hidden rounded-xl text-left hover:bg-sidebar-hover"
+              :title="item.line ? 'Go to this line' : 'Open file'"
+              @click="gotoLocation(item.file, item.line)"
+            >
+              <div class="flex items-center gap-2 px-3 py-1.5 text-[13px] font-semibold" :class="g.head">
+                <Icon :name="g.icon" :size="17" />
+                <span class="flex-1 truncate">{{ g.label }}</span>
+                <span class="min-w-0 max-w-[65%] truncate text-surface-muted text-[12px] font-normal underline-offset-2 opacity-90 hover:underline">{{ location(item) }}</span>
+              </div>
+              <p class="px-3 py-2 font-mono text-[12px] break-words whitespace-pre-wrap">{{ item.message }}</p>
+            </button>
             <div
               v-if="hint(item)"
-              class="mx-3 mb-2.5 flex items-start gap-2 rounded bg-info-light px-3 py-2 text-[12.5px] leading-snug"
+              class="mx-3 mb-2.5 flex items-start gap-2 rounded-lg bg-sidebar-hover px-3 py-2 text-[12.5px] leading-snug"
               @click.stop
             >
               <Icon name="lightbulb" :size="17" class="text-info" />
@@ -116,14 +115,14 @@ function location(item: Diagnostic) {
                 <p>{{ hint(item)!.text }}</p>
                 <button
                   v-if="hint(item)!.switchTo"
-                  class="mt-1.5 rounded-full bg-accent px-3 py-1 text-[12px] font-semibold text-white hover:bg-accent-hover"
+                  class="mt-1.5 rounded-lg px-3 py-1 text-[12px] font-semibold text-accent hover:underline"
                   @click="switchEngine(hint(item)!.switchTo)"
                 >
                   Switch to {{ ENGINE_LABELS[hint(item)!.switchTo!] }} and recompile
                 </button>
               </div>
             </div>
-          </button>
+          </article>
         </template>
       </template>
 
@@ -133,19 +132,19 @@ function location(item: Diagnostic) {
 
       <div v-if="state.result" class="flex flex-wrap gap-2 pt-1">
         <button
-          class="rounded-full border border-surface-border px-3 py-1 text-[12.5px] font-semibold hover:bg-surface-hover"
+          class="rounded-xl hover:bg-sidebar-hover px-3 py-1 text-[12.5px] font-semibold hover:bg-surface-hover"
           @click="state.ui.showRawLog = !state.ui.showRawLog"
         >
           {{ state.ui.showRawLog ? "Hide raw logs" : "View raw logs" }}
         </button>
         <button
-          class="rounded-full border border-surface-border px-3 py-1 text-[12.5px] font-semibold hover:bg-surface-hover"
+          class="rounded-xl hover:bg-sidebar-hover px-3 py-1 text-[12.5px] font-semibold hover:bg-surface-hover"
           @click="recompileFromScratch()"
         >
           Clear cached files
         </button>
         <button
-          class="rounded-full border border-surface-border px-3 py-1 text-[12.5px] font-semibold hover:bg-surface-hover"
+          class="rounded-xl hover:bg-sidebar-hover px-3 py-1 text-[12.5px] font-semibold hover:bg-surface-hover"
           @click="compile()"
         >
           Recompile

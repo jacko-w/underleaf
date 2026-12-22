@@ -68,24 +68,24 @@
 }
 
 /* Floating tools are teleported to the body, so share the workspace palette there. */
-:root:has(.layers-workspace) {
-  --ol-green: #138654;
-  --ol-green-hover: #0b603c;
-  --action-ink: #0b5032;
-  --sidebar-selected: var(--ol-green);
-  --sidebar-selected-fg: white;
-  --glass-rim: inset 0 0 0 1px rgb(0 169 83 / 45%), inset 0 -3px 9px -4px #00c75b99;
+:root:has(.layers-workspace, .projects-workspace) {
+  --ol-green: #365b40;
+  --ol-green-hover: #26452e;
+  --action-ink: var(--ol-green);
+  --sidebar-selected: color-mix(in srgb, var(--surface-fg) 10%, transparent);
+  --sidebar-selected-fg: var(--surface-fg);
+  --glass-rim: inset 0 0 0 1px rgb(59 125 64 / 27%), inset 0 -3px 9px -4px #5fb54f80;
 }
-:root:not(.dark):has(.layers-workspace) {
+:root:not(.dark):has(.layers-workspace, .projects-workspace) {
   --toolbar: #e6e8eb;
   --sidebar: var(--toolbar);
   --surface-muted: #454d58;
   --sidebar-muted: #454d58;
   --sidebar-fg: #202630;
   --toolbar-fg: #202630;
-  --sidebar-hover: #13865419;
+  --sidebar-hover: #18271f0d;
 }
-:root.dark:has(.layers-workspace) {
+:root.dark:has(.layers-workspace, .projects-workspace) {
   color-scheme: dark;
   --app-bg: #172721;
   --surface: #20362a;
@@ -104,14 +104,14 @@
   --sidebar-fg: var(--surface-fg);
   --sidebar-muted: var(--surface-muted);
   --sidebar-hover: #39583e;
-  --action-ink: #a2f7bf;
+  --action-ink: #c0dfac;
   --glass-rim: inset 0 0 0 1px rgb(207 235 214 / 14%);
   --ol-green-light: #294d35;
   --ol-red: #ff988d;
   --ol-yellow: #ebd384;
   --ol-blue: #99cafa;
 }
-:root.dark:has(.layers-workspace) .text-accent { color:var(--action-ink); }
+:root.dark:has(.layers-workspace, .projects-workspace) .text-accent { color:var(--action-ink); }
 
 @theme inline {
   --color-accent: var(--ol-green);
@@ -178,6 +178,38 @@ pre {
   font-variation-settings: "FILL" 0, "wght" 400, "GRAD" 0, "opsz" 20;
 }
 
+/* Use ink and a translucent wash for actions on the desk. */
+:root:has(.layers-workspace, .projects-workspace) .btn-primary {
+  background:color-mix(in srgb, var(--action-ink) 12%, transparent);
+  color:var(--action-ink);
+}
+:root:has(.layers-workspace, .projects-workspace) .btn-primary:enabled:hover {
+  background:color-mix(in srgb, var(--action-ink) 19%, transparent);
+}
+:root:has(.layers-workspace, .projects-workspace) .btn-secondary {
+  border-color:transparent;
+  background:transparent;
+}
+:root:has(.layers-workspace, .projects-workspace) .btn-secondary:enabled:hover {
+  background:var(--sidebar-hover);
+}
+
+/* Keep overflow menus legible over both paper and the forest canvas. */
+:root:has(.layers-workspace, .projects-workspace) :is([role="menu"], [data-context-menu].fixed) {
+  padding:6px;
+  border:0;
+  border-radius:17px;
+  background:color-mix(in srgb, var(--surface) 92%, transparent);
+  box-shadow:var(--glass-rim), 0 8px 26px #0a231b20;
+  -webkit-backdrop-filter:blur(16px);
+  backdrop-filter:blur(16px);
+}
+:root:has(.layers-workspace, .projects-workspace) [role^="menuitem"] {
+  min-height:34px;
+  border-radius:11px;
+  padding-inline:9px;
+}
+
 /* Keep the writing and PDF surfaces opaque above the AppKit backdrop. */
 body:has(.native-glass) { background:transparent; }
 
@@ -192,8 +224,8 @@ body:has(.native-glass) { background:transparent; }
   border: 2px solid transparent;
   background-clip: content-box;
 }
-.layers-workspace * { scrollbar-width:none; }
-.layers-workspace ::-webkit-scrollbar { display:none; }
+:is(.layers-workspace, .tool-layer) * { scrollbar-width:none; }
+:is(.layers-workspace, .tool-layer) ::-webkit-scrollbar { display:none; }
 ::-webkit-scrollbar-track {
   background: transparent;
 }

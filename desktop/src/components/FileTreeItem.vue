@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
 import type { FileNode } from "../lib/ipc";
-import { openFile, renamePath, state } from "../lib/store";
+import { imagePreview } from "../lib/imagePreview";
+import { fileKind, openFile, renamePath, state } from "../lib/store";
 import { dirname } from "../lib/latex";
 import { iconForFile } from "./fileIcons";
 import Icon from "./Icon.vue";
 
 defineOptions({ name: "FileTreeItem" });
+defineSlots<{ default(props: { node: FileNode }): unknown }>();
 
-const props = defineProps<{ node: FileNode; depth: number; renaming: string | null }>();
+const props = defineProps<{ node: FileNode; depth: number; renaming: string | null; compact?: boolean }>();
 const emit = defineEmits<{
   contextmenu: [e: MouseEvent, node: FileNode];
   startRename: [path: string];
@@ -25,6 +27,10 @@ const icon = computed(() =>
 const dragOver = ref(false);
 
 function onClick() {
+  if (!props.node.isDir && fileKind(props.node.path) === "image") {
+    imagePreview.value = { path: props.node.path };
+    return;
+  }
   state.selectedPath = props.node.path;
   if (props.node.isDir) state.expanded[props.node.path] = !expanded.value;
   else void openFile(props.node.path);
@@ -72,6 +78,7 @@ function onDrop(e: DragEvent) {
 <template>
   <li>
     <div
+      :aria-current="selected ? 'true' : undefined"
       class="group flex h-7 cursor-pointer items-center gap-1 pr-2 text-[13px]"
       :class="[
         selected ? 'bg-sidebar-selected text-sidebar-selected-fg' : 'hover:bg-sidebar-hover',
@@ -103,13 +110,18 @@ function onDrop(e: DragEvent) {
         v-model="renameValue"
         class="ml-1 min-w-0 flex-1 rounded border border-accent bg-surface px-1 text-[13px] text-surface-fg outline-none"
         @click.stop
-        @keydown.enter="commitRename"
-        @keydown.esc="emit('endRename')"
-        @blur="commitRename"
+        @keydown.enter.stop.prevent="commitRename"
+        @keydown.esc.stop.prevent="emit('endRename')"
+        @blur="compact ? emit('endRename') : commitRename()"
       />
       <span v-else class="ml-1 flex-1 truncate">{{ node.name }}</span>
       <Icon v-if="isMain && !isRenaming" name="star" :size="14" fill class="opacity-70" title="Main document" />
+      <button v-if="compact && !isRenaming" data-file-actions class="grid size-7 place-items-center rounded-full hover:bg-black/10 focus-visible:opacity-100 group-hover:opacity-100 opacity-0"
+        :aria-label="'Actions for ' + node.name" @click.stop="emit('contextmenu', $event, node)">
+        <Icon name="more_horiz" :size="16" />
+      </button>
     </div>
+    <slot :node="node" />
     <ul v-if="node.isDir && expanded">
       <FileTreeItem
         v-for="child in node.children"
@@ -117,11 +129,14 @@ function onDrop(e: DragEvent) {
         :node="child"
         :depth="depth + 1"
         :renaming="renaming"
+        :compact="compact"
         @contextmenu="(e, n) => emit('contextmenu', e, n)"
         @start-rename="(p) => emit('startRename', p)"
         @end-rename="emit('endRename')"
         @drop="(f, t) => emit('drop', f, t)"
-      />
+      >
+        <template #default="item"><slot v-bind="item" /></template>
+      </FileTreeItem>
     </ul>
   </li>
 </template>

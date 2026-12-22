@@ -76,19 +76,19 @@ onMounted(() => load());
           type="search"
           aria-label="Search Overleaf projects"
           placeholder="Search Overleaf projects"
-          class="w-full rounded border border-surface-border bg-surface px-3 py-2 outline-none focus:border-accent"
+          class="w-full rounded-xl bg-sidebar-hover px-3 py-2 focus:outline-1"
         />
-        <div class="max-h-56 overflow-auto rounded border border-surface-border">
+        <div class="max-h-56 overflow-auto">
           <button
             v-for="p in filtered"
             :key="p.id"
-            class="flex w-full items-center justify-between gap-3 px-3 py-2 text-left"
+            class="flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left"
             :class="selected?.id === p.id ? 'bg-sidebar-selected text-sidebar-selected-fg' : 'hover:bg-surface-hover'"
             :aria-pressed="selected?.id === p.id"
             @click="selected = p"
           >
             <span class="truncate">{{ p.name }}{{ p.archived ? ' (archived)' : '' }}</span>
-            <span class="shrink-0 text-[12px]">Updated {{ new Date(p.lastUpdated).toLocaleDateString() }}</span>
+            <span class="shrink-0 text-surface-muted text-[12px]">Updated {{ new Date(p.lastUpdated).toLocaleDateString() }}</span>
           </button>
           <p v-if="!filtered.length" class="p-3">No matching projects.</p>
         </div>

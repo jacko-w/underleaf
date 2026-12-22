@@ -60,7 +60,7 @@ const EDITOR_COMMANDS: Record<string, EditorCommand> = {
   "edit.italic": "italic",
 };
 
-function openSettings(tab: typeof state.ui.settingsTab = "editor") {
+function openSettings(tab: typeof state.ui.settingsTab = "index") {
   state.ui.settingsTab = tab;
   state.ui.settingsOpen = true;
 }

@@ -8,12 +8,12 @@ import Icon from "./Icon.vue";
     <div
       v-for="t in state.toasts"
       :key="t.id"
-      class="pointer-events-auto flex max-w-[36rem] items-start gap-2 rounded-md px-4 py-2.5 text-[13px] text-white shadow-lg"
-      :class="{ 'bg-danger': t.kind === 'error', 'bg-accent': t.kind === 'success', 'bg-[#2f3a4c]': t.kind === 'info' }"
+      class="pointer-events-auto flex w-max max-w-[min(36rem,90vw)] items-start gap-2 rounded-2xl bg-surface/95 px-4 py-3 text-[13px] text-surface-fg shadow-lg backdrop-blur-md"
+      :role="t.kind === 'error' ? 'alert' : 'status'"
     >
-      <Icon :name="t.kind === 'error' ? 'error' : t.kind === 'success' ? 'check_circle' : 'info'" :size="18" />
+      <Icon :class="t.kind === 'error' ? 'text-danger' : 'text-accent'" :name="t.kind === 'error' ? 'error' : t.kind === 'success' ? 'check_circle' : 'info'" :size="18" />
       <span class="flex-1 break-words">{{ t.message }}</span>
-      <button class="opacity-70 hover:opacity-100" @click="dismissToast(t.id)"><Icon name="close" :size="16" /></button>
+      <button aria-label="Dismiss" class="opacity-70 hover:opacity-100" @click="dismissToast(t.id)"><Icon name="close" :size="16" /></button>
     </div>
   </div>
 </template>

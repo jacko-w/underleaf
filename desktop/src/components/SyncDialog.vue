@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { open } from "@tauri-apps/plugin-dialog";
-import { diffLines } from "diff";
+import SyncDiff from "./SyncDiff.vue";
+import Icon from "./Icon.vue";
 import { documentSync, propose, result, sameInputs, type Draft, type Proposal } from "../lib/documentSync";
 import { overleaf, type OverleafError } from "../lib/overleaf";
 import { diagnostic } from "../lib/review";
@@ -29,14 +30,19 @@ const conflicts = computed(() => current.value?.parts.filter(p => p.conflict) ??
 const saved = computed(() => previous.value.find(p => p.file.path === current.value?.file.path));
 const finalText = computed(() => current.value ? result(current.value) : null);
 const comparison = ref<"local" | "remote">("remote");
-const changes = computed(() => {
-  const p = current.value;
-  if (!p || finalText.value === null) return;
-  const before = p.file[comparison.value] ?? "";
-  return diffLines(before, finalText.value, { timeout: 200 });
-});
+const browsing = ref(false);
+const body = ref<HTMLElement>();
+watch([active, browsing, confirming], () => body.value?.scrollTo(0, 0), { flush: "post" });
+
+function direction(p: Proposal) {
+  if (p.label === "Push") return "Send to Overleaf";
+  if (p.label === "Pull") return "Update this Mac";
+  if (p.label === "Conflict" && result(p) !== null) return "Resolved";
+  return p.label;
+}
 
 function show(index: number) {
+  browsing.value = false;
   active.value = index;
   comparison.value = files.value[index]?.label === "Pull" || files.value[index]?.label === "Download" ? "local" : "remote";
 }
@@ -102,14 +108,24 @@ async function discardDraft() {
   await compare();
 }
 
+function closePanel() {
+  if (busy.value) return;
+  if (files.value.some(p => p.parts.some(part => part.conflict && part.text !== null))) {
+    void keepDraft();
+  } else emit("close");
+}
+
 async function keepDraft() {
-  if (!draft.value) return;
+  if (!draft.value || busy.value) return;
+  busy.value = "Saving draft…";
   try {
     await documentSync.saveDraft(draft.value);
     notify("Resolution saved on this Mac", "success");
     emit("close");
   } catch {
     error.value = "Couldn’t save the resolution. Keep this window open or copy the text.";
+  } finally {
+    busy.value = "";
   }
 }
 
@@ -193,9 +209,16 @@ onMounted(async () => {
 </script>
 
 <template>
-  <Modal layer title="Sync with Overleaf" width="62rem" @close="!busy && emit('close')">
-    <div class="space-y-3 px-5 py-4 text-[13px]">
-      <p class="font-semibold">{{ state.info?.overleafName }}</p>
+  <Modal layer own-scroll title="Sync with Overleaf" width="42rem" @close="closePanel">
+    <div ref="body" class="min-h-0 overflow-y-auto space-y-3 px-5 py-4 text-[13px]">
+      <div class="flex items-center justify-between gap-2 text-surface-muted">
+        <span class="truncate">{{ state.info?.overleafName }}</span>
+        <button v-if="files.length > 1 && !busy && !confirming" class="flex shrink-0 items-center gap-1 font-medium text-surface-fg"
+          :aria-expanded="browsing" @click="browsing = !browsing">
+          {{ browsing ? "Back to comparison" : selected.length + " of " + files.length + " files selected" }}
+          <Icon :name="browsing ? 'expand_less' : 'expand_more'" :size="17" />
+        </button>
+      </div>
       <p v-if="busy" role="status">{{ busy }}</p>
       <p v-if="error" role="alert" class="rounded bg-warning-light p-3">
         {{ error }}
@@ -211,68 +234,73 @@ onMounted(async () => {
           <p class="text-surface-muted">Unchecked files stay untouched. No files will be deleted.</p>
         </div>
         <p v-else-if="!files.length" role="status">No differences found in the files checked by olcli.</p>
-        <div v-else class="flex h-[min(50vh,31rem)] overflow-hidden rounded border border-surface-border">
-          <aside class="w-56 shrink-0 overflow-auto border-r border-surface-border bg-toolbar p-2">
-            <div v-for="(p, i) in files" :key="p.file.path" class="mb-1 flex items-center gap-2 rounded px-2"
-              :class="i === active ? 'bg-sidebar-selected text-sidebar-selected-fg' : 'hover:bg-surface-hover'">
-              <input v-model="p.selected" type="checkbox" :disabled="!!p.file.blocked" :aria-label="'Sync ' + p.file.path" />
-              <button class="min-w-0 flex-1 py-2 text-left" @click="show(i)">
-                <span class="block break-all font-semibold">{{ p.file.path }}</span>
-                <span class="text-xs">{{ p.label === "Push" ? "Send to Overleaf" : p.label === "Pull" ? "Update this Mac" : p.label }}{{ p.label === "Conflict" && result(p) !== null ? " · resolved" : "" }}</span>
-              </button>
-            </div>
-          </aside>
-          <section v-if="current" :key="active" class="min-w-0 flex-1 space-y-3 overflow-auto p-4">
-            <template v-if="current.file.blocked">
-              <p>{{ current.file.blocked }}</p>
-              <Btn @click="freshCopy">Download a fresh project…</Btn>
-              <Btn v-if="current.file.hasRemote" @click="copyRemote(current.file.path)">Save Overleaf copy…</Btn>
-            </template>
-            <template v-else>
-              <details v-if="saved" class="rounded bg-warning-light p-3">
-                <summary>Inputs changed. View the previous draft before resolving again.</summary>
-                <pre class="whitespace-pre-wrap">{{ saved.parts.map(p => p.text ?? "[unresolved]").join("") }}</pre>
-              </details>
-              <p v-if="current.label === 'Merge'">Both copies changed in different places. Review the combined text below.</p>
-              <p v-if="!current.selected">Tick this file to include it in the sync.</p>
-              <article v-for="(part, n) in conflicts" :key="n" class="space-y-2 border-b border-surface-border pb-4">
-                <h3 class="font-semibold">Conflict {{ n + 1 }} of {{ conflicts.length }}</h3>
-                <p class="text-surface-muted">Common version</p>
-                <pre class="whitespace-pre-wrap break-words">{{ part.conflict!.base || "(empty)" }}</pre>
-                <div class="grid grid-cols-2 gap-2">
-                  <div v-for="side in (['local', 'remote'] as const)" :key="side" class="min-w-0 rounded border border-surface-border p-2">
-                    <button class="mb-2 font-semibold underline" @click="part.text = part.conflict![side]">{{ side === "local" ? "Use local" : "Use Overleaf" }}</button>
-                    <pre class="whitespace-pre-wrap break-words">{{ part.conflict![side] || "(empty)" }}</pre>
-                  </div>
-                </div>
-                <textarea v-model="part.text" class="w-full rounded border border-surface-border bg-surface p-2 font-mono" rows="3"
-                  :aria-label="'Resolution ' + (n + 1)" placeholder="Choose either version above or type a resolution." />
-              </article>
-              <template v-if="finalText !== null">
-                <div class="flex flex-wrap items-center gap-2">
-                  <h3 class="mr-auto font-semibold">Final text compared with</h3>
-                  <select v-model="comparison" aria-label="Compare final text with" class="rounded border border-surface-border bg-surface p-1">
-                    <option value="remote">Overleaf</option><option value="local">This Mac</option>
-                  </select>
-                </div>
-                <div class="font-mono text-xs">
-                  <template v-if="changes">
-                    <div v-for="(change, i) in changes" :key="i" class="flex gap-2 px-2 py-1"
-                      :class="change.added ? 'bg-accent-light' : change.removed ? 'bg-danger-light' : ''">
-                      <span>{{ change.added ? "+" : change.removed ? "−" : " " }}</span>
-                      <span class="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{{ change.value }}</span>
-                    </div>
-                  </template>
-                  <pre v-else class="whitespace-pre-wrap break-words">{{ finalText }}</pre>
-                </div>
-              </template>
-            </template>
-          </section>
+        <div v-else-if="browsing">
+          <div v-for="(p, i) in files" :key="p.file.path" class="flex items-center gap-3 rounded-xl px-2 hover:bg-sidebar-hover"
+            :class="{ 'bg-sidebar-selected': i === active }">
+            <input v-model="p.selected" type="checkbox" :disabled="!!p.file.blocked" :aria-label="'Sync ' + p.file.path" />
+            <button class="flex min-w-0 flex-1 items-center justify-between gap-2 py-2.5 text-left" @click="show(i)">
+              <span class="break-all font-medium">{{ p.file.path }}</span>
+              <span class="shrink-0 text-xs text-surface-muted">{{ direction(p) }}</span>
+            </button>
+          </div>
         </div>
+        <section v-else-if="current" :key="active" class="space-y-4">
+          <div class="sticky top-0 z-10 flex items-center gap-2 bg-surface py-2">
+            <label class="flex min-w-0 flex-1 items-center gap-2">
+              <input v-model="current.selected" type="checkbox" :disabled="!!current.file.blocked" :aria-label="'Sync ' + current.file.path" />
+              <strong class="truncate" :title="current.file.path">{{ current.file.path }}</strong>
+            </label>
+            <span class="text-xs text-surface-muted">{{ direction(current) }}</span>
+            <template v-if="files.length > 1">
+              <button aria-label="Previous file" :disabled="!active" class="step" @click="show(active - 1)"><Icon name="chevron_left" /></button>
+              <button aria-label="Next file" :disabled="active === files.length - 1" class="step" @click="show(active + 1)"><Icon name="chevron_right" /></button>
+            </template>
+          </div>
+          <template v-if="current.file.blocked">
+            <p>{{ current.file.blocked }}</p>
+            <Btn @click="freshCopy">Download a fresh project…</Btn>
+            <Btn v-if="current.file.hasRemote" @click="copyRemote(current.file.path)">Save Overleaf copy…</Btn>
+          </template>
+          <template v-else>
+            <details v-if="saved" class="rounded bg-warning-light p-3">
+              <summary>Inputs changed. View the previous draft before resolving again.</summary>
+              <pre class="whitespace-pre-wrap">{{ saved.parts.map(p => p.text ?? "[unresolved]").join("") }}</pre>
+            </details>
+            <p v-if="current.label === 'Merge'">Both copies changed in different places. Review the combined text below.</p>
+            <p v-if="!current.selected">Tick this file to include it in the sync.</p>
+            <article v-for="(part, n) in conflicts" :key="n" class="space-y-3 pb-3">
+              <h3 class="font-semibold">Conflict {{ n + 1 }} of {{ conflicts.length }}</h3>
+              <details>
+                <summary class="cursor-pointer text-surface-muted">Common version</summary>
+                <pre>{{ part.conflict!.base || "(empty)" }}</pre>
+              </details>
+              <div v-for="side in (['local', 'remote'] as const)" :key="side">
+                <button class="flex items-center gap-1 font-medium text-accent hover:underline"
+                  :aria-pressed="part.text === part.conflict![side]" @click="part.text = part.conflict![side]">
+                  {{ side === "local" ? "Use this Mac’s copy" : "Use Overleaf’s copy" }}
+                  <Icon v-if="part.text === part.conflict![side]" name="check" :size="16" />
+                </button>
+                <pre>{{ part.conflict![side] || "(empty)" }}</pre>
+              </div>
+              <label class="block font-medium">Final text
+                <textarea v-model="part.text" class="mt-1 w-full rounded-xl bg-sidebar-hover p-3 font-mono font-normal" rows="3"
+                  :aria-label="'Resolution ' + (n + 1)" placeholder="Choose a copy above or type a resolution." />
+              </label>
+            </article>
+            <template v-if="finalText !== null">
+              <div class="flex flex-wrap items-center gap-3 text-xs text-surface-muted">
+                <span>Compare final text with</span>
+                <button v-for="side in (['remote', 'local'] as const)" :key="side" :aria-pressed="comparison === side"
+                  class="baseline" @click="comparison = side">{{ side === "remote" ? "Overleaf" : "This Mac" }}</button>
+              </div>
+              <SyncDiff :key="comparison" :before="current.file[comparison] ?? ''" :after="finalText" />
+            </template>
+          </template>
+        </section>
       </template>
     </div>
     <template #footer>
-      <Btn :disabled="!!busy" @click="confirming ? confirming = false : emit('close')">{{ confirming ? "Back" : "Close" }}</Btn>
+      <Btn v-if="confirming" :disabled="!!busy" @click="confirming = false">Back</Btn>
       <template v-if="!confirming">
         <Btn v-if="persisted" :disabled="!!busy" @click="discardDraft">Discard draft</Btn>
         <Btn v-if="files.some(p => p.label === 'Conflict')" :disabled="!!busy" @click="keepDraft">Save draft and close</Btn>
@@ -284,3 +312,12 @@ onMounted(async () => {
     </template>
   </Modal>
 </template>
+
+<style scoped>
+input { accent-color:var(--action-ink, var(--ol-green)); }
+.step { display:grid; place-items:center; width:26px; height:26px; border-radius:8px; }
+.step:enabled:hover { background:var(--sidebar-hover); }
+.step:disabled { opacity:.3; }
+.baseline[aria-pressed=true] { color:var(--surface-fg); font-weight:600; text-decoration:underline; text-underline-offset:4px; }
+pre { margin-top:5px; white-space:pre-wrap; overflow-wrap:anywhere; font-size:12px; }
+</style>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref, watch } from "vue";
 import { nativeGlassActive } from "../lib/nativeGlass";
 import { ENGINE_LABELS } from "../lib/ipc";
 import { EDITOR_THEMES } from "../lib/editor";
@@ -21,6 +21,16 @@ const allTabs = [
 const tabs = computed(() => allTabs.filter((t) => !t.needsProject || state.info));
 if (!state.info && allTabs.find((t) => t.id === state.ui.settingsTab)?.needsProject) state.ui.settingsTab = "editor";
 
+const section = computed(() => tabs.value.find(t => t.id === state.ui.settingsTab));
+const page = ref<HTMLElement>();
+watch(section, (_, previous) => {
+  const root = page.value;
+  if (!root) return;
+  root.scrollTop = 0;
+  const target = previous && !section.value ? root.querySelector<HTMLElement>('[data-tab="' + previous.id + '"]') : root;
+  target?.focus();
+}, { flush: "post" });
+
 const isMac = navigator.platform.toLowerCase().includes("mac");
 const key = (k: string) => (isMac ? k : k.replace(/⌘/g, "Ctrl+").replace(/⇧/g, "Shift+").replace(/⌥/g, "Alt+"));
 const SHORTCUTS: { group: string; items: [string, string][] }[] = [
@@ -30,7 +40,7 @@ const SHORTCUTS: { group: string; items: [string, string][] }[] = [
   },
   {
     group: "Editing",
-    items: [["Bold / Italic", "⌘B / ⌘I"], ["Toggle comment", "⌘/"], ["Find / Find and replace", "⌘F / ⌥⌘F"], ["Go to line", "⌘L"], ["Autocomplete", "⌃Space"], ["Insert section / subsection", "⌥⌘1 / ⌥⌘2"], ["Insert equation", "⌥⌘E"], ["Insert link", "⌘K"]],
+    items: [["Open review at cursor", "⌥Enter"], ["Bold / Italic", "⌘B / ⌘I"], ["Toggle comment", "⌘/"], ["Find / Find and replace", "⌘F / ⌥⌘F"], ["Go to line", "⌘L"], ["Autocomplete", "⌃Space"], ["Insert section / subsection", "⌥⌘1 / ⌥⌘2"], ["Insert equation", "⌥⌘E"], ["Insert link", "⌘K"]],
   },
   {
     group: "Files and view",
@@ -65,21 +75,19 @@ async function copy(text: string) {
 </script>
 
 <template>
-  <Modal layer title="Settings" width="46rem" @close="state.ui.settingsOpen = false">
-    <div class="flex min-h-[26rem]">
-      <nav class="w-48 shrink-0 border-r border-surface-border p-2">
-        <button
-          v-for="t in tabs"
-          :key="t.id"
-          class="flex w-full items-center gap-2 rounded px-3 py-2 text-left text-[13.5px]"
-          :class="state.ui.settingsTab === t.id ? 'bg-accent-light font-semibold text-accent' : 'hover:bg-surface-hover'"
-          @click="state.ui.settingsTab = t.id"
-        >
-          <Icon :name="t.icon" :size="18" /> {{ t.label }}
+  <Modal layer own-scroll :title="section?.label ?? 'Settings'" width="29rem"
+    :back="!!section" @back="state.ui.settingsTab = 'index'" @close="state.ui.settingsOpen = false">
+    <div ref="page" tabindex="-1" class="min-h-0 overflow-y-auto p-2 outline-none">
+      <nav v-if="!section" aria-label="Settings">
+        <button v-for="t in tabs" :key="t.id" :data-tab="t.id"
+          class="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm hover:bg-sidebar-hover"
+          @click="state.ui.settingsTab = t.id">
+          <Icon :name="t.icon" :size="18" />
+          <span class="flex-1">{{ t.label }}</span>
+          <Icon name="chevron_right" :size="16" class="text-surface-muted" />
         </button>
       </nav>
-
-      <div class="min-w-0 flex-1 px-6 py-2">
+      <div v-else class="px-3">
         <template v-if="state.ui.settingsTab === 'editor'">
           <SettingRow label="Auto-complete" hint="Suggest commands, environments, \ref labels and \cite keys">
             <Toggle v-model="settings.autoComplete" />
@@ -100,7 +108,7 @@ async function copy(text: string) {
             </select>
           </SettingRow>
           <p class="pt-3 text-[12px] text-surface-muted">
-            All keyboard shortcuts are in the <button class="underline" @click="state.ui.settingsTab = 'shortcuts'">Shortcuts</button> tab and in the menu bar.
+            <button class="underline" @click="state.ui.settingsTab = 'shortcuts'">Keyboard shortcuts</button>
           </p>
         </template>
 
@@ -124,8 +132,8 @@ async function copy(text: string) {
             <Toggle v-model="state.draft" />
           </SettingRow>
           <SettingRow label="Stop on first error"><Toggle v-model="state.stopOnFirstError" /></SettingRow>
-          <div class="mt-3 rounded border border-surface-border p-3">
-            <div class="mb-2 text-[12px] font-semibold tracking-wide text-surface-muted uppercase">Detected on this system</div>
+          <details class="py-3">
+            <summary class="mb-2 cursor-pointer text-[13px] font-medium">Detected on this Mac</summary>
             <div v-for="e in state.engines" :key="e.engine" class="flex items-center gap-2 py-0.5 text-[12.5px]">
               <Icon :name="e.installed ? 'check_circle' : 'cancel'" :size="16" :class="e.installed ? 'text-accent' : 'text-surface-muted'" />
               <span class="w-20 font-medium">{{ e.engine }}</span>
@@ -136,7 +144,7 @@ async function copy(text: string) {
               <span class="w-20 font-medium">synctex</span>
               <span class="text-[11.5px] text-surface-muted">{{ state.synctexAvailable ? "code ↔ PDF sync enabled" : "install TeX Live for SyncTeX" }}</span>
             </div>
-          </div>
+          </details>
         </template>
 
         <template v-else-if="state.ui.settingsTab === 'appearance'">
@@ -210,7 +218,7 @@ async function copy(text: string) {
 <style scoped>
 @reference "../style.css";
 .select {
-  @apply rounded border border-surface-border bg-surface px-2 py-1 text-[13px] text-surface-fg outline-none focus:border-accent;
-  min-width: 12rem;
+  @apply rounded-lg bg-sidebar-hover px-2 py-1.5 text-[13px] text-surface-fg;
+  max-width:min(12rem, 42vw);
 }
 </style>

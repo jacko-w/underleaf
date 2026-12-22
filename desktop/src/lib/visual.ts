@@ -1,6 +1,6 @@
 import { StateField, type EditorState, type Range } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType } from "@codemirror/view";
-import { ipc } from "./ipc";
+import { imagePreview, imageUrl } from "./imagePreview";
 import { findNode, fileKind } from "./state";
 import katex from "katex";
 
@@ -19,11 +19,29 @@ class Figure extends WidgetType {
     const image = document.createElement("img");
     image.alt = this.path;
     image.className = "figure-preview";
-    image.title = "Edit figure source";
-    editSource(view, image);
-    ipc.readBinary(this.path).then(data => {
-      if (!image.isConnected) return;
-      const url = URL.createObjectURL(new Blob([data.slice()]));
+    image.title = "Preview figure";
+    image.tabIndex = 0;
+    image.setAttribute("role", "button");
+    const inspect = () => {
+      imagePreview.value = {
+        path: this.path,
+        edit: () => {
+          if (!image.isConnected) return;
+          view.dispatch({ selection: { anchor: view.posAtDOM(image) } });
+          view.focus();
+        },
+      };
+    };
+    image.addEventListener("click", inspect);
+    image.addEventListener("keydown", event => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        event.stopPropagation();
+        inspect();
+      }
+    });
+    imageUrl(this.path).then(url => {
+      if (!image.isConnected) return URL.revokeObjectURL(url);
       image.onload = image.onerror = () => {
         URL.revokeObjectURL(url);
         view.requestMeasure();
