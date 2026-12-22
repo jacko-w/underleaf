@@ -239,6 +239,7 @@ function resetProjectState() {
   state.ui.commentSelection = null;
   state.reviewCached = true;
   state.reviewMarks = [];
+  state.reviewSnapshot = null;
   state.selectedReview = "";
   state.ui.syncOpen = false;
 }

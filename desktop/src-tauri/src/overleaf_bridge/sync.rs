@@ -10,6 +10,7 @@ use texcraft_core::project::{Project, MAX_TEXT_FILE_BYTES};
 use tokio::sync::Mutex;
 
 static SYNC: Mutex<()> = Mutex::const_new(());
+static LAST_COMPARISON: Mutex<Option<(PathBuf, Comparison)>> = Mutex::const_new(None);
 const CHANGED: BridgeError = BridgeError::Folder {
     message: "The project changed. Compare again before syncing.",
 };
@@ -27,7 +28,7 @@ struct Metadata {
     remote_manifest: Option<Vec<String>>,
 }
 
-#[derive(Serialize, Deserialize, PartialEq, Debug)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct File {
     path: String,
@@ -39,7 +40,7 @@ pub(crate) struct File {
     has_remote: bool,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Comparison {
     project_id: String,
@@ -304,9 +305,10 @@ async fn apply(project: &Project, dir: &Path, id: &str, resolution: &Resolution)
         let _ = fs::remove_file(from);
         let _ = fs::remove_file(base);
         sent?;
-    }
-    if text(download(root, id, path).await?)? != *result {
-        return Err(CHANGED);
+        // Confirm the pushed text landed intact on Overleaf (skip for pull-only files).
+        if text(download(root, id, path).await?)? != *result {
+            return Err(CHANGED);
+        }
     }
     unchanged(root, id, file)?;
     if local_bytes(root, path)?.as_deref() != Some(result.as_bytes()) {
@@ -344,7 +346,9 @@ pub(crate) async fn compare_overleaf(
     let root = state.open_root().ok_or(BridgeError::NoProject)?;
     let id = linked_id(&root)?;
     let storage = history(&app, &root)?;
-    compare(&root, &storage.dir, &id).await
+    let comparison = compare(&root, &storage.dir, &id).await?;
+    *LAST_COMPARISON.lock().await = Some((root, comparison.clone()));
+    Ok(comparison)
 }
 
 fn validate(current: &Comparison, resolutions: &[Resolution]) -> Result<()> {
@@ -376,8 +380,22 @@ pub(crate) async fn sync_overleaf(
     let project = state.project().map_err(|_| BridgeError::NoProject)?;
     let root = project.root();
     let storage = history(&app, root)?;
-    let current = compare(root, &storage.dir, &project_id).await?;
+    // Reuse the just-completed comparison instead of re-downloading and re-probing every file;
+    // local files are verified against disk below and Overleaf enforces `--expected-version`.
+    let cached = LAST_COMPARISON
+        .lock()
+        .await
+        .take()
+        .filter(|(cached_root, c)| cached_root == root && c.project_id == project_id)
+        .map(|(_, c)| c);
+    let current = match cached {
+        Some(c) => c,
+        None => compare(root, &storage.dir, &project_id).await?,
+    };
     validate(&current, &resolutions)?;
+    for resolution in &resolutions {
+        unchanged(root, &project_id, &resolution.file)?;
+    }
     storage.clone().sync_snapshot(false).await.map_err(|_| IO)?;
     let pending = storage.dir.join("unconfirmed");
     for (completed, resolution) in resolutions.iter().enumerate() {
@@ -393,17 +411,21 @@ pub(crate) async fn sync_overleaf(
         }
         fs::remove_file(&pending).map_err(|_| IO)?;
     }
-    let remaining = diff(root, &project_id).await?;
-    if remaining
-        .iter()
-        .any(|(_, path)| resolutions.iter().any(|r| &r.file.path == path))
-    {
-        return Err(CHANGED);
-    }
-    storage
-        .sync_snapshot(remaining.is_empty())
-        .await
-        .map_err(|_| IO)
+    // Only fetch a full trailing project diff when every differing file was synced, so a
+    // partial sync doesn't download the entire remote zip just to learn diffs remain.
+    let verified_all = if resolutions.len() == current.files.len() {
+        let remaining = diff(root, &project_id).await?;
+        if remaining
+            .iter()
+            .any(|(_, path)| resolutions.iter().any(|r| &r.file.path == path))
+        {
+            return Err(CHANGED);
+        }
+        remaining.is_empty()
+    } else {
+        false
+    };
+    storage.sync_snapshot(verified_all).await.map_err(|_| IO)
 }
 
 #[tauri::command]

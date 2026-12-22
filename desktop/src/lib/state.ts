@@ -1,5 +1,6 @@
 // Shared application state: the local-first equivalent of Overleaf's editor context.
 // Actions live in projects.ts, files.ts, compile.ts and sync.ts (all re-exported by store.ts).
+import type { Review } from "./overleaf";
 import type { ReviewItem } from "./review";
 import { reactive } from "vue";
 import {
@@ -80,6 +81,7 @@ export const state = reactive({
   reviewDrafts: new Map<string, string>(),
   reviewMarks: [] as ReviewItem[],
   reviewCached: false,
+  reviewSnapshot: null as { root: string; review: Review; fetchedAt: number; cached: boolean } | null,
   selectedReview: "",
 
   mainDocument: null as string | null,

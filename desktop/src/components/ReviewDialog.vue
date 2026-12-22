@@ -7,7 +7,7 @@ import Btn from "./Btn.vue";
 import Modal from "./Modal.vue";
 
 const props = defineProps<{ action: ReviewAction; quote: string; change?: "insert" | "delete"; projectId: string }>();
-const emit = defineEmits<{ close: []; submitted: [] }>();
+const emit = defineEmits<{ close: []; submitted: [action: ReviewAction] }>();
 
 const labels = {
   add: "Post comment",
@@ -46,9 +46,10 @@ async function submit() {
       return;
     }
     const action = props.action;
-    await overleaf.applyReview(props.projectId, "body" in action ? { ...action, body: body.value.trim() } : action);
+    const payload = "body" in action ? { ...action, body: body.value.trim() } : action;
+    await overleaf.applyReview(props.projectId, payload);
     state.reviewDrafts.delete(key);
-    emit("submitted");
+    emit("submitted", payload);
   } catch (reason) {
     error.value = reason as OverleafError;
   } finally {

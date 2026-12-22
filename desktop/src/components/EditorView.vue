@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { closeProject, compile, importFiles, renameProject, state, syncToPdf } from "../lib/store";
+import { useWordCount, wordCountSummary } from "../lib/wordCount";
 import { syncFromPdfView } from "../lib/pdfSync";
 import { readStored, writeStored } from "../lib/storage";
 import { revealProject } from "../lib/actions";
@@ -24,6 +25,7 @@ const renaming = ref(false);
 const historyOpen = ref(false);
 const paper = ref({ left: "0px", width: "100%" });
 const layers = computed(() => state.ui.layers && state.ui.layout !== "pdf");
+const wordCount = useWordCount();
 const status = computed(() => ({
   error: "Save failed",
   unsaved: "Unsaved changes",
@@ -183,6 +185,15 @@ onBeforeUnmount(() => {
 
       <ImagePreview v-if="imagePreview" />
       <LayerDesk v-if="layers" @position="position" />
+      <button
+        v-if="layers && wordCount"
+        class="word-pill"
+        :title="wordCountSummary(wordCount) + ' — click for breakdown'"
+        aria-label="Word count"
+        @click="state.ui.wordCountOpen = !state.ui.wordCountOpen"
+      >
+        {{ wordCount.words.toLocaleString() }} {{ wordCount.words === 1 ? "word" : "words" }}
+      </button>
       <header v-if="layers" class="manuscript-row" :style="paper">
         <Dropdown class="min-w-0" width="14rem">
           <template #trigger="{ toggle }">
@@ -243,6 +254,16 @@ onBeforeUnmount(() => {
 .mode { padding:4px 11px; font-size:12px; border-radius:9px; }
 .mode[aria-pressed=true] { background:var(--surface); box-shadow:0 1px 3px #20342620; }
 .manuscript { position:absolute; top:84px; bottom:58px; transition:left .28s ease; }
+.word-pill {
+  position:absolute; left:82px; bottom:34px; z-index:31;
+  height:40px; padding:0 13px; border-radius:20px;
+  font-size:12.5px; font-variant-numeric:tabular-nums; color:var(--toolbar-fg);
+  background:color-mix(in srgb, var(--surface) 78%, transparent);
+  -webkit-backdrop-filter:blur(8px); backdrop-filter:blur(8px);
+  box-shadow:var(--glass-rim);
+  display:inline-flex; align-items:center;
+}
+.word-pill:hover { color:var(--action-ink); background:color-mix(in srgb, var(--surface) 92%, transparent); }
 
 @media (prefers-reduced-motion: reduce) { .manuscript, .manuscript-row { transition:none; } }
 .sync-btn {

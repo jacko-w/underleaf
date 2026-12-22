@@ -187,7 +187,16 @@ fn command() -> Result<Command> {
 const STATUS: &[&str] = &["auth", "status", "--json"];
 const SIGN_IN: &[&str] = &["auth", "--browser"];
 const PROJECTS: &[&str] = &["list", "--json"];
-const REVIEW: &[&str] = &["comments", "list", "--context", "2", "--changes", "--json"];
+const REVIEW: &[&str] = &[
+    "comments",
+    "list",
+    "--context",
+    "2",
+    "--changes",
+    "--concurrency",
+    "8",
+    "--json",
+];
 
 // Only fixed arguments are safe to include in diagnostics.
 fn command_label(args: &[&str]) -> String {

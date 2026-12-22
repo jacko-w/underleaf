@@ -195,59 +195,97 @@ const CMD_NAME_RE = /\\[a-zA-Z@]+\*?/g;
 const PUNCT_RE = /[{}[\]&~\\]/g;
 const WORD_RE = /[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu;
 
+interface FileWordStats {
+  text: string;
+  inBody: boolean;
+  words: number;
+  headers: number;
+  mathInline: number;
+  mathDisplay: number;
+  includes: string[];
+}
+
+const wordCountCache = new Map<string, FileWordStats>();
+
+function countSingleFile(path: string, raw: string, inBody: boolean): FileWordStats {
+  const key = `${inBody ? "1" : "0"}:${path}`;
+  const cached = wordCountCache.get(key);
+  if (cached && cached.text === raw) return cached;
+
+  let src = raw.split("\n").map(stripComment).join("\n");
+  const begin = src.indexOf("\\begin{document}");
+  if (!inBody) {
+    if (begin < 0) {
+      const empty: FileWordStats = { text: raw, inBody, words: 0, headers: 0, mathInline: 0, mathDisplay: 0, includes: [] };
+      wordCountCache.set(key, empty);
+      return empty;
+    }
+    src = src.slice(begin + "\\begin{document}".length);
+  }
+  const end = src.indexOf("\\end{document}");
+  if (end >= 0) src = src.slice(0, end);
+
+  const includes = extractIncludes(src, dirname(path));
+  let headers = 0;
+  let mathInline = 0;
+  let mathDisplay = 0;
+
+  if (src.includes("\\begin{")) {
+    for (const rule of NON_TEXT_ENV_RULES) {
+      src = src.replace(rule.re, (block) => {
+        if (rule.isMath) mathDisplay++;
+        // Captions still count as text.
+        if (!block.includes("\\caption{")) return " ";
+        const captions: string[] = [];
+        CAPTION_RE.lastIndex = 0;
+        let m: RegExpExecArray | null;
+        while ((m = CAPTION_RE.exec(block))) captions.push(m[1]);
+        return ` ${captions.join(" ")} `;
+      });
+    }
+  }
+  src = src.replace(DISPLAY_MATH_RE, () => {
+    mathDisplay++;
+    return " ";
+  });
+  src = src.replace(INLINE_MATH_RE, () => {
+    mathInline++;
+    return " ";
+  });
+  src = src.replace(HEADER_RE, (_m, title: string) => {
+    headers++;
+    return ` ${title} `;
+  });
+  // Drop commands whose arguments are not prose, then remaining command names.
+  src = src
+    .replace(NON_PROSE_CMD_RE, " ")
+    .replace(CMD_NAME_RE, " ")
+    .replace(PUNCT_RE, " ");
+  const words = src.match(WORD_RE)?.length ?? 0;
+
+  // Keep cache bounded across project switches.
+  if (wordCountCache.size > 200) wordCountCache.clear();
+  const stats: FileWordStats = { text: raw, inBody, words, headers, mathInline, mathDisplay, includes };
+  wordCountCache.set(key, stats);
+  return stats;
+}
+
 /** texcount-style word count over the main document and everything it includes. */
 export function countWords(main: string, texts: Record<string, string>): WordCount {
   const result: WordCount = { words: 0, headers: 0, mathInline: 0, mathDisplay: 0, files: 0 };
   const visited = new Set<string>();
 
   const visit = (path: string, inBody: boolean) => {
-    if (visited.has(path) || texts[path] === undefined) return;
+    const raw = texts[path];
+    if (visited.has(path) || raw === undefined) return;
     visited.add(path);
     result.files++;
-    let src = texts[path].split("\n").map(stripComment).join("\n");
-    const begin = src.indexOf("\\begin{document}");
-    if (!inBody) {
-      if (begin < 0) return;
-      src = src.slice(begin + "\\begin{document}".length);
-    }
-    const end = src.indexOf("\\end{document}");
-    if (end >= 0) src = src.slice(0, end);
-
-    for (const inc of extractIncludes(src, dirname(path))) visit(inc, true);
-
-    if (src.includes("\\begin{")) {
-      for (const rule of NON_TEXT_ENV_RULES) {
-        src = src.replace(rule.re, (block) => {
-          if (rule.isMath) result.mathDisplay++;
-          // Captions still count as text.
-          if (!block.includes("\\caption{")) return " ";
-          const captions: string[] = [];
-          CAPTION_RE.lastIndex = 0;
-          let m: RegExpExecArray | null;
-          while ((m = CAPTION_RE.exec(block))) captions.push(m[1]);
-          return ` ${captions.join(" ")} `;
-        });
-      }
-    }
-    src = src.replace(DISPLAY_MATH_RE, () => {
-      result.mathDisplay++;
-      return " ";
-    });
-    src = src.replace(INLINE_MATH_RE, () => {
-      result.mathInline++;
-      return " ";
-    });
-    src = src.replace(HEADER_RE, (_m, title: string) => {
-      result.headers++;
-      return ` ${title} `;
-    });
-    // Drop commands whose arguments are not prose, then remaining command names.
-    src = src
-      .replace(NON_PROSE_CMD_RE, " ")
-      .replace(CMD_NAME_RE, " ")
-      .replace(PUNCT_RE, " ");
-    const words = src.match(WORD_RE);
-    result.words += words?.length ?? 0;
+    const stats = countSingleFile(path, raw, inBody);
+    for (const inc of stats.includes) visit(inc, true);
+    result.words += stats.words;
+    result.headers += stats.headers;
+    result.mathInline += stats.mathInline;
+    result.mathDisplay += stats.mathDisplay;
   };
 
   visit(main, false);

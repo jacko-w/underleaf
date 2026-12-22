@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { state } from "../lib/store";
+import { useWordCount, wordCountSummary } from "../lib/wordCount";
 import { iconForFile } from "./fileIcons";
 import BinaryPreview from "./BinaryPreview.vue";
 import CodeEditor from "./CodeEditor.vue";
@@ -9,6 +10,7 @@ import Icon from "./Icon.vue";
 defineProps<{ minimal?: boolean }>();
 const crumbs = computed(() => state.openPath?.split("/") ?? []);
 const fileIcon = computed(() => (state.openPath ? iconForFile(state.openPath) : null));
+const wordCount = useWordCount();
 </script>
 
 <template>
@@ -39,10 +41,18 @@ const fileIcon = computed(() => (state.openPath ? iconForFile(state.openPath) : 
       </div>
     </div>
 
-    <!-- Status bar: cursor position (bottom right) -->
+    <!-- Status bar: word count and cursor position (bottom right) -->
     <div v-if="!minimal" class="flex h-6 shrink-0 items-center gap-4 border-t border-divider bg-toolbar px-3 text-[11.5px] text-toolbar-fg/75">
       <span v-if="state.openKind === 'text'">{{ state.openPath?.split(".").pop()?.toUpperCase() }}</span>
       <div class="flex-1" />
+      <button
+        v-if="wordCount"
+        class="tabular-nums hover:text-toolbar-fg"
+        :title="wordCountSummary(wordCount) + ' — click for details'"
+        @click="state.ui.wordCountOpen = !state.ui.wordCountOpen"
+      >
+        {{ wordCount.words.toLocaleString() }} {{ wordCount.words === 1 ? "word" : "words" }}
+      </button>
       <span v-if="state.openKind === 'text'">Line {{ state.cursor.line }}, Column {{ state.cursor.col }}</span>
     </div>
   </div>
