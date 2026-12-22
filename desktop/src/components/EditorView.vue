@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { closeProject, compile, importFiles, renameProject, state, syncToPdf } from "../lib/store";
@@ -58,14 +58,14 @@ const sidebarWidth = ref(stored("sidebarWidth", 240));
 const pdfRatio = ref(stored("pdfRatio", 0.5));
 const splitArea = ref<HTMLDivElement>();
 
-watch([sidebarWidth, pdfRatio], () => {
+function saveLayoutSizes() {
   try {
     writeStored("sidebarWidth", String(sidebarWidth.value));
     writeStored("pdfRatio", String(pdfRatio.value));
   } catch {
     /* ignore */
   }
-});
+}
 
 function dragSidebar(dx: number) {
   state.ui.sidebarCollapsed = false;
@@ -129,7 +129,7 @@ onBeforeUnmount(() => {
       />
       <template v-else-if="!layers && !state.ui.sidebarCollapsed">
         <Sidebar :style="{ width: `${sidebarWidth}px` }" class="shrink-0" />
-        <ResizeHandle title="Drag to resize, double-click to hide" @drag="dragSidebar" @toggle="state.ui.sidebarCollapsed = true" />
+        <ResizeHandle title="Drag to resize, double-click to hide" @drag="dragSidebar" @drag-end="saveLayoutSizes" @toggle="state.ui.sidebarCollapsed = true" />
       </template>
       <!-- Collapsed sidebar: a slim strip with the arrow to bring it back -->
       <div v-else-if="!layers" class="flex w-9 shrink-0 flex-col items-center border-r border-divider bg-sidebar text-sidebar-fg">
@@ -149,7 +149,7 @@ onBeforeUnmount(() => {
         </section>
 
         <!-- SyncTeX arrows live on the divider, as in Overleaf -->
-        <ResizeHandle v-if="!layers && showEditor && showPdf" class="w-[14px]!" @drag="dragSplit">
+        <ResizeHandle v-if="!layers && showEditor && showPdf" class="w-[14px]!" @drag="dragSplit" @drag-end="saveLayoutSizes">
           <div class="flex flex-col gap-1.5">
             <button
               class="sync-btn"

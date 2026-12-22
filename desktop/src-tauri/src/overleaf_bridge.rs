@@ -306,9 +306,18 @@ pub(crate) async fn overleaf_review(
     }
     review.project_id = project_id;
     review.refreshed = crate::backups::now();
-    review.cache_failed = crate::backups::History::open(&app, &root)
-        .and_then(|history| history.cache(&review))
-        .is_err();
+    let cache_root = root.clone();
+    let cache_data = serde_json::to_vec_pretty(&review).ok();
+    review.cache_failed = match cache_data {
+        Some(bytes) => tokio::task::spawn_blocking(move || {
+            crate::backups::History::open(&app, &cache_root)?.cache_bytes(&bytes)
+        })
+        .await
+        .map_err(|_| ())
+        .and_then(|r| r.map_err(|_| ()))
+        .is_err(),
+        None => true,
+    };
     Ok(review)
 }
 

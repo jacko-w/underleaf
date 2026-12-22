@@ -378,10 +378,7 @@ pub(crate) async fn sync_overleaf(
     let storage = history(&app, root)?;
     let current = compare(root, &storage.dir, &project_id).await?;
     validate(&current, &resolutions)?;
-    history(&app, root)?
-        .sync_snapshot(false)
-        .await
-        .map_err(|_| IO)?;
+    storage.clone().sync_snapshot(false).await.map_err(|_| IO)?;
     let pending = storage.dir.join("unconfirmed");
     for (completed, resolution) in resolutions.iter().enumerate() {
         if state.open_root().as_deref() != Some(root) {
@@ -442,20 +439,24 @@ pub(crate) async fn sync_draft(
     draft: Option<String>,
 ) -> Result<Option<String>> {
     let root = state.open_root().ok_or(BridgeError::NoProject)?;
-    linked_id(&root)?;
-    let dir = history(&app, &root)?.dir;
-    let path = dir.join("sync-draft.json");
-    if let Some(data) = draft {
-        let tmp = dir.join(".draft.tmp");
-        fs::write(&tmp, data).map_err(|_| IO)?;
-        fs::rename(tmp, path).map_err(|_| IO)?;
-        return Ok(None);
-    }
-    match fs::read_to_string(path) {
-        Ok(data) => Ok(Some(data)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(_) => Err(IO),
-    }
+    tokio::task::spawn_blocking(move || {
+        linked_id(&root)?;
+        let dir = history(&app, &root)?.dir;
+        let path = dir.join("sync-draft.json");
+        if let Some(data) = draft {
+            let tmp = dir.join(".draft.tmp");
+            fs::write(&tmp, data).map_err(|_| IO)?;
+            fs::rename(tmp, path).map_err(|_| IO)?;
+            return Ok(None);
+        }
+        match fs::read_to_string(path) {
+            Ok(data) => Ok(Some(data)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(_) => Err(IO),
+        }
+    })
+    .await
+    .map_err(|_| IO)?
 }
 
 #[cfg(test)]

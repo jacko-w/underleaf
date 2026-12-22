@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from "vue";
 import { extension, state } from "../lib/store";
 import Icon from "./Icon.vue";
-import PdfViewer from "./PdfViewer.vue";
+
+const PdfViewer = defineAsyncComponent(() => import("./PdfViewer.vue"));
 
 const url = ref<string | null>(null);
 const mime = computed(() => {
@@ -14,7 +15,7 @@ watch(
   () => state.binaryData,
   (data) => {
     if (url.value) URL.revokeObjectURL(url.value);
-    url.value = data && state.openKind === "image" ? URL.createObjectURL(new Blob([data.slice()], { type: mime.value })) : null;
+    url.value = data && state.openKind === "image" ? URL.createObjectURL(new Blob([data as Uint8Array<ArrayBuffer>], { type: mime.value })) : null;
   },
   { immediate: true },
 );

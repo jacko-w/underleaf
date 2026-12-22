@@ -141,6 +141,7 @@ export type EditorCommand = "find" | "replace" | "gotoLine" | "comment" | "bold"
 
 export const editorBridge: {
   selection?: () => { position: number; text: string } | null;
+  getContent?: () => string | null;
   setContent?: (text: string) => void;
   goto?: (line: number, column?: number, length?: number) => void;
   focus?: () => void;

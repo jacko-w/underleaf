@@ -34,6 +34,8 @@ interface PageSlot {
   el: HTMLDivElement;
   width: number; // PDF points at scale 1
   height: number;
+  top: number; // cached offsetTop in px
+  heightPx: number; // cached offsetHeight in px
   renderedScale: number | null;
   task: RenderTask | null;
   textLayer: pdfjs.TextLayer | null;
@@ -53,9 +55,22 @@ let mode: ZoomMode = "fit-width";
 let currentPage = 1;
 let loadToken = 0;
 let rafPending = false;
+let zoomRenderTimer: ReturnType<typeof setTimeout> | undefined;
+let lastEmitted: ViewerState | null = null;
 
 function emitState() {
-  emit("state", { page: currentPage, numPages: slots.length, scale, mode });
+  const numPages = slots.length;
+  if (
+    lastEmitted &&
+    lastEmitted.page === currentPage &&
+    lastEmitted.numPages === numPages &&
+    lastEmitted.scale === scale &&
+    lastEmitted.mode === mode
+  ) {
+    return;
+  }
+  lastEmitted = { page: currentPage, numPages, scale, mode };
+  emit("state", lastEmitted);
 }
 
 // ---------------------------------------------------------------------------
@@ -137,7 +152,7 @@ function buildSlots(sizes: Size[]) {
       el.dataset.page = String(i + 1);
       host.appendChild(el);
     }
-    return { el, ...size, renderedScale: null, task: null, textLayer: null };
+    return { el, ...size, top: 0, heightPx: 0, renderedScale: null, task: null, textLayer: null };
   });
   oldEls.slice(sizes.length).forEach((el) => el.remove());
   pageCount.value = slots.length;
@@ -162,11 +177,17 @@ function computeFitScale() {
 }
 
 function layout() {
+  let y = margin;
   for (const s of slots) {
-    s.el.style.width = `${Math.floor(s.width * scale)}px`;
-    s.el.style.height = `${Math.floor(s.height * scale)}px`;
+    const w = Math.floor(s.width * scale);
+    const h = Math.floor(s.height * scale);
+    s.el.style.width = `${w}px`;
+    s.el.style.height = `${h}px`;
     s.el.style.setProperty("--scale-factor", String(scale));
     s.el.style.setProperty("--total-scale-factor", String(scale));
+    s.top = y;
+    s.heightPx = h;
+    y += h + PAGE_GAP;
   }
   drawHighlights(false);
   emitState();
@@ -174,7 +195,7 @@ function layout() {
 
 function pageTop(page: number): number {
   const s = slots[page - 1];
-  return s ? s.el.offsetTop - margin : 0;
+  return s ? s.top - margin : 0;
 }
 
 function offsetWithinPage(page: number): number {
@@ -206,16 +227,17 @@ function renderVisible() {
   const dropBottom = sc.scrollTop + sc.clientHeight * 5;
   const mid = sc.scrollTop + sc.clientHeight / 3;
   const wanted: { i: number; d: number }[] = [];
-  slots.forEach((s, i) => {
-    const t = s.el.offsetTop;
-    const b = t + s.el.offsetHeight;
+  for (let i = 0; i < slots.length; i++) {
+    const s = slots[i];
+    const t = s.top;
+    const b = t + s.heightPx;
     if (t <= mid && b + PAGE_GAP > mid) currentPage = i + 1;
     if (b >= keepTop && t <= keepBottom) {
       if (s.renderedScale !== scale) wanted.push({ i, d: Math.abs((t + b) / 2 - mid) });
     } else if ((b < dropTop || t > dropBottom) && s.renderedScale !== null) {
       releasePage(s);
     }
-  });
+  }
   renderQueue = wanted.sort((a, b) => a.d - b.d).map((w) => w.i);
   emitState();
   void drainQueue();
@@ -238,10 +260,14 @@ async function drainQueue() {
   if (rendering) return;
   rendering = true;
   try {
+    let sliceStart = performance.now();
     while (renderQueue.length) {
       const index = renderQueue.shift()!;
       await renderPage(index);
-      await new Promise((r) => setTimeout(r, 0));
+      if (renderQueue.length && performance.now() - sliceStart > 8) {
+        await new Promise<void>((r) => requestAnimationFrame(() => r()));
+        sliceStart = performance.now();
+      }
     }
   } finally {
     rendering = false;
@@ -313,7 +339,7 @@ async function renderPage(index: number) {
   textLayer.render().catch(() => undefined);
 }
 
-function setScale(next: number, nextMode: ZoomMode) {
+function setScale(next: number, nextMode: ZoomMode, debounceRender = false) {
   const sc = scroller.value;
   if (!sc) return; // unmounted (e.g. a resize timer firing after the project closed)
   // Anchor the top visible page even when the page indicator is already
@@ -333,7 +359,12 @@ function setScale(next: number, nextMode: ZoomMode) {
   if (typeof nextMode !== "number") computeFitScale();
   layout();
   sc.scrollTop = pageTop(page) + offset * scale;
-  scheduleRender();
+  clearTimeout(zoomRenderTimer);
+  if (debounceRender) {
+    zoomRenderTimer = setTimeout(scheduleRender, 110);
+  } else {
+    scheduleRender();
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -401,7 +432,8 @@ function onWheel(e: WheelEvent) {
   e.preventDefault();
   if (props.compact) return;
   const factor = Math.exp(-e.deltaY / 100);
-  setScale(scale * factor, scale * factor);
+  // Stretch the existing canvas immediately at 60fps, then re-render crisply once the pinch settles.
+  setScale(scale * factor, scale * factor, true);
 }
 
 // ---------------------------------------------------------------------------
@@ -427,9 +459,11 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   clearTimeout(resizeTimer);
+  clearTimeout(zoomRenderTimer);
   resizeObserver?.disconnect();
   loadToken++;
-  slots.forEach((s) => s.task?.cancel());
+  renderQueue = [];
+  slots.forEach(releasePage);
   void docTask?.destroy();
   doc = null;
   docTask = null;
@@ -478,6 +512,8 @@ watch(
 :deep(.pdf-canvas) {
   position: absolute;
   inset: 0;
+  width: 100% !important;
+  height: 100% !important;
   display: block;
 }
 :deep(.textLayer) {

@@ -25,19 +25,7 @@ Connect an agent, e.g. with Claude Code:
 
 Logs go to stderr; set RUST_LOG=debug for more detail.";
 
-#[tokio::main]
-async fn main() -> Result<()> {
-    // stdout belongs to the MCP protocol, so logs must always go to stderr.
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
-        )
-        .with_writer(std::io::stderr)
-        .with_ansi(false)
-        .init();
-    // MCP clients are often GUI apps that launch servers with a minimal PATH.
-    texcraft_core::env::fix_path();
-
+fn main() -> Result<()> {
     let mut mcp = false;
     let mut root: Option<PathBuf> = None;
     let mut args = std::env::args().skip(1);
@@ -53,13 +41,25 @@ async fn main() -> Result<()> {
         }
     }
 
+    // stdout belongs to the MCP protocol, so logs must always go to stderr.
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
+        .with_writer(std::io::stderr)
+        .with_ansi(false)
+        .init();
+    // Must run before any Tokio worker threads are spawned.
+    texcraft_core::env::fix_path();
+
     let root = match root {
         Some(r) => r,
         None => std::env::current_dir()?,
     };
 
     if mcp {
-        mcp_server::run(root).await
+        let runtime = tokio::runtime::Runtime::new().context("failed to start tokio runtime")?;
+        runtime.block_on(mcp_server::run(root))
     } else {
         system_check();
         Ok(())

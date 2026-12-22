@@ -1,9 +1,28 @@
 <script setup lang="ts">
-import { computed } from "vue";
-import { countWords } from "../lib/latex";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { countWords, type WordCount } from "../lib/latex";
 import { state } from "../lib/store";
 
-const count = computed(() => (state.mainDocument ? countWords(state.mainDocument, state.texts) : null));
+const count = ref<WordCount | null>(null);
+let timer: ReturnType<typeof setTimeout> | undefined;
+
+function recompute() {
+  count.value = state.mainDocument ? countWords(state.mainDocument, state.texts) : null;
+}
+
+watch(() => state.mainDocument, () => {
+  clearTimeout(timer);
+  recompute();
+}, { immediate: true });
+
+// Re-counting every included file on each keystroke stalls typing when the panel is pinned open.
+watch(() => [state.content, ...Object.values(state.texts)], () => {
+  clearTimeout(timer);
+  timer = setTimeout(recompute, 250);
+});
+
+onBeforeUnmount(() => clearTimeout(timer));
+
 const rows = computed(() =>
   count.value
     ? [

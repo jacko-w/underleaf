@@ -23,22 +23,51 @@ export function targetFolder(): string {
   return node?.isDir ? sel : dirname(sel);
 }
 
-export async function indexProject() {
-  const paths = allFiles(state.tree).filter((p) => /\.(tex|bib)$/.test(p));
+const labelCache = new Map<string, { text: string; labels: string[] }>();
+const bibCache = new Map<string, { text: string; keys: { key: string; info: string }[] }>();
+
+export async function indexProject(skip?: Set<string>) {
+  const gen = session.generation;
+  const paths = allFiles(state.tree).filter((p) => /\.(tex|bib)$/.test(p) && !skip?.has(p));
   const entries = await Promise.all(
     paths.map(async (p) => [p, await ipc.readFile(p).catch(() => "")] as const),
   );
-  state.texts = Object.fromEntries(entries);
+  if (gen !== session.generation) return;
+  for (const [p, text] of entries) {
+    // Don't clobber the open file if the user already started editing it.
+    if (p === state.openPath && state.texts[p] !== undefined) continue;
+    state.texts[p] = text;
+  }
 }
 
 export function projectLabels(): string[] {
-  return [...new Set(Object.entries(state.texts).filter(([p]) => p.endsWith(".tex")).flatMap(([, t]) => extractLabels(t)))];
+  syncContentFromEditor();
+  const seen = new Set<string>();
+  for (const [p, text] of Object.entries(state.texts)) {
+    if (!p.endsWith(".tex")) continue;
+    let cached = labelCache.get(p);
+    if (!cached || cached.text !== text) {
+      cached = { text, labels: extractLabels(text) };
+      labelCache.set(p, cached);
+    }
+    for (const label of cached.labels) seen.add(label);
+  }
+  return [...seen];
 }
 
 export function projectBibKeys(): { key: string; info: string }[] {
-  return Object.entries(state.texts)
-    .filter(([p]) => p.endsWith(".bib"))
-    .flatMap(([, t]) => extractBibKeys(t));
+  syncContentFromEditor();
+  const out: { key: string; info: string }[] = [];
+  for (const [p, text] of Object.entries(state.texts)) {
+    if (!p.endsWith(".bib")) continue;
+    let cached = bibCache.get(p);
+    if (!cached || cached.text !== text) {
+      cached = { text, keys: extractBibKeys(text) };
+      bibCache.set(p, cached);
+    }
+    out.push(...cached.keys);
+  }
+  return out;
 }
 
 export async function newFile(name: string) {
@@ -126,14 +155,39 @@ export async function importFiles(paths: string[], targetDir = targetFolder()) {
 // ---------------------------------------------------------------------------
 
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
+let contentSyncTimer: ReturnType<typeof setTimeout> | undefined;
 const SAVE_DELAY = 600;
+const CONTENT_SYNC_DELAY = 120;
 
 /** Drops a pending autosave (the project is closing; its edits were already flushed). */
 export function cancelPendingSave() {
   clearTimeout(saveTimer);
+  clearTimeout(contentSyncTimer);
 }
 
-export async function openFile(path: string) {
+export function clearFileCaches() {
+  ownWrites.clear();
+  labelCache.clear();
+  bibCache.clear();
+  clearTimeout(contentSyncTimer);
+}
+
+/** Pulls the latest text from CodeMirror into reactive state when a consumer needs it now. */
+export function syncContentFromEditor() {
+  clearTimeout(contentSyncTimer);
+  if (state.openKind !== "text" || !state.openPath) return;
+  const text = editorBridge.getContent?.();
+  if (text == null) return;
+  if (text !== state.content) {
+    state.content = text;
+    if (/\.(tex|bib)$/.test(state.openPath)) state.texts[state.openPath] = text;
+  }
+  if (state.saveState !== "saving") {
+    state.saveState = text === state.savedContent ? "saved" : "unsaved";
+  }
+}
+
+export async function openFile(path: string, preloadedText?: string) {
   if (path === state.openPath) return;
   await flushSave();
   const gen = session.generation;
@@ -141,8 +195,9 @@ export async function openFile(path: string) {
   state.selectedPath = path;
   state.binaryData = null;
   if (kind === "text") {
-    const text = await guarded(() => ipc.readFile(path));
+    const text = preloadedText !== undefined ? preloadedText : await guarded(() => ipc.readFile(path));
     if (text === undefined || gen !== session.generation) return;
+    clearTimeout(contentSyncTimer);
     state.openPath = path;
     state.openKind = kind;
     state.content = state.savedContent = text;
@@ -151,6 +206,7 @@ export async function openFile(path: string) {
     await nextTick();
     editorBridge.setContent?.(text);
   } else {
+    clearTimeout(contentSyncTimer);
     state.openPath = path;
     state.openKind = kind;
     const data = (await guarded(() => ipc.readBinary(path))) ?? null;
@@ -158,8 +214,22 @@ export async function openFile(path: string) {
   }
 }
 
-/** Called by the editor on every document change. */
+/**
+ * Lightweight hook called on every CodeMirror edit: avoids serializing the full document
+ * on every keystroke while keeping save state, autosave and auto-compile immediate.
+ */
+export function markContentDirty() {
+  if (state.saveState !== "saving") state.saveState = "unsaved";
+  clearTimeout(contentSyncTimer);
+  contentSyncTimer = setTimeout(syncContentFromEditor, CONTENT_SYNC_DELAY);
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => void save(), SAVE_DELAY);
+  if (state.autoCompile) scheduleAutoCompile();
+}
+
+/** Called by the editor or tests to apply a full document string immediately. */
 export function updateContent(text: string) {
+  clearTimeout(contentSyncTimer);
   if (text === state.content) return;
   state.content = text;
   if (state.openPath && /\.(tex|bib)$/.test(state.openPath)) state.texts[state.openPath] = text;
@@ -185,11 +255,13 @@ let saveChain: Promise<void> = Promise.resolve();
 
 export function save(): Promise<void> {
   clearTimeout(saveTimer);
+  syncContentFromEditor();
   saveChain = saveChain.then(saveNow, saveNow);
   return saveChain;
 }
 
 async function saveNow() {
+  syncContentFromEditor();
   const path = state.openPath;
   if (!path || state.openKind !== "text" || state.content === state.savedContent) return;
   // A disk conflict is pending: never overwrite the other version behind the user's back.
@@ -201,7 +273,8 @@ async function saveNow() {
     await ipc.writeFile(path, content);
     if (state.openPath === path) {
       state.savedContent = content;
-      state.saveState = state.content === content ? "saved" : "unsaved";
+      const latest = editorBridge.getContent?.() ?? state.content;
+      state.saveState = latest === content ? "saved" : "unsaved";
       state.lastSavedAt = Date.now();
     }
   } catch (e) {
@@ -211,6 +284,7 @@ async function saveNow() {
 }
 
 export async function flushSave() {
+  syncContentFromEditor();
   if (state.saveState === "unsaved" || state.saveState === "error") await save();
   else await saveChain;
 }
@@ -222,6 +296,7 @@ export async function resolveConflict(keep: "mine" | "disk") {
   state.conflict = null;
   if (c.path !== state.openPath) return;
   if (keep === "disk") {
+    clearTimeout(contentSyncTimer);
     if (c.diskText === null) {
       resolveDeletedOpenFile(c.path);
       return;
@@ -230,6 +305,7 @@ export async function resolveConflict(keep: "mine" | "disk") {
     state.saveState = "saved";
     editorBridge.setContent?.(c.diskText);
   } else {
+    syncContentFromEditor();
     state.savedContent = c.diskText ?? "";
     state.saveState = "unsaved";
     await save();
@@ -239,13 +315,30 @@ export async function resolveConflict(keep: "mine" | "disk") {
 
 /** Applies edits made outside the app (another editor, or an AI agent through MCP). */
 export async function onExternalChange(paths: string[]) {
-  await refreshTree();
-  for (const p of paths) {
-    if (!/\.(tex|bib)$/.test(p) && p !== state.openPath) continue;
-    const text = await ipc.readFile(p).catch(() => null);
+  syncContentFromEditor();
+  const textPaths = paths.filter((p) => /\.(tex|bib)$/.test(p) || p === state.openPath);
+  const reads = await Promise.all(
+    textPaths.map(async (p) => [p, await ipc.readFile(p).catch(() => null)] as const),
+  );
+  const readMap = new Map<string, string | null>(reads);
+
+  // Skip a full recursive tree walk when every event is just our own autosave echo.
+  const allKnownOwnWrites =
+    paths.length > 0 &&
+    paths.every((p) => {
+      const node = findNode(p);
+      if (!node || node.isDir) return false;
+      const text = readMap.get(p);
+      return text !== undefined && text !== null && !!ownWrites.get(p)?.includes(text);
+    });
+  if (!allKnownOwnWrites) await refreshTree();
+
+  for (const [p, text] of reads) {
     if (text === null) {
       if (findNode(p)) continue; // still there, unreadable for another reason: leave it alone
       delete state.texts[p];
+      labelCache.delete(p);
+      bibCache.delete(p);
       if (p === state.openPath && state.openKind === "text") {
         if (state.content === state.savedContent) resolveDeletedOpenFile(p);
         // Deleted while edited: ask, instead of silently recreating it on the next autosave.
@@ -258,6 +351,7 @@ export async function onExternalChange(paths: string[]) {
     if (/\.(tex|bib)$/.test(p)) state.texts[p] = text;
     if (p === state.openPath && state.openKind === "text" && text !== state.content) {
       if (state.content === state.savedContent && state.saveState !== "saving") {
+        clearTimeout(contentSyncTimer);
         state.content = state.savedContent = text;
         editorBridge.setContent?.(text);
         notify(`${basename(p)} was updated on disk`);

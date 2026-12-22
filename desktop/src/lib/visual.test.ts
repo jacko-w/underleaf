@@ -14,6 +14,10 @@ it("keeps prose editable and reveals an equation at the cursor without rewriting
   const from = doc.indexOf("short");
   const changed = edit.state.update({ changes: { from, to: from + 5, insert: "longer" } });
   expect(changed.state.doc.toString()).toBe(doc.replace("short", "longer"));
+
+  // Moving the cursor within plain prose reuses the existing DecorationSet without rebuilding.
+  const proseMove = start.update({ selection: { anchor: 1 } });
+  expect(proseMove.state.field(visual)).toBe(start.field(visual));
 });
 
 it("leaves commented, literal and incomplete TeX alone", () => {

@@ -17,10 +17,17 @@ struct Difference {
     saved: Option<String>,
 }
 
-fn fingerprint(path: &Path) -> Result<Vec<u8>> {
+fn fingerprint(path: &Path) -> Result<[u8; 32]> {
     let mut hash = Sha256::new();
     std::io::copy(&mut fs::File::open(path)?, &mut hash)?;
-    Ok(hash.finalize().to_vec())
+    Ok(hash.finalize().into())
+}
+
+fn same_file_contents(a: &Path, b: &Path) -> Result<bool> {
+    if a.metadata()?.len() != b.metadata()?.len() {
+        return Ok(false);
+    }
+    Ok(fingerprint(a)? == fingerprint(b)?)
 }
 
 fn text(path: &Path, budget: &mut usize) -> Result<Option<String>> {
@@ -39,10 +46,12 @@ fn text(path: &Path, budget: &mut usize) -> Result<Option<String>> {
 
 impl History {
     pub(super) fn version(&self, id: u64) -> Result<Version> {
-        self.versions()?
-            .into_iter()
-            .find(|v| v.created == id)
-            .ok_or_else(|| anyhow::anyhow!("Version no longer available."))
+        let path = self.dir.join(id.to_string()).join("snapshot.json");
+        let data = fs::read(path).map_err(|_| anyhow::anyhow!("Version no longer available."))?;
+        let version: Version = serde_json::from_slice(&data)
+            .map_err(|_| anyhow::anyhow!("Version no longer available."))?;
+        ensure!(version.created == id, "Version no longer available.");
+        Ok(version)
     }
 
     pub(super) fn saved_review(&self, version: &Version) -> Result<Option<Review>> {
@@ -66,46 +75,63 @@ impl History {
         let _lock = WRITER.lock().unwrap();
         let version = self.version(id)?;
         let saved = self.dir.join(id.to_string()).join("project");
-        let (paths, hash) = contents(&saved)?;
+        let saved_snap = contents_with_hashes(&saved)?;
         ensure!(
-            hash == version.digest && paths == version.files,
+            saved_snap.digest == version.digest && saved_snap.files == version.files,
             "This version is damaged."
         );
-        let (current, digest) = contents(&self.root)?;
-        let mut files = Vec::new();
+        let current_snap = contents_with_hashes(&self.root)?;
+        let digest = current_snap.digest;
+        let current_hashes = current_snap.hashes;
+        let saved_hashes = saved_snap.hashes;
+        let current_set: BTreeSet<_> = current_snap.files.into_iter().collect();
+        let saved_set: BTreeSet<_> = saved_snap.files.into_iter().collect();
+        let all_paths: Vec<PathBuf> = current_set.union(&saved_set).cloned().collect();
+        let actions: Vec<&'static str> = all_paths
+            .iter()
+            .map(|path| {
+                if !current_set.contains(path) {
+                    "Add"
+                } else if !saved_set.contains(path) {
+                    "Remove"
+                } else if current_hashes.get(path) == saved_hashes.get(path) {
+                    "Unchanged"
+                } else {
+                    "Replace"
+                }
+            })
+            .collect();
+
+        // Give changed files first claim on the 4 MB preview budget so large unchanged
+        // files earlier in the alphabet don't crowd out actual diffs.
         let mut budget = 4 * 1024 * 1024;
-        let current: BTreeSet<_> = current.into_iter().collect();
-        let paths: BTreeSet<_> = paths.into_iter().collect();
-        for path in current.union(&paths) {
-            let a = self.root.join(path);
-            let b = saved.join(path);
-            let action = if !current.contains(path) {
-                "Add"
-            } else if !paths.contains(path) {
-                "Remove"
-            } else if fingerprint(&a)? == fingerprint(&b)? {
-                "Unchanged"
-            } else {
-                "Replace"
-            };
-            files.push(Difference {
-                path: path.clone(),
-                action,
-                current: if matches!(action, "Add" | "Unchanged") {
-                    Some(String::new())
-                } else {
-                    text(&a, &mut budget)?
-                },
-                saved: if action == "Remove" {
-                    Some(String::new())
-                } else {
-                    text(&b, &mut budget)?
-                },
-            });
+        let mut files: Vec<Option<Difference>> = (0..all_paths.len()).map(|_| None).collect();
+        for pass_changed in [true, false] {
+            for (idx, (path, &action)) in all_paths.iter().zip(&actions).enumerate() {
+                if (action != "Unchanged") != pass_changed {
+                    continue;
+                }
+                let a = self.root.join(path);
+                let b = saved.join(path);
+                files[idx] = Some(Difference {
+                    path: path.clone(),
+                    action,
+                    current: if matches!(action, "Add" | "Unchanged") {
+                        Some(String::new())
+                    } else {
+                        text(&a, &mut budget)?
+                    },
+                    saved: if action == "Remove" {
+                        Some(String::new())
+                    } else {
+                        text(&b, &mut budget)?
+                    },
+                });
+            }
         }
         Ok(Preview {
             digest,
-            files,
+            files: files.into_iter().flatten().collect(),
             review: self.saved_review(&version)?,
         })
     }
@@ -172,7 +198,7 @@ fn apply(root: &Path, stage: &Path, current: &[PathBuf], version: &Version) -> R
                 from.symlink_metadata()?.is_file(),
                 "A project file changed during restore."
             );
-            if needed.contains(path) && fingerprint(&from)? == fingerprint(&staged.join(path))? {
+            if needed.contains(path) && same_file_contents(&from, &staged.join(path))? {
                 needed.remove(path);
                 continue;
             }
@@ -215,10 +241,15 @@ pub(crate) async fn preview_version(
     state: State<'_, AppState>,
     id: u64,
 ) -> CmdResult<Preview> {
-    let history = current(&app, &state)?;
-    tokio::task::spawn_blocking(move || history.preview(id).map_err(err))
-        .await
-        .map_err(err)?
+    let root = state.open_root().ok_or("No open project")?;
+    tokio::task::spawn_blocking(move || {
+        History::open(&app, &root)
+            .map_err(err)?
+            .preview(id)
+            .map_err(err)
+    })
+    .await
+    .map_err(err)?
 }
 
 #[tauri::command]
@@ -229,10 +260,15 @@ pub(crate) async fn restore_version(
     digest: String,
 ) -> CmdResult<()> {
     let _compile = state.compile_lock.lock().await;
-    let history = current(&app, &state)?;
-    tokio::task::spawn_blocking(move || history.restore_version(id, &digest).map_err(err))
-        .await
-        .map_err(err)?
+    let root = state.open_root().ok_or("No open project")?;
+    tokio::task::spawn_blocking(move || {
+        History::open(&app, &root)
+            .map_err(err)?
+            .restore_version(id, &digest)
+            .map_err(err)
+    })
+    .await
+    .map_err(err)?
 }
 
 #[cfg(test)]

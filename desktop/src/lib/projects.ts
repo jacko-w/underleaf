@@ -7,7 +7,7 @@ import { ipc, type Engine, type ProjectInfo } from "./ipc";
 import { requiredEngine } from "./latex";
 import { readStored, removeStored, writeStored } from "./storage";
 import { allFiles, ancestors, guarded, notify, session, state, type ProjectPrefs } from "./state";
-import { cancelPendingSave, flushSave, indexProject, onExternalChange, openFile } from "./files";
+import { cancelPendingSave, clearFileCaches, flushSave, indexProject, onExternalChange, openFile } from "./files";
 import { cancelAutoCompile, compile, reloadPdf } from "./compile";
 
 // ---------------------------------------------------------------------------
@@ -162,12 +162,22 @@ async function loadProject(info: ProjectInfo) {
     texFiles[0] ??
     null;
 
-  state.engines = (await guarded(() => ipc.listEngines())) ?? [];
+  const gen = session.generation;
+  const mainDoc = state.mainDocument;
+  const [engines, synctexAvailable, , mainText] = await Promise.all([
+    guarded(() => ipc.listEngines()),
+    ipc.synctexAvailable().catch(() => false),
+    subscribeToEvents(),
+    mainDoc ? guarded(() => ipc.readFile(mainDoc)) : Promise.resolve(undefined),
+  ]);
+  if (gen !== session.generation) return;
+
+  state.engines = engines ?? [];
   // Overleaf's default compiler is pdfLaTeX; fall back through the others.
   const preference: Engine[] = ["pdflatex", "xelatex", "lualatex", "tectonic"];
   const installed = preference.filter((p) => state.engines.some((e) => e.engine === p && e.installed));
   state.engine = prefs.engine && installed.includes(prefs.engine) ? prefs.engine : (installed[0] ?? "pdflatex");
-  state.synctexAvailable = (await ipc.synctexAvailable().catch(() => false)) ?? false;
+  state.synctexAvailable = synctexAvailable ?? false;
 
   state.recent = [
     { root: info.root, name: state.displayName, lastOpened: Date.now() },
@@ -175,10 +185,9 @@ async function loadProject(info: ProjectInfo) {
   ];
   saveRecent();
 
-  await subscribeToEvents();
-  await indexProject();
+  if (mainDoc && mainText !== undefined) state.texts[mainDoc] = mainText;
   // First time a project is opened: pick the engine its preamble needs (e.g. fontspec → XeLaTeX/LuaLaTeX).
-  const needed = !prefs.engine && state.mainDocument ? requiredEngine(state.texts[state.mainDocument] ?? "") : null;
+  const needed = !prefs.engine && mainDoc ? requiredEngine(state.texts[mainDoc] ?? "") : null;
   if (needed && installed.includes(needed)) state.engine = needed;
   loadingProject = false;
   // Persist the resolved settings (also migrates legacy ones into the project).
@@ -190,17 +199,20 @@ async function loadProject(info: ProjectInfo) {
       /* ignore */
     }
   }
-  if (state.mainDocument) {
-    for (const dir of ancestors(state.mainDocument)) state.expanded[dir] = true;
-    await openFile(state.mainDocument);
+  if (mainDoc) {
+    for (const dir of ancestors(mainDoc)) state.expanded[dir] = true;
+    await openFile(mainDoc, mainText);
     // Like Overleaf, show a fresh preview as soon as the project opens.
     void compile();
   }
+  // Index remaining .tex/.bib files in the background so opening large projects stays instant.
+  void indexProject(mainDoc && mainText !== undefined ? new Set([mainDoc]) : undefined);
 }
 
 function resetProjectState() {
   session.generation++;
   cancelPendingSave();
+  clearFileCaches();
   cancelAutoCompile();
   Object.assign(state, {
     info: null,

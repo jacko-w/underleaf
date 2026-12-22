@@ -195,6 +195,7 @@ export async function installMenuBar() {
   });
 
   // Keep check marks and enabled items in sync with the UI.
+  let lastMenuJson = "";
   watch(
     () => ({
       projectOpen: !!state.info,
@@ -211,7 +212,12 @@ export async function installMenuBar() {
       showOutline: (state.ui.layers || !state.ui.showReview) && state.ui.showOutline,
       showLogs: state.ui.showLogs,
     }),
-    (sync) => void invoke("update_menu_state", { sync }).catch(() => undefined),
+    (sync) => {
+      const json = JSON.stringify(sync);
+      if (json === lastMenuJson) return;
+      lastMenuJson = json;
+      void invoke("update_menu_state", { sync }).catch(() => undefined);
+    },
     { immediate: true, deep: true },
   );
 }

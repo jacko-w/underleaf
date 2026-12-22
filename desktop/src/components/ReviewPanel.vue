@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { overleaf, type OverleafError, type Review, type ReviewAction } from "../lib/overleaf";
 import { authorName, diagnostic, draftKey, reviewKey as itemKey, reviewTarget, type ReviewItem } from "../lib/review";
-import { ancestors, editorBridge, fileKind, findNode, flushSave, notify, openFile, state } from "../lib/store";
+import { ancestors, editorBridge, fileKind, findNode, flushSave, notify, openFile, state, syncContentFromEditor } from "../lib/store";
 import Dropdown from "./Dropdown.vue";
 import MenuItem from "./MenuItem.vue";
 import ReviewDialog from "./ReviewDialog.vue";
@@ -27,10 +27,21 @@ const groups = computed(() => ({
   Changes: review.value?.changes ?? [],
 }));
 
+const docSource = ref(state.content);
+let sourceTimer: ReturnType<typeof setTimeout> | undefined;
+watch(() => state.openPath, () => {
+  clearTimeout(sourceTimer);
+  docSource.value = state.content;
+});
+watch(() => state.content, (text) => {
+  clearTimeout(sourceTimer);
+  sourceTimer = setTimeout(() => { docSource.value = text; }, 200);
+});
+
 const unplaced = computed(() => {
   const keys = new Set(missing.value);
   for (const item of visible.value) {
-    if (item.path === state.openPath && !reviewTarget(item, state.content, cached.value)) keys.add(itemKey(item));
+    if (item.path === state.openPath && !reviewTarget(item, docSource.value, cached.value)) keys.add(itemKey(item));
   }
   return keys;
 });
@@ -128,6 +139,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   closed = true;
+  clearTimeout(sourceTimer);
   if (props.compact) {
     state.selectedReview = "";
     state.ui.commentSelection = null;
@@ -199,6 +211,7 @@ async function jump(item: ReviewItem) {
     await openFile(path);
   }
   if (closed || state.openPath !== path) return;
+  syncContentFromEditor();
   const target = reviewTarget(item, state.content, cached.value);
   if (!target) {
     missing.value.add(itemKey(item));
