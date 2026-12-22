@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { Compartment, EditorState, Prec, StateEffect, StateField, type Extension } from "@codemirror/state";
 import {
   Decoration,
+  WidgetType,
   EditorView,
   crosshairCursor,
   drawSelection,
@@ -38,7 +39,7 @@ import {
   tabAcceptsCompletion,
   wrapSelection,
 } from "../lib/editor";
-import { reviewTarget } from "../lib/review";
+import { reviewPassages } from "../lib/review";
 import { visual } from "../lib/visual";
 import { FONT_FAMILIES, LINE_HEIGHTS, effectiveEditorTheme, isDarkUi, settings } from "../lib/settings";
 import { compile, editorBridge, recentlyRan, save, state, updateContent, type EditorCommand } from "../lib/store";
@@ -49,21 +50,47 @@ let view: EditorView | null = null;
 const layered = computed(() => state.ui.layers && state.ui.layout !== "pdf");
 const formatted = computed(() => layered.value && state.ui.visual && state.openPath?.endsWith(".tex"));
 const commentConf = new Compartment();
+class Deletion extends WidgetType {
+  constructor(readonly key: string) { super(); }
+  toDOM() {
+    const marker = document.createElement("span");
+    marker.className = "review-deletion";
+    marker.dataset.review = this.key;
+    marker.title = "View deletion";
+    return marker;
+  }
+  ignoreEvent() { return false; }
+}
+
+let lastReview = "";
+function openReview(keys: string[]) {
+  if (!keys.length) return false;
+  lastReview = keys[(keys.indexOf(lastReview) + 1) % keys.length];
+  state.selectedReview = lastReview;
+  state.ui.showReview = true;
+  return true;
+}
+
 function commentsExt() {
   const doc = view?.state.doc;
-  if (!doc || !layered.value || !state.comments.length) return [];
-  const source = doc.toString();
-  const marks = [];
-  for (const thread of state.comments) {
-    if (thread.path !== state.openPath) continue;
-    const target = reviewTarget(thread, source, state.commentsCached);
-    if (!target) continue;
-    const from = doc.line(target.line).from + target.column - 1;
-    const mark = Decoration.mark({ class: "commented", attributes: { "data-thread": thread.threadId } });
-    marks.push(mark.range(from, from + target.length));
-  }
+  if (!doc || !layered.value || !state.reviewMarks.length) return [];
+  const passages = reviewPassages(state.reviewMarks, state.openPath, doc.toString(), state.reviewCached);
+  const marks = passages.map(({ key, kind, from, to }) => {
+    if (kind === "delete") return Decoration.widget({ widget: new Deletion(key), side: -1 }).range(from);
+    return Decoration.mark({
+      class: kind === "insert" ? "review-insertion" : "commented",
+      attributes: { "data-review": key },
+    }).range(from, to);
+  });
   const decorations = Decoration.set(marks, true);
-  return EditorView.decorations.compute(["doc"], state => state.doc === doc ? decorations : Decoration.none);
+  return [
+    EditorView.decorations.compute(["doc"], state => state.doc === doc ? decorations : Decoration.none),
+    keymap.of([{ key: "Alt-Enter", run: ({ state }) => {
+      if (state.doc !== doc) return false;
+      const pos = state.selection.main.head;
+      return openReview(passages.filter(p => p.from <= pos && p.to >= pos).map(p => p.key));
+    } }]),
+  ];
 }
 
 const layoutConf = new Compartment();
@@ -146,11 +173,12 @@ function extensions(): Extension[] {
     commentConf.of([]),
     EditorView.domEventHandlers({
       click(event) {
-        const mark = (event.target as Element).closest<HTMLElement>("[data-thread]");
-        if (!mark?.dataset.thread || !view?.state.selection.main.empty) return false;
-        state.selectedThread = mark.dataset.thread;
-        state.ui.showReview = true;
-        return true;
+        if (!view?.state.selection.main.empty) return false;
+        const keys = event.composedPath().flatMap(el =>
+          el instanceof HTMLElement && el.dataset.review ? [el.dataset.review] : []);
+        if (!keys.length) return false;
+        // Repeated clicks cycle through marks sharing the same passage.
+        return openReview(keys);
       },
     }),
     highlightSpecialChars(),
@@ -248,6 +276,7 @@ onMounted(() => {
     parent: host.value!,
     state: EditorState.create({ doc: state.content, extensions: extensions() }),
   });
+  reconfigure(commentConf, commentsExt);
   editorBridge.selection = () => {
     if (!view || view.state.selection.ranges.length !== 1) return null;
     const { from, to } = view.state.selection.main;
@@ -275,9 +304,9 @@ watch(
   () => [layered.value, formatted.value, settings.editorTheme, settings.fontSize, settings.fontFamily, settings.lineHeight, settings.overallTheme, isDarkUi()],
   () => reconfigure(themeConf, themeExt),
 );
-watch([layered, () => state.comments, () => state.commentsCached], () => reconfigure(commentConf, commentsExt));
+watch([layered, () => state.reviewMarks, () => state.reviewCached], () => reconfigure(commentConf, commentsExt));
 watch(() => state.content, (_, __, cleanup) => {
-  if (!layered.value || !state.comments.length) return;
+  if (!layered.value || !state.reviewMarks.length) return;
   const timer = setTimeout(() => reconfigure(commentConf, commentsExt), 180);
   cleanup(() => clearTimeout(timer));
 });
@@ -306,12 +335,40 @@ watch(() => settings.spellCheck, () => reconfigure(spellConf, spellExt));
   font-family: Menlo, monospace;
   font-size: 13px;
 }
+.layered :deep(.cm-tooltip), .layered :deep(.cm-panels) {
+  background:var(--surface);
+  color:var(--surface-fg);
+  border:none;
+  box-shadow:0 6px 24px #081e161a, inset 0 0 0 1px var(--sidebar-selected);
+  border-radius:14px;
+  padding:5px;
+}
+.layered :deep(.cm-tooltip-autocomplete > ul > li) { padding:5px 9px; border-radius:9px; }
+.layered :deep(.cm-panels .cm-button), .layered :deep(.cm-panels .cm-textfield) {
+  background:var(--sidebar-hover);
+  color:inherit;
+  border:none;
+  border-radius:8px;
+  padding:4px 8px;
+  max-width:100%;
+  text-transform:none;
+}
+.layered :deep(.cm-panels .cm-button:hover) { background:var(--sidebar-selected); }
+.layered :deep(.cm-search) { font:13px/1.8 Inter, sans-serif; }
+.layered :deep(.cm-search label) { white-space:nowrap; }
 .layered :deep(.comment-selection) {
   background:var(--surface); color:var(--action-ink); padding:5px 12px; border-radius:14px;
   font:500 13px Inter, -apple-system, sans-serif; box-shadow:0 2px 9px #1c2e2426;
 }
 .layered :deep(.commented) { cursor:pointer; text-decoration:underline dotted #ab7925; text-underline-offset:4px; }
-.layered :deep(.commented:hover) { background:var(--ol-yellow-light); }
+.layered :deep(.commented:hover) { background:var(--sidebar-selected); }
+.layered :deep(.review-insertion) { cursor:pointer; box-shadow:inset 0 -2px var(--action-ink); }
+.layered :deep(.review-deletion) { position:relative; }
+.layered :deep(.review-deletion::after) {
+  content:"−"; position:absolute; z-index:1; top:-.55em; left:-.45em;
+  cursor:pointer; color:var(--ol-red); font-weight:700; line-height:1;
+  background:var(--app-bg); border-bottom:2px solid currentColor;
+}
 .layered :deep(.cm-content) { padding:16px 20px 30vh 0; }
 .layered :deep(.cm-gutters.cm-gutters-before) { border:none; padding-right:1px; }
 .layered :deep(.cm-lineNumbers .cm-gutterElement) { font-size:11px; padding-right:17px; }
@@ -324,7 +381,7 @@ watch(() => settings.spellCheck, () => reconfigure(spellConf, spellExt));
 .formatted :deep(.visual-textbf) { font-weight:700; }
 .formatted :deep(.visual-emph), .formatted :deep(.visual-textit) { font-style:italic; }
 .formatted :deep(.visual-label) { font-size:.68em; margin-left:.7em; opacity:.55; }
-.formatted :deep(.figure-preview) { display:block; max-width:94%; max-height:290px; margin:12px auto; cursor:pointer; }
+.formatted :deep(.figure-preview) { display:block; background:white; color:#172721; color-scheme:light; border-radius:10px; padding:8px; max-width:94%; max-height:290px; margin:12px auto; cursor:pointer; }
 .formatted :deep(.visual-ref), .formatted :deep(.visual-cite) { text-decoration:underline dotted #82968a; }
 .formatted :deep(.visual-cite)::before { content:"["; }
 .formatted :deep(.visual-cite)::after { content:"]"; }

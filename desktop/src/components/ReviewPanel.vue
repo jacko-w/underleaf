@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { overleaf, type OverleafError, type Review, type ReviewAction } from "../lib/overleaf";
-import { authorName, diagnostic, reviewTarget, type ReviewItem } from "../lib/review";
+import { authorName, diagnostic, draftKey, reviewKey as itemKey, reviewTarget, type ReviewItem } from "../lib/review";
 import { ancestors, editorBridge, fileKind, findNode, flushSave, notify, openFile, state } from "../lib/store";
 import Dropdown from "./Dropdown.vue";
 import MenuItem from "./MenuItem.vue";
@@ -14,7 +14,7 @@ defineEmits<{ close: [] }>();
 const review = ref<Review>();
 const busy = ref(false);
 const cached = ref(false);
-const unplaced = ref(new Set<string>());
+const missing = ref(new Set<string>());
 const error = ref<OverleafError>();
 const active = ref("");
 const pending = ref<{ action: ReviewAction; quote: string; change?: "insert" | "delete" }>();
@@ -26,6 +26,14 @@ const groups = computed(() => ({
   Resolved: review.value?.comments.filter((thread) => thread.resolved) ?? [],
   Changes: review.value?.changes ?? [],
 }));
+
+const unplaced = computed(() => {
+  const keys = new Set(missing.value);
+  for (const item of visible.value) {
+    if (item.path === state.openPath && !reviewTarget(item, state.content, cached.value)) keys.add(itemKey(item));
+  }
+  return keys;
+});
 
 const page = ref(0);
 const list = ref(false);
@@ -51,17 +59,18 @@ function step(delta: number) {
 // Keep the last verified passages clickable after the layer closes.
 watch([review, cached], () => {
   if (!props.compact || !review.value || closed) return;
-  state.comments = groups.value.Open;
-  state.commentsCached = cached.value;
+  state.reviewMarks = [...groups.value.Open, ...groups.value.Changes];
+  state.reviewCached = cached.value;
 });
-watch([review, () => state.selectedThread], () => {
-  if (!props.compact || !state.selectedThread || !review.value) return;
-  const index = groups.value.Open.findIndex(item => item.threadId === state.selectedThread);
+watch([review, () => state.selectedReview], () => {
+  if (!props.compact || !state.selectedReview || !review.value) return;
+  const group = state.selectedReview.startsWith("change:") ? "Changes" : "Open";
+  const index = groups.value[group].findIndex(item => itemKey(item) === state.selectedReview);
   if (index < 0) return;
-  selectGroup("Open");
+  selectGroup(group);
   page.value = index;
-  active.value = state.selectedThread;
-  state.selectedThread = "";
+  active.value = state.selectedReview;
+  state.selectedReview = "";
 });
 
 const problem = computed(() => {
@@ -99,7 +108,7 @@ async function refresh(signIn = false) {
     if (closed) return;
     review.value = await overleaf.review();
     cached.value = false;
-    unplaced.value.clear();
+    missing.value.clear();
     error.value = undefined;
   } catch (reason) {
     cached.value = !!review.value;
@@ -120,7 +129,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   closed = true;
   if (props.compact) {
-    state.selectedThread = "";
+    state.selectedReview = "";
     state.ui.commentSelection = null;
   }
   window.removeEventListener("focus", onFocus);
@@ -175,16 +184,12 @@ async function copyReport() {
   }
 }
 
-function itemKey(item: ReviewItem) {
-  return "threadId" in item ? item.threadId : item.id;
-}
-
 async function jump(item: ReviewItem) {
   active.value = "";
   const path = item.path;
   const node = findNode(path);
   if (!node || node.isDir || fileKind(path) !== "text") {
-    unplaced.value.add(itemKey(item));
+    missing.value.add(itemKey(item));
     notify("This file isn’t available in the local project.");
     return;
   }
@@ -196,13 +201,13 @@ async function jump(item: ReviewItem) {
   if (closed || state.openPath !== path) return;
   const target = reviewTarget(item, state.content, cached.value);
   if (!target) {
-    unplaced.value.add(itemKey(item));
+    missing.value.add(itemKey(item));
     notify("Couldn’t match this passage in the local copy. The text may have changed.");
     return;
   }
   for (const dir of ancestors(path)) state.expanded[dir] = true;
   if (state.ui.layout === "pdf") state.ui.layout = "split";
-  unplaced.value.delete(itemKey(item));
+  missing.value.delete(itemKey(item));
   active.value = itemKey(item);
   if (props.compact) {
     list.value = false;
@@ -248,7 +253,7 @@ async function jump(item: ReviewItem) {
     </header>
     <div v-if="error" role="alert" class="border-b border-divider bg-warning-light p-3">
       {{ problem }}
-      <button v-if="error.kind === 'signInRequired'" class="rounded-full bg-accent px-2 py-1 font-semibold text-white" :disabled="busy" @click="refresh(true)">Sign in</button>
+      <button v-if="error.kind === 'signInRequired'" class="rounded-lg bg-sidebar-hover px-2 py-1 font-semibold text-accent" :disabled="busy" @click="refresh(true)">Sign in</button>
       <button v-if="error.kind === 'invalidResponse'" class="block font-semibold underline" @click="copyReport">Copy diagnostic report</button>
     </div>
     <p v-if="review && cached" role="status" class="border-b border-divider p-3 text-surface-muted">
@@ -313,7 +318,7 @@ async function jump(item: ReviewItem) {
         </details>
         <div class="mt-3 flex gap-2 pt-2" :class="compact ? 'justify-between text-accent' : 'border-t border-surface-border'">
           <template v-if="'threadId' in item">
-            <button v-if="!item.resolved" class="action" :disabled="!canAct" @click="respond(item, 'reply')">Reply</button>
+            <button v-if="!item.resolved" class="action" :disabled="!canAct" @click="respond(item, 'reply')">{{ state.reviewDrafts.has(draftKey(review.projectId, { kind: 'reply', id: item.threadId, body: '' })) ? 'Resume reply' : 'Reply' }}</button>
             <button class="action" :disabled="!canAct" @click="respond(item, item.resolved ? 'reopen' : 'resolve')">
               {{ item.resolved ? "Reopen" : "Resolve" }}
             </button>
@@ -328,6 +333,7 @@ async function jump(item: ReviewItem) {
     <p v-else-if="busy" role="status" class="p-5 text-center text-surface-muted">Loading review…</p>
     <ReviewDialog
       v-if="pending && review"
+      :key="draftKey(review.projectId, pending.action)"
       v-bind="pending"
       :project-id="review.projectId"
       @close="pending = undefined"

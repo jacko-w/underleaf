@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// Overleaf's project dashboard, backed by local folders.
+import { isDarkUi, settings } from "../lib/settings";
 import { computed, ref, watch } from "vue";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
@@ -21,6 +21,7 @@ import MenuItem from "./MenuItem.vue";
 import PromptModal from "./PromptModal.vue";
 import OverleafModal from "./OverleafModal.vue";
 
+const nextTheme = computed(() => isDarkUi() ? "light" : "dark");
 const search = ref("");
 const showOverleaf = ref(false);
 const naming = ref(false);
@@ -88,121 +89,72 @@ function shortPath(root: string) {
 </script>
 
 <template>
-  <div class="flex h-full flex-col bg-app text-surface-fg">
-    <header class="flex h-12 shrink-0 items-center gap-2 border-b border-header-border bg-header px-4 text-header-fg">
-      <Logo :size="26" />
-      <span class="text-[17px] font-semibold tracking-tight">Under<span class="text-accent">leaf</span></span>
-      <span class="ml-2 rounded-full border border-header-muted/40 px-2 py-px text-[11px] text-header-muted">local-first</span>
-    </header>
-
-    <div class="flex min-h-0 flex-1">
-      <aside class="flex w-60 shrink-0 flex-col gap-3 border-r border-divider bg-sidebar p-4 text-sidebar-fg">
-        <Dropdown width="14rem">
-          <template #trigger="{ toggle }">
-            <button
-              class="flex w-full items-center justify-center gap-1 rounded-full bg-accent px-4 py-2 text-[14px] font-semibold text-white hover:bg-accent-hover"
-              @click="toggle"
-            >
-              New Project <Icon name="expand_more" :size="18" />
-            </button>
-          </template>
-          <MenuItem icon="note_add" @select="naming = true">Blank project</MenuItem>
-          <MenuItem icon="folder_open" @select="openFolder()">Open existing folder…</MenuItem>
-        </Dropdown>
-        <button class="rounded-full border border-divider px-4 py-2 text-[14px] font-semibold hover:bg-sidebar-selected" @click="showOverleaf = true">
-          Open from Overleaf…
-        </button>
-        <nav class="mt-2 flex flex-col">
-          <span class="rounded bg-sidebar-selected px-3 py-2 text-[14px] font-semibold text-sidebar-selected-fg">All projects</span>
-        </nav>
-        <div class="flex-1" />
-        <p class="text-[11.5px] leading-relaxed text-sidebar-muted">
-          Editing, saving and compilation happen on your Mac. Sync only when you choose.
-        </p>
-      </aside>
-
-      <main class="min-w-0 flex-1 overflow-auto px-10 py-8">
-        <div class="mb-6 flex items-center gap-4">
-          <h1 class="flex-1 text-[24px] font-semibold">All projects</h1>
-          <div class="relative w-80">
-            <Icon name="search" :size="18" class="absolute top-1/2 left-3 -translate-y-1/2 text-surface-muted" />
-            <input
-              v-model="search"
-              placeholder="Search in all projects…"
-              class="w-full rounded-full border border-surface-border bg-surface py-1.5 pr-3 pl-9 text-[13.5px] outline-none focus:border-accent"
-            />
-          </div>
+  <div class="projects-workspace h-full overflow-auto bg-app text-surface-fg">
+    <main class="mx-auto max-w-[46rem] px-8 pt-[clamp(3rem,14vh,10rem)] pb-20">
+      <header class="flex items-center gap-3">
+        <Logo :size="36" />
+        <h1 class="text-[30px] font-semibold tracking-tight">Underleaf</h1>
+      </header>
+      <div class="actions -mx-2 mt-6 flex flex-wrap gap-2 text-sm">
+        <button @click="naming = true"><Icon name="add" :size="19" />New project</button>
+        <button @click="openFolder"><Icon name="folder_open" :size="19" />Open folder…</button>
+        <button @click="showOverleaf = true"><Icon name="cloud_download" :size="19" />Open from Overleaf…</button>
+      </div>
+      <div v-if="naming" class="mt-3">
+        <PromptModal inline title="New project" label="Project name" confirm-label="Choose location…" @close="naming = false" @confirm="createBlank" />
+      </div>
+      <template v-if="state.recent.length">
+        <div class="mt-10 mb-2 flex items-center justify-between gap-4 text-[13px] text-surface-muted">
+          <h2 class="font-medium">Recently opened</h2>
+          <label class="flex items-center gap-2 rounded-full px-3 py-1.5 focus-within:bg-sidebar-hover">
+            <Icon name="search" :size="17" />
+            <input v-model="search" type="search" aria-label="Search projects" placeholder="Search projects" class="w-32 bg-transparent text-surface-fg outline-none" />
+          </label>
         </div>
+        <ul class="-mx-3">
+          <li v-for="p in filtered" :key="p.root">
+            <div class="flex items-center gap-3 rounded-2xl px-3 hover:bg-sidebar-hover focus-within:bg-sidebar-hover">
+              <button class="flex min-w-0 flex-1 items-center gap-4 py-3 text-left" :title="p.root" @click="openProject(p.root)">
+                <span class="min-w-0 flex-1">
+                  <span class="block truncate text-[16px] font-medium">{{ p.name }}</span>
+                  <span class="block truncate text-[12px] text-surface-muted">{{ shortPath(p.root) }}</span>
+                </span>
+                <span class="shrink-0 text-[12px] text-surface-muted">{{ when(p.lastOpened) }}</span>
+              </button>
+              <Dropdown align="right" width="14rem" class="inline-block">
+                <template #trigger="{ toggle, open }">
+                  <button
+                    class="rounded-full p-1 text-surface-muted hover:bg-sidebar-selected"
+                    :class="{ 'bg-sidebar-selected': open }"
+                    :aria-label="'Actions for ' + p.name"
+                    @click="toggle"
+                  >
+                    <Icon name="more_horiz" :size="20" />
+                  </button>
+                </template>
+                <MenuItem icon="open_in_new" @select="openProject(p.root)">Open</MenuItem>
+                <MenuItem icon="edit" @select="renaming = p">Rename…</MenuItem>
+                <MenuItem icon="drive_file_move" @select="moveTo(p)">Move to…</MenuItem>
+                <MenuItem icon="folder_open" @select="ipc.revealInFileManager(p.root)">Show in Finder</MenuItem>
+                <div class="my-1 border-t border-surface-border" />
+                <MenuItem icon="playlist_remove" @select="forgetRecent(p.root)">Remove from list</MenuItem>
+                <MenuItem icon="delete" danger @select="trashing = p">Move to Trash…</MenuItem>
+              </Dropdown>
+            </div>
+            <PromptModal v-if="renaming?.root === p.root" inline title="Rename project"
+              label="New folder name" :initial="folderName(p.root)" confirm-label="Rename"
+              @close="renaming = null" @confirm="confirmRename" />
+          </li>
+        </ul>
+        <p v-if="!filtered.length" class="py-4 text-sm text-surface-muted">No matching projects.</p>
+      </template>
+      <p v-else class="mt-8 text-sm text-surface-muted">Projects stay on your Mac. You choose when to sync with Overleaf.</p>
+    </main>
+    <button class="fixed bottom-4 left-4 grid size-10 place-items-center rounded-full bg-app hover:bg-sidebar-hover"
+      :aria-label="`Switch to ${nextTheme} mode`" @click="settings.overallTheme = nextTheme">
+      <Icon :name="nextTheme === 'light' ? 'light_mode' : 'dark_mode'" :size="19" />
+    </button>
 
-        <div v-if="!state.recent.length" class="mx-auto mt-16 max-w-md text-center">
-          <Logo :size="64" class="mx-auto" />
-          <h2 class="mt-4 text-[20px] font-semibold">Welcome to Underleaf</h2>
-          <p class="mt-2 text-[14px] text-surface-muted">Create a new LaTeX project or open an existing folder to get started.</p>
-          <div class="mt-6 flex justify-center gap-3">
-            <button class="rounded-full bg-accent px-5 py-2 text-[14px] font-semibold text-white hover:bg-accent-hover" @click="naming = true">
-              Create first project
-            </button>
-            <button class="rounded-full border border-surface-border px-5 py-2 text-[14px] font-semibold hover:bg-surface-hover" @click="openFolder()">
-              Open folder
-            </button>
-          </div>
-        </div>
-
-        <table v-else class="w-full border-collapse text-[14px]">
-          <thead>
-            <tr class="border-b border-surface-border text-left text-[13px] text-surface-muted">
-              <th class="py-2 pl-3 font-semibold">Title</th>
-              <th class="py-2 font-semibold">Location</th>
-              <th class="py-2 font-semibold">Last opened</th>
-              <th class="w-24 py-2 text-right font-semibold">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr
-              v-for="p in filtered"
-              :key="p.root"
-              class="cursor-pointer border-b border-surface-border hover:bg-surface-hover"
-              @click="openProject(p.root)"
-            >
-              <td class="py-2.5 pl-3 font-semibold text-accent">{{ p.name }}</td>
-              <td class="max-w-0 truncate py-2.5 pr-4 font-mono text-[12px] text-surface-muted">{{ shortPath(p.root) }}</td>
-              <td class="py-2.5 text-surface-muted">{{ when(p.lastOpened) }}</td>
-              <td class="py-2.5 pr-2 text-right" @click.stop>
-                <Dropdown align="right" width="14rem" class="inline-block">
-                  <template #trigger="{ toggle, open }">
-                    <button
-                      class="rounded p-1 text-surface-muted hover:bg-surface-border"
-                      :class="{ 'bg-surface-border': open }"
-                      title="Actions"
-                      @click="toggle"
-                    >
-                      <Icon name="more_vert" :size="20" />
-                    </button>
-                  </template>
-                  <MenuItem icon="open_in_new" @select="openProject(p.root)">Open</MenuItem>
-                  <MenuItem icon="edit" @select="renaming = p">Rename…</MenuItem>
-                  <MenuItem icon="drive_file_move" @select="moveTo(p)">Move to…</MenuItem>
-                  <MenuItem icon="folder_open" @select="ipc.revealInFileManager(p.root)">Show in Finder</MenuItem>
-                  <div class="my-1 border-t border-surface-border" />
-                  <MenuItem icon="playlist_remove" @select="forgetRecent(p.root)">Remove from list</MenuItem>
-                  <MenuItem icon="delete" danger @select="trashing = p">Move to Trash…</MenuItem>
-                </Dropdown>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </main>
-    </div>
-
-    <PromptModal
-      v-if="renaming"
-      title="Rename project"
-      label="New name (the folder on disk is renamed too)"
-      :initial="folderName(renaming.root)"
-      confirm-label="Rename"
-      @close="renaming = null"
-      @confirm="confirmRename"
-    />
     <ConfirmModal
       v-if="trashing"
       title="Move to Trash"
@@ -213,6 +165,18 @@ function shortPath(root: string) {
       @confirm="confirmTrash"
     />
     <OverleafModal v-if="showOverleaf" @close="showOverleaf = false" />
-    <PromptModal v-if="naming" title="New project" label="Project name" confirm-label="Choose location…" @close="naming = false" @confirm="createBlank" />
   </div>
 </template>
+
+<style scoped>
+.actions button {
+  display:flex;
+  align-items:center;
+  gap:6px;
+  padding:8px 10px;
+  border-radius:14px;
+  font-weight:500;
+}
+.actions button:hover { background:var(--sidebar-hover); }
+.actions :deep(.material-symbols-outlined) { color:var(--action-ink); }
+</style>

@@ -16,7 +16,7 @@ const deleted = computed(() => state.conflict?.diskText === null);
     v-if="state.conflict"
     :title="deleted ? `${name} was deleted` : `${name} changed on disk`"
     width="30rem"
-    @close="resolveConflict('mine')"
+    require-choice
   >
     <p class="px-5 py-4 text-[14px] leading-relaxed">
       <template v-if="deleted">

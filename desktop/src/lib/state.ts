@@ -1,6 +1,6 @@
 // Shared application state: the local-first equivalent of Overleaf's editor context.
 // Actions live in projects.ts, files.ts, compile.ts and sync.ts (all re-exported by store.ts).
-import type { CommentThread } from "./overleaf";
+import type { ReviewItem } from "./review";
 import { reactive } from "vue";
 import {
   errorMessage,
@@ -77,9 +77,10 @@ export const state = reactive({
   lastSavedAt: null as number | null,
   binaryData: null as Uint8Array | null,
   cursor: { line: 1, col: 1 },
-  comments: [] as CommentThread[],
-  commentsCached: false,
-  selectedThread: "",
+  reviewDrafts: new Map<string, string>(),
+  reviewMarks: [] as ReviewItem[],
+  reviewCached: false,
+  selectedReview: "",
 
   mainDocument: null as string | null,
   engines: [] as EngineInfo[],
@@ -123,7 +124,7 @@ export const state = reactive({
     showRawLog: false,
     layout: "split" as Layout,
     settingsOpen: false,
-    settingsTab: "editor" as "editor" | "compiler" | "appearance" | "shortcuts" | "agent",
+    settingsTab: "index" as "index" | "editor" | "compiler" | "appearance" | "shortcuts" | "agent",
     wordCountOpen: false,
     /** Set by File → New Project; the dashboard opens its "new project" prompt. */
     newProjectRequested: false,

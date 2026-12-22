@@ -9,6 +9,8 @@ import { revealProject } from "../lib/actions";
 import Dropdown from "./Dropdown.vue";
 import MenuItem from "./MenuItem.vue";
 import PromptModal from "./PromptModal.vue";
+import ImagePreview from "./ImagePreview.vue";
+import { imagePreview } from "../lib/imagePreview";
 import LayerDesk from "./LayerDesk.vue";
 import EditorPane from "./EditorPane.vue";
 import HeaderBar from "./HeaderBar.vue";
@@ -179,6 +181,7 @@ onBeforeUnmount(() => {
         </section>
       </div>
 
+      <ImagePreview v-if="imagePreview" />
       <LayerDesk v-if="layers" @position="position" />
       <header v-if="layers" class="manuscript-row" :style="paper">
         <Dropdown class="min-w-0" width="14rem">
@@ -198,6 +201,7 @@ onBeforeUnmount(() => {
           <MenuItem v-if="state.info?.overleafName" icon="sync" @select="state.ui.syncOpen = true">Sync with Overleaf</MenuItem>
           <div class="my-1 border-t border-surface-border" />
           <MenuItem icon="build" @select="state.ui.settingsTab = 'compiler'; state.ui.settingsOpen = true">Compiler settings</MenuItem>
+          <MenuItem icon="settings" @select="state.ui.settingsTab = 'index'; state.ui.settingsOpen = true">Settings</MenuItem>
           <MenuItem icon="view_column" @select="switchWorkspace">Classic layout</MenuItem>
         </Dropdown>
         <PromptModal v-if="renaming" title="Rename project" label="Project name" :initial="state.displayName"

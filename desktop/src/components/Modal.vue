@@ -4,10 +4,11 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { state } from "../lib/state";
 import Icon from "./Icon.vue";
 
-const props = withDefaults(defineProps<{ title: string; width?: string; layer?: boolean }>(), { width: "32rem" });
-const emit = defineEmits<{ close: [] }>();
+const props = withDefaults(defineProps<{ title: string; width?: string; layer?: boolean; requireChoice?: boolean; ownScroll?: boolean; back?: boolean }>(), { width: "32rem" });
+const emit = defineEmits<{ close: []; back: [] }>();
 
 const dialog = ref<HTMLElement>();
+let resize: ResizeObserver | undefined;
 let previousFocus: HTMLElement | null = null;
 const floating = computed(() => props.layer && state.info && state.ui.layers && state.ui.layout !== "pdf");
 const placement = ref({});
@@ -40,9 +41,11 @@ const FOCUSABLE = "button:not([disabled]), [href], input:not([disabled]), select
 function onKey(e: KeyboardEvent) {
   if (dialog.value !== Array.from(document.querySelectorAll('[role="dialog"]')).at(-1)) return;
   if (e.key === "Escape") {
-    if (floating.value && (e.shiftKey || document.querySelector('[role="menu"]'))) return;
+    if (props.requireChoice) return;
+    if (e.defaultPrevented || document.querySelector('[role="menu"]') || (floating.value && e.shiftKey)) return;
     e.preventDefault();
-    emit("close");
+    if (props.back) emit("back");
+    else emit("close");
     return;
   }
   if (floating.value || e.key !== "Tab" || !dialog.value) return;
@@ -68,10 +71,15 @@ onMounted(async () => {
   document.addEventListener("keydown", onKey);
   await nextTick();
   place();
+  if (floating.value && dialog.value) {
+    resize = new ResizeObserver(place);
+    resize.observe(dialog.value);
+  }
   // An autofocus field inside (e.g. a name prompt) wins; otherwise focus the dialog itself.
   if (!dialog.value?.contains(document.activeElement)) dialog.value?.focus();
 });
 onBeforeUnmount(() => {
+  resize?.disconnect();
   document.removeEventListener("keydown", onKey);
   window.removeEventListener("resize", place);
   window.removeEventListener("clear-layers", dismissLayer);
@@ -81,10 +89,10 @@ onBeforeUnmount(() => {
 
 <template>
   <Teleport to="body">
-    <div :class="floating ? 'contents' : 'fixed inset-0 z-[100] flex items-start justify-center bg-black/50 pt-[10vh]'" @mousedown.self="emit('close')">
+    <div :class="floating ? 'contents' : 'fixed inset-0 z-[100] flex items-start justify-center bg-black/20 backdrop-blur-md pt-[10vh]'" @mousedown.self="!requireChoice && emit('close')">
       <div
         ref="dialog"
-        class="flex max-h-[80vh] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-lg bg-surface text-surface-fg shadow-2xl outline-none"
+        class="flex max-h-[80vh] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-[22px] bg-surface text-surface-fg shadow-2xl outline-none"
         :class="{ 'tool-layer': floating }"
         :style="{ width: props.width, ...(floating ? placement : {}) }"
         role="dialog"
@@ -92,16 +100,19 @@ onBeforeUnmount(() => {
         :aria-labelledby="titleId"
         tabindex="-1"
       >
-        <header class="flex items-center justify-between border-b border-surface-border px-5 py-3.5">
-          <h2 :id="titleId" class="text-[17px] font-semibold">{{ props.title }}</h2>
-          <button class="rounded p-1 text-surface-muted hover:bg-surface-hover" aria-label="Close" @click="emit('close')">
+        <header class="flex items-center justify-between px-5 pt-4 pb-2">
+          <button v-if="back" class="mr-2 grid size-7 place-items-center rounded-full hover:bg-sidebar-hover" aria-label="Back" @click="emit('back')">
+            <Icon name="chevron_left" />
+          </button>
+          <h2 :id="titleId" class="flex-1 text-[17px] font-semibold">{{ props.title }}</h2>
+          <button v-if="!requireChoice" class="rounded p-1 text-surface-muted hover:bg-surface-hover" aria-label="Close" @click="emit('close')">
             <Icon name="close" />
           </button>
         </header>
-        <div class="min-h-0 flex-1 overflow-auto">
+        <div class="min-h-0 flex-1" :class="props.ownScroll ? 'flex flex-col' : 'overflow-auto'">
           <slot />
         </div>
-        <footer v-if="$slots.footer" class="flex justify-end gap-2 border-t border-surface-border px-5 py-3">
+        <footer v-if="$slots.footer" class="flex flex-wrap justify-end gap-2 px-5 py-3">
           <slot name="footer" />
         </footer>
       </div>

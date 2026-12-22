@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { authorName, diagnostic, reviewTarget } from "./review";
+import { authorName, diagnostic, draftKey, reviewKey, reviewPassages, reviewTarget } from "./review";
 import type { CommentThread, TrackedChange } from "./overleaf";
 
 const location = {
@@ -64,4 +64,34 @@ it("handles partial and missing author names", () => {
 it("only copies the known diagnostic fields", () => {
   const error = { kind: "invalidResponse" as const, version: "1.3.0", command: "comments list", code: 0, line: 1, column: 2, stdout: "private" };
   expect(diagnostic(error)).toBe("olcli 1.3.0\nCommand: olcli comments list\nExit code: 0\nInvalid response at line 1, column 2");
+});
+
+it("keeps overlapping threads and tracked insertions independently addressable", () => {
+  const source = "Intro\nThe sky is blue.";
+  const insertion = { ...change, id: thread.threadId };
+  expect(reviewTarget(insertion, source, true)).toEqual(reviewTarget(thread, source));
+  expect(reviewKey(insertion)).not.toBe(reviewKey(thread));
+  const deletion = { ...change, id: "removed", kind: "delete" as const, text: "bright " };
+  const items = [thread, insertion, deletion, { ...thread, path: "other.tex" }];
+  expect(reviewPassages(items, thread.path, source, true)).toEqual([
+    { key: "thread:thread", kind: "comment", from: 10, to: 13 },
+    { key: "change:thread", kind: "insert", from: 10, to: 13 },
+    { key: "change:removed", kind: "delete", from: 10, to: 10 },
+  ]);
+});
+
+it("leaves ambiguous live and cached deletion points unplaced", () => {
+  const deletion = { ...change, kind: "delete" as const, text: "bright " };
+  for (const cached of [false, true]) {
+    expect(reviewTarget(deletion, "Intro\nThe sky is blue.\nThe sky is blue.", cached)).toBeNull();
+    expect(reviewTarget(deletion, "Title\nIntro\nThe sky is blue.", cached)).toEqual({ line: 3, column: 5, length: 0 });
+  }
+});
+
+it("scopes unsent drafts to the linked project and exact target", () => {
+  const reply = { kind: "reply" as const, id: "thread", body: "" };
+  expect(draftKey("one", reply)).not.toBe(draftKey("two", reply));
+  expect(draftKey("one", reply)).toBe(draftKey("one", { ...reply, body: "draft" }));
+  const add = { kind: "add" as const, path: "test.tex", position: 2, text: "sky", body: "" };
+  expect(draftKey("one", add)).not.toBe(draftKey("one", { ...add, text: "sea" }));
 });

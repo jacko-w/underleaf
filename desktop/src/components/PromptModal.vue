@@ -1,10 +1,11 @@
 <script setup lang="ts">
 // Name prompt used for "New file", "New folder" and project creation.
 import { nextTick, onMounted, ref } from "vue";
+import InlinePrompt from "./InlinePrompt.vue";
 import Modal from "./Modal.vue";
 import Btn from "./Btn.vue";
 
-const props = defineProps<{ title: string; label: string; initial?: string; confirmLabel?: string; selectStem?: boolean }>();
+const props = defineProps<{ inline?: boolean; title: string; label: string; initial?: string; confirmLabel?: string; selectStem?: boolean }>();
 const emit = defineEmits<{ close: []; confirm: [value: string] }>();
 
 const value = ref(props.initial ?? "");
@@ -35,13 +36,14 @@ function submit() {
 </script>
 
 <template>
-  <Modal layer :title="props.title" width="28rem" @close="emit('close')">
-    <form class="px-5 py-4" @submit.prevent="submit">
+  <component :is="inline ? InlinePrompt : Modal" layer :title="props.title" width="28rem" @close="emit('close')">
+    <form :class="inline ? 'py-2' : 'px-5 py-4'" @submit.prevent="submit">
       <label class="mb-1.5 block text-[13px] font-semibold">{{ props.label }}</label>
       <input
         ref="input"
+        :aria-label="label"
         v-model="value"
-        class="w-full rounded border border-surface-border bg-surface px-3 py-2 text-[14px] outline-none focus:border-accent focus:ring-2 focus:ring-accent/30"
+        class="w-full rounded-xl bg-sidebar-hover px-3 py-2 text-[14px] focus:outline-1"
         spellcheck="false"
         autocomplete="off"
         @input="error = ''"
@@ -53,5 +55,5 @@ function submit() {
       <Btn @click="emit('close')">Cancel</Btn>
       <Btn variant="primary" @click="submit">{{ props.confirmLabel ?? "Create" }}</Btn>
     </template>
-  </Modal>
+  </component>
 </template>

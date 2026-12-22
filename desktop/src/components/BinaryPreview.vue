@@ -27,7 +27,7 @@ const size = computed(() => {
 </script>
 
 <template>
-  <div class="flex h-full min-h-0 flex-col bg-pdf">
+  <div class="flex h-full min-h-0 flex-col" :class="state.openKind === 'image' ? 'bg-white scheme-light' : 'bg-pdf'">
     <PdfViewer v-if="state.openKind === 'pdf' && state.binaryData" :data="state.binaryData" :version="0" class="flex-1" />
     <div v-else class="flex flex-1 flex-col items-center justify-center gap-3 overflow-auto p-6 text-center">
       <img v-if="url" :src="url" class="max-h-[80%] max-w-full rounded bg-white object-contain shadow-lg" alt="" />
@@ -35,7 +35,7 @@ const size = computed(() => {
         <Icon name="draft" :size="48" class="text-surface-muted" />
         <p class="text-[14px] text-surface-fg">This file can't be shown in the editor.</p>
       </template>
-      <p class="text-[12px] text-surface-muted">{{ state.openPath }} · {{ size }}</p>
+      <p class="text-[12px]" :class="url ? 'text-gray-700' : 'text-surface-muted'">{{ state.openPath }} · {{ size }}</p>
     </div>
   </div>
 </template>

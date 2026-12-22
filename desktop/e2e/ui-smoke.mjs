@@ -490,12 +490,39 @@ await page.getByRole("button", { name: "Files", exact: true }).last().click();
 await page.getByTitle("File actions").click();
 await page.getByRole("menuitem", { name: "New folder" }).waitFor();
 await page.keyboard.press("Escape");
+await page.getByTitle("File actions").click();
+await page.getByRole("menuitem", { name: "New file", exact: true }).click();
+await fileLayer.getByLabel("File name").press("Escape");
+await fileLayer.getByRole("button", { name: "Actions for main.tex" }).click();
+await fileLayer.getByText("Rename", { exact: true }).click();
+await fileLayer.locator("input").press("Escape");
+await fileLayer.locator('[title="main.tex"]').click({ button: "right" });
+await fileLayer.getByText("Delete…", { exact: true }).click();
+await fileLayer.getByText("Cancel", { exact: true }).click();
 const beforeVisual = await source.innerText();
+await menu("theme:dark");
+await fileLayer.locator('[title="figures"]').click();
+await fileLayer.locator('[title="figures/leaf.png"]').click();
+const inspection = page.locator("dialog[open]");
+await inspection.locator("img").waitFor();
+if (!await inspection.evaluate(el => {
+  const panel = getComputedStyle(el);
+  const backdrop = getComputedStyle(el, "::backdrop");
+  return panel.backgroundColor === "rgb(255, 255, 255)" && panel.colorScheme === "light" &&
+    backdrop.backdropFilter.includes("blur");
+})) throw new Error("image preview must stay light and blur the workspace");
+await page.keyboard.press("Escape");
+await inspection.waitFor({ state: "detached" });
+if (await source.innerText() !== beforeVisual || !await fileLayer.isVisible()) throw new Error("image displaced the editor");
+await menu("theme:light");
 await page.locator(".manuscript-row").getByText("Visual").click();
 await page.locator(".visual-section").first().waitFor();
 await page.locator(".formula math").first().waitFor();
 await page.waitForFunction(() => document.querySelector(".figure-preview")?.naturalWidth > 0);
 await shot("layers-visual");
+await page.locator(".figure-preview").first().click();
+await inspection.getByRole("button", { name: "Close preview" }).click();
+await inspection.waitFor({ state: "detached" });
 await page.locator(".formula").first().click();
 await page.locator(".formula").waitFor({ state: "hidden" });
 await page.locator(".manuscript-row").getByText("Code").click();
@@ -739,6 +766,8 @@ const conflictTo = async (choice) => {
   written.set("main.tex", "% rewritten by an agent\n" + (written.get("main.tex") ?? ""));
   await page.evaluate(() => window.__emit("project://changed", { paths: ["main.tex"] }));
   await page.waitForSelector("text=main.tex changed on disk", { timeout: 3000 });
+  await page.keyboard.press("Escape");
+  if (!await page.getByRole("dialog").isVisible()) throw new Error("Escape resolved a disk conflict");
   await page.waitForTimeout(900); // autosave must stay paused while the dialog is open
   if ((written.get("main.tex") ?? "").includes(`my unsaved edit ${choice}`)) throw new Error("autosave overwrote the disk version during a conflict");
   await page.click(choice === "mine" ? "text=Keep my version" : "text=Load the version on disk");

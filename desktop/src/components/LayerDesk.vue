@@ -6,6 +6,7 @@ import { editorBridge, state } from "../lib/store";
 import { insertTable } from "../lib/menu";
 import { mountGlass } from "../lib/nativeGlass";
 import { isDarkUi, settings } from "../lib/settings";
+import { imagePreview } from "../lib/imagePreview";
 import LayerShell from "./LayerShell.vue";
 import Icon from "./Icon.vue";
 import Dropdown from "./Dropdown.vue";
@@ -234,7 +235,7 @@ const showBin = computed(() => drag.value?.tool && (drag.value.held || drag.valu
         :title="tools[id].label" :aria-label="tools[id].label" :aria-expanded="order.includes(id)"
         :disabled="id === 'table' && state.openKind !== 'text'"
         @pointerdown="start($event, col.side, id)" @click="!$event.detail && toggle(id)">
-        <Icon :name="tools[id].icon" />
+        <Icon :name="tools[id].icon" :fill="order.includes(id)" />
       </button>
     </template>
     <div v-if="drag?.moving && drag.tool" class="point ghost" :style="{ left: drag.x+'px', top: drag.y+'px' }">
@@ -260,7 +261,7 @@ const showBin = computed(() => drag.value?.tool && (drag.value.held || drag.valu
         </button>
       </component>
     </LayerShell>
-    <Dropdown class="add-point" :class="{ above: addPoint.y > size.height / 2 }"
+    <Dropdown class="add-point"
       :style="{ left: addPoint.x+'px', top: addPoint.y+'px' }" width="13rem">
       <template #trigger="{ toggle: show, open }">
         <button class="point" title="Add shortcut" aria-label="Add shortcut" :aria-expanded="open" @click="show">
@@ -283,7 +284,7 @@ const showBin = computed(() => drag.value?.tool && (drag.value.held || drag.valu
       <div v-if="drag?.tool" ref="bin" class="bin" :style="{ visibility: showBin ? 'visible' : 'hidden' }" :class="{ removing: drag?.removing }" title="Remove shortcut">
         <Icon name="delete" />
       </div>
-      <button v-if="!showBin && order.length" title="Clear desk (⇧Esc)" @click="clear">Clear desk</button>
+      <button v-if="!imagePreview && !showBin && order.length" title="Clear desk (⇧Esc)" @click="clear">Clear desk</button>
     </div>
   </div>
 </template>
@@ -317,15 +318,12 @@ const showBin = computed(() => drag.value?.tool && (drag.value.held || drag.valu
   100% { scale:1; }
 }
 .point:hover { color:var(--action-ink); }
-.point[aria-expanded=true] { color:white; }
-.point[aria-expanded=true]::before {
-  content:""; position:absolute; inset:4px; border-radius:50%; background:var(--ol-green); z-index:-1;
-}
+.point[aria-expanded=true] { color:var(--action-ink); }
 .grip { height:22px; cursor:ns-resize; }
 .grip:before { content:""; width:18px; height:4px; background:currentColor; opacity:.75; border-radius:9px; }
 .grip:hover:before { opacity:1; }
 .target { outline:1px dashed currentColor; opacity:.45; }
-.ghost { z-index:50; transition:none; background:var(--ol-green); color:white; }
+.ghost { z-index:50; transition:none; background:var(--surface); color:var(--action-ink); box-shadow:var(--glass-rim); }
 .desk.moving * { transition:none; }
 /* Opaque neutral controls remain available if the native material is unavailable. */
 .point:not(.joined, .ghost), .corner button {
@@ -347,6 +345,7 @@ const showBin = computed(() => drag.value?.tool && (drag.value.held || drag.valu
 .tree :deep(ul), .tree :deep(section), .tree :deep(.flex-1), .review :deep(.overflow-auto) { flex-basis:auto; }
 .tree :deep(section) { height:auto; border:none; }
 .tree :deep(.group) { height:35px; border-radius:10px; }
+.tree :deep(.group[aria-current]) { font-weight:600; }
 .layer .preview { height:100vh; }
 .point.theme-switch {
   left:32px; bottom:34px; translate:none; width:40px; height:40px; cursor:pointer; z-index:31;
@@ -361,10 +360,6 @@ const showBin = computed(() => drag.value?.tool && (drag.value.held || drag.valu
   box-shadow:0 2px 10px #10162226, 0 0 0 1px #10162218; }
 .add-point { position:absolute; z-index:40; }
 .add-point .point { cursor:pointer; }
-.add-point :deep([role=menu]) {
-  pointer-events:auto; left:30px; top:-24px; margin:0; border-radius:16px;
-}
-.add-point.above :deep([role=menu]) { top:auto; bottom:-24px; }
 .counts { overflow:auto; }
 .bin {
   position:absolute; right:0; bottom:0; display:grid; place-items:center; width:56px; height:56px; border-radius:50%;
