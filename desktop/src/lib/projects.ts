@@ -280,6 +280,7 @@ function resetProjectState() {
     pdfPath: null,
     highlights: [],
     texts: {},
+    indexed: false,
     compileQueued: false,
     conflict: null,
   });

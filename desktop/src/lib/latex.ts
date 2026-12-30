@@ -43,7 +43,7 @@ export function duplicateNames(paths: string[]): Set<string> {
 }
 
 /** Reads a balanced `{...}` group starting at `start` (which must be `{`). */
-function readGroup(text: string, start: number): string | null {
+export function readGroup(text: string, start: number): string | null {
   if (text[start] !== "{") return null;
   let depth = 0;
   for (let i = start; i < text.length; i++) {
@@ -97,33 +97,19 @@ export function parseOutline(text: string): OutlineItem[] {
   return roots;
 }
 
-const LABEL_RE = /\\label\{([^}]+)\}/g;
 const BIB_ENTRY_RE = /@(\w+)\s*\{\s*([^,\s]+)\s*,([\s\S]*?)(?=\n\s*@|$)/g;
 const BIB_FIELD_RE = /(?:^|,)\s*(title|author|year|date)\s*=\s*(?:\{((?:[^{}]|\{[^{}]*\})*)\}|"([^"]*)"|(\d+))/gi;
 const INCLUDE_RE = /\\(?:input|include|subfile)\{([^}]+)\}/g;
 const TITLE_LABEL_RE = /\\(label|index)\{[^}]*\}/g;
 const TITLE_CMD_RE = /\\[a-zA-Z]+\*?\s*/g;
 
-function cleanTitle(title: string): string {
+export function cleanTitle(title: string): string {
   return title
     .replace(TITLE_LABEL_RE, "")
     .replace(TITLE_CMD_RE, "")
     .replace(/[{}]/g, "")
     .replace(/\s+/g, " ")
     .trim() || "(untitled)";
-}
-
-/** Labels declared with `\label{...}`. */
-export function extractLabels(text: string): string[] {
-  const out: string[] = [];
-  for (const line of text.split("\n")) {
-    const clean = stripComment(line);
-    if (!clean.includes("\\label{")) continue;
-    LABEL_RE.lastIndex = 0;
-    let m: RegExpExecArray | null;
-    while ((m = LABEL_RE.exec(clean))) out.push(m[1].trim());
-  }
-  return out;
 }
 
 export interface BibEntry {
@@ -170,6 +156,44 @@ export function extractIncludes(text: string, fromDir: string): string[] {
     }
   }
   return out;
+}
+
+/**
+ * Sources reachable from the main document, in document order, and whether any include could not
+ * be found. TeX resolves against the main document's folder; the including file's is a fallback.
+ */
+export function walkIncludes(main: string, texts: Record<string, string>) {
+  const files: string[] = [];
+  const seen = new Set<string>();
+  let unresolved = texts[main] === undefined;
+  const visit = (path: string) => {
+    if (seen.has(path) || texts[path] === undefined) return;
+    seen.add(path);
+    files.push(path);
+    const source = texts[path].split("\n").map(stripComment).join("\n");
+    for (const match of source.matchAll(INCLUDE_RE)) {
+      let name = match[1].trim();
+      if (!name.endsWith(".tex")) name += ".tex";
+      const found = [main, path].map(from => joinPath(dirname(from), name)).find(p => texts[p] !== undefined);
+      if (found) visit(found);
+      else unresolved = true;
+    }
+  };
+  visit(main);
+  return { files, unresolved };
+}
+
+export function reachableTex(main: string, texts: Record<string, string>): string[] {
+  return walkIncludes(main, texts).files;
+}
+
+/** Path of project file `to` as written from the project folder `fromDir`. */
+export function relativePath(fromDir: string, to: string): string {
+  const from = fromDir ? fromDir.split("/") : [];
+  const parts = to.split("/");
+  let same = 0;
+  while (same < from.length && same < parts.length - 1 && from[same] === parts[same]) same++;
+  return [...from.slice(same).map(() => ".."), ...parts.slice(same)].join("/");
 }
 
 export function joinPath(dir: string, rel: string): string {

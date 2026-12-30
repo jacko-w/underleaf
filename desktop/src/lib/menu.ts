@@ -24,6 +24,7 @@ import {
 } from "./store";
 import { downloadPdf, revealProject, uploadFiles } from "./actions";
 import { syncFromPdfView } from "./pdfSync";
+import { writingTools, type WritingTool } from "./writing";
 
 /** Insert menu: snippets with `#{}` fields (the selection fills the first one). */
 const INSERTS: Record<string, { tpl: string; complete?: boolean }> = {
@@ -79,8 +80,8 @@ async function handle(id: string) {
   if (EDITOR_COMMANDS[id]) return editorBridge.command?.(EDITOR_COMMANDS[id]);
   if (id.startsWith("insert.")) {
     const tool = id.slice("insert.".length);
-    if (tool === "symbols" || tool === "equations" || tool === "citations") {
-      if (state.openKind === "text" && editorBridge.selection?.()) state.ui.writingTool = tool;
+    if (tool in writingTools) {
+      if (state.openKind === "text" && editorBridge.selection?.()) state.ui.writingTool = tool as WritingTool;
       return;
     }
     const ins = INSERTS[tool];

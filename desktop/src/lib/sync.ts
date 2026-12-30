@@ -8,7 +8,7 @@ import { flushSave, openFile } from "./files";
 // Navigation & SyncTeX
 // ---------------------------------------------------------------------------
 
-export async function gotoLocation(file: string | null, line: number | null) {
+export async function gotoLocation(file: string | null, line: number | null, column?: number) {
   const target = file ?? state.mainDocument;
   if (!target) return;
   if (!findNode(target)) {
@@ -19,7 +19,7 @@ export async function gotoLocation(file: string | null, line: number | null) {
   await openFile(target);
   if (state.openPath !== target) return;
   await nextTick();
-  if (line) editorBridge.goto?.(line);
+  if (line) editorBridge.goto?.(line, column);
   editorBridge.focus?.();
 }
 

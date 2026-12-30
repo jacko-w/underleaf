@@ -1,4 +1,9 @@
-import type { BibEntry } from "./latex";
+import { readGroup, stripComment, type BibEntry } from "./latex";
+
+export const writingTools = {
+  symbols: "Symbols", equations: "Equations", citations: "Citations", figures: "Figures", references: "References",
+} as const;
+export type WritingTool = keyof typeof writingTools;
 
 const groups = {
   Greek: "αalpha βbeta γgamma δdelta ϵepsilon εvarepsilon ζzeta ηeta θtheta ϑvartheta ιiota κkappa λlambda μmu νnu ξxi πpi ρrho σsigma τtau υupsilon ϕphi φvarphi χchi ψpsi ωomega ΓGamma ΔDelta ΘTheta ΛLambda ΞXi ΠPi ΣSigma ΥUpsilon ΦPhi ΨPsi ΩOmega",
@@ -53,4 +58,47 @@ export function mathSource(tex: string, style: MathStyle, after: string) {
     case "numbered": return "\\begin{equation}\n" + tex + "\n\\end{equation}";
     case "bare": return /\\[a-z]+$/i.test(tex) && /^[a-z]/i.test(after) ? tex + " " : tex;
   }
+}
+
+export interface FigureOptions {
+  path: string;
+  /** Percentage of \linewidth. */
+  width: number;
+  placement: string;
+  caption: string;
+  label: string;
+}
+
+export function figureSource({ path, width, placement, caption, label }: FigureOptions) {
+  const size = width === 100 ? "" : String(width / 100);
+  const text = caption.trim();
+  return [
+    "\\begin{figure}[" + placement + "]",
+    "\t\\centering",
+    "\t\\includegraphics[width=" + size + "\\linewidth]{" + path + "}",
+    ...(text ? ["\t\\caption{" + text + "}"] : []),
+    // A label without a caption would point at the section instead.
+    ...(text && label ? ["\t\\label{" + label + "}"] : []),
+    "\\end{figure}",
+  ].join("\n");
+}
+
+/** Keeps a block on its own lines, given the characters either side of where it goes. */
+export function onOwnLines(block: string, before: string, after: string) {
+  return (before && before !== "\n" ? "\n" : "") + block + (after === "\n" ? "" : "\n");
+}
+
+/** Why a figure can't be inserted as entered, or "" if it can. */
+export function figureProblem(options: FigureOptions, labels: Set<string>, inside: boolean) {
+  const { path, caption, label } = options;
+  if (inside) return "Move the caret out of the equation.";
+  if (/[{}%#\\]/.test(path)) return "Rename the file: its path can't contain { } % # or \\.";
+  const group = "{" + caption + "}";
+  // An unescaped % would also swallow the closing brace.
+  if (readGroup(group, 0) !== caption || readGroup(group.split("\n").map(stripComment).join("\n"), 0) === null) {
+    return "Balance the braces in the caption and escape any %.";
+  }
+  if (/[\s{}%#\\,~]/.test(label)) return "Labels can't contain spaces or { } % # \\ , ~";
+  if (labels.has(label)) return "That label is already in use.";
+  return "";
 }

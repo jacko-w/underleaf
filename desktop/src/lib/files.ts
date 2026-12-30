@@ -2,7 +2,8 @@
 import { nextTick } from "vue";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { ipc, errorMessage } from "./ipc";
-import { type BibEntry, basename, dirname, duplicateNames, extractBibKeys, extractLabels } from "./latex";
+import { type BibEntry, basename, dirname, duplicateNames, extractBibKeys, walkIncludes } from "./latex";
+import { loadsPackage, parseReferences } from "./references";
 import { allFiles, editorBridge, fileKind, findNode, guarded, notify, session, state } from "./state";
 import { scheduleAutoCompile } from "./compile";
 
@@ -23,7 +24,7 @@ export function targetFolder(): string {
   return node?.isDir ? sel : dirname(sel);
 }
 
-const labelCache = new Map<string, { text: string; labels: string[] }>();
+const labelCache = new Map<string, { text: string; parsed: ReturnType<typeof parseReferences> }>();
 const bibCache = new Map<string, { text: string; keys: BibEntry[] }>();
 
 export async function indexProject(skip?: Set<string>) {
@@ -38,21 +39,41 @@ export async function indexProject(skip?: Set<string>) {
     if (p === state.openPath && state.texts[p] !== undefined) continue;
     state.texts[p] = text;
   }
+  state.indexed = true;
+}
+
+function referencesIn(path: string) {
+  let cached = labelCache.get(path);
+  if (!cached || cached.text !== state.texts[path]) {
+    cached = { text: state.texts[path], parsed: parseReferences(path, state.texts[path]) };
+    labelCache.set(path, cached);
+  }
+  return cached.parsed;
+}
+
+function texPaths() {
+  return Object.keys(state.texts).filter((p) => p.endsWith(".tex"));
 }
 
 export function projectLabels(): string[] {
   syncContentFromEditor();
-  const seen = new Set<string>();
-  for (const [p, text] of Object.entries(state.texts)) {
-    if (!p.endsWith(".tex")) continue;
-    let cached = labelCache.get(p);
-    if (!cached || cached.text !== text) {
-      cached = { text, labels: extractLabels(text) };
-      labelCache.set(p, cached);
-    }
-    for (const label of cached.labels) seen.add(label);
-  }
-  return [...seen];
+  return [...new Set(texPaths().flatMap((p) => referencesIn(p).labels.map((l) => l.key)))];
+}
+
+/** Labels and references of the main document, or of every source if the open file isn't part of it. */
+export function projectReferences({ sync = true } = {}) {
+  // Passive callers must not mark the open file as edited.
+  if (sync) syncContentFromEditor();
+  const all = texPaths();
+  const walk = state.mainDocument ? walkIncludes(state.mainDocument, state.texts) : null;
+  const paths = walk && state.openPath && walk.files.includes(state.openPath) ? walk.files : all;
+  const parsed = paths.map(referencesIn);
+  const texts = all.map((p) => state.texts[p]);
+  // Only call a reference missing when every place its label could come from has been read.
+  const checkMissing = state.indexed && !walk?.unresolved &&
+    !loadsPackage(texts, "xr") && !loadsPackage(texts, "xr-hyper") &&
+    !texts.some((text) => text.includes("\\externaldocument"));
+  return { labels: parsed.flatMap((p) => p.labels), uses: parsed.flatMap((p) => p.uses), checkMissing };
 }
 
 export function projectBibKeys(): BibEntry[] {

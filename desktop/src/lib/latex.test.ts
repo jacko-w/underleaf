@@ -3,7 +3,8 @@ import {
   countWords,
   extractBibKeys,
   extractIncludes,
-  extractLabels,
+  reachableTex,
+  relativePath,
   hintFor,
   joinPath,
   parseOutline,
@@ -41,11 +42,7 @@ describe("parseOutline", () => {
   });
 });
 
-describe("labels, citations and includes", () => {
-  it("extracts labels outside comments", () => {
-    expect(extractLabels("\\label{a} % \\label{b}\n\\label{ c }")).toEqual(["a", "c"]);
-  });
-
+describe("citations and includes", () => {
   it("extracts BibTeX keys with titles, skipping @string/@comment", () => {
     const bib = "@string{x = {y}}\n@book{knuth, title={The TeXbook}, year=1984}\n@article{lamport94,\n  title = \"LaTeX\"\n}";
     expect(extractBibKeys(bib)).toEqual([
@@ -124,5 +121,26 @@ describe("hintFor", () => {
 
   it("returns nothing for unrelated errors", () => {
     expect(hintFor("Undefined control sequence.", "pdflatex", "\\usepackage{amsmath}", files)).toBeNull();
+  });
+});
+
+describe("project paths", () => {
+  it("resolves includes from the main folder first and survives cycles", () => {
+    const texts = {
+      "doc/main.tex": "\\input{parts/a}\n\\input{end} % \\input{hidden}",
+      "doc/parts/a.tex": "\\input{b}\\input{near}\\input{main}",
+      "doc/b.tex": "",
+      "doc/parts/b.tex": "",
+      "doc/parts/near.tex": "",
+      "doc/end.tex": "",
+    };
+    expect(reachableTex("doc/main.tex", texts))
+      .toEqual(["doc/main.tex", "doc/parts/a.tex", "doc/b.tex", "doc/parts/near.tex", "doc/end.tex"]);
+  });
+
+  it("writes paths relative to a folder", () => {
+    expect(relativePath("", "figures/a.png")).toBe("figures/a.png");
+    expect(relativePath("doc", "doc/a.png")).toBe("a.png");
+    expect(relativePath("doc/tex", "doc/figures/a.png")).toBe("../figures/a.png");
   });
 });
