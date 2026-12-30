@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { isDarkUi, settings } from "../lib/settings";
-import { computed, ref, watch } from "vue";
+import { computed, defineAsyncComponent, ref, watch } from "vue";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
   createProject,
@@ -19,7 +19,8 @@ import Icon from "./Icon.vue";
 import Logo from "./Logo.vue";
 import MenuItem from "./MenuItem.vue";
 import PromptModal from "./PromptModal.vue";
-import OverleafModal from "./OverleafModal.vue";
+
+const OverleafModal = defineAsyncComponent(() => import("./OverleafModal.vue"));
 
 const nextTheme = computed(() => isDarkUi() ? "light" : "dark");
 const search = ref("");

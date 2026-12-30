@@ -61,6 +61,9 @@ export const LINE_HEIGHTS: Record<LineHeight, { label: string; value: number }> 
 
 const KEY = "settings";
 
+/** Editor font sizes offered in Settings and reachable from the View menu. */
+export const FONT_SIZES = Array.from({ length: 20 }, (_, i) => i + 9);
+
 function load(): Settings {
   try {
     const raw = readStored(KEY);

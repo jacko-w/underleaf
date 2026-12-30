@@ -10,11 +10,18 @@ import Icon from "./Icon.vue";
 
 const d = computed(() => diagnostics());
 const rawLog = ref("");
-const groups = computed(() => [
-  { key: "error", label: "Error", items: d.value.errors, icon: "error", head: "text-danger" },
-  { key: "warning", label: "Warning", items: d.value.warnings, icon: "warning", head: "text-surface-fg" },
-  { key: "bad_box", label: "Typesetting", items: d.value.badBoxes, icon: "info", head: "text-info" },
-]);
+const groups = computed(() => {
+  const main = state.mainDocument ? state.texts[state.mainDocument] ?? "" : "";
+  const files = allFiles(state.tree);
+  const engine = state.result?.engine ?? state.engine;
+  const attach = (items: Diagnostic[]) =>
+    items.map((item) => ({ item, hint: hintFor(item.message, engine, main, files) }));
+  return [
+    { key: "error", label: "Error", items: attach(d.value.errors), icon: "error", head: "text-danger" },
+    { key: "warning", label: "Warning", items: attach(d.value.warnings), icon: "warning", head: "text-surface-fg" },
+    { key: "bad_box", label: "Typesetting", items: attach(d.value.badBoxes), icon: "info", head: "text-info" },
+  ];
+});
 const total = computed(() => d.value.errors.length + d.value.warnings.length + d.value.badBoxes.length);
 
 watch(
@@ -27,11 +34,6 @@ watch(
   },
   { immediate: true },
 );
-
-function hint(item: Diagnostic): LogHint | null {
-  const main = state.mainDocument ? state.texts[state.mainDocument] ?? "" : "";
-  return hintFor(item.message, state.result?.engine ?? state.engine, main, allFiles(state.tree));
-}
 
 function switchEngine(engine: LogHint["switchTo"]) {
   if (!engine) return;
@@ -92,7 +94,7 @@ function location(item: Diagnostic) {
         </div>
 
         <template v-for="g in groups" :key="g.key">
-          <article v-for="(item, i) in g.items" :key="`${g.key}-${i}`">
+          <article v-for="({ item, hint }, i) in g.items" :key="`${g.key}-${i}`">
             <button
               class="block w-full overflow-hidden rounded-xl text-left hover:bg-sidebar-hover"
               :title="item.line ? 'Go to this line' : 'Open file'"
@@ -106,19 +108,19 @@ function location(item: Diagnostic) {
               <p class="px-3 py-2 font-mono text-[12px] break-words whitespace-pre-wrap">{{ item.message }}</p>
             </button>
             <div
-              v-if="hint(item)"
+              v-if="hint"
               class="mx-3 mb-2.5 flex items-start gap-2 rounded-lg bg-sidebar-hover px-3 py-2 text-[12.5px] leading-snug"
               @click.stop
             >
               <Icon name="lightbulb" :size="17" class="text-info" />
               <div class="flex-1">
-                <p>{{ hint(item)!.text }}</p>
+                <p>{{ hint.text }}</p>
                 <button
-                  v-if="hint(item)!.switchTo"
+                  v-if="hint.switchTo"
                   class="mt-1.5 rounded-lg px-3 py-1 text-[12px] font-semibold text-accent hover:underline"
-                  @click="switchEngine(hint(item)!.switchTo)"
+                  @click="switchEngine(hint.switchTo)"
                 >
-                  Switch to {{ ENGINE_LABELS[hint(item)!.switchTo!] }} and recompile
+                  Switch to {{ ENGINE_LABELS[hint.switchTo] }} and recompile
                 </button>
               </div>
             </div>

@@ -10,20 +10,37 @@ function onPointerDown(e: PointerEvent) {
   e.preventDefault();
   dragging.value = true;
   let last = e.clientX;
+  let pendingDx = 0;
+  let raf = 0;
   const el = e.currentTarget as HTMLElement;
   el.setPointerCapture(e.pointerId);
+  const flush = () => {
+    raf = 0;
+    if (!pendingDx) return;
+    const dx = pendingDx;
+    pendingDx = 0;
+    emit("drag", dx);
+  };
   const move = (ev: PointerEvent) => {
-    emit("drag", ev.clientX - last);
+    pendingDx += ev.clientX - last;
     last = ev.clientX;
+    if (!raf) raf = requestAnimationFrame(flush);
   };
   const up = () => {
+    if (!dragging.value) return;
+    if (raf) cancelAnimationFrame(raf);
+    flush();
     dragging.value = false;
     el.removeEventListener("pointermove", move);
     el.removeEventListener("pointerup", up);
+    el.removeEventListener("pointercancel", up);
+    el.removeEventListener("lostpointercapture", up);
     emit("dragEnd");
   };
   el.addEventListener("pointermove", move);
   el.addEventListener("pointerup", up);
+  el.addEventListener("pointercancel", up);
+  el.addEventListener("lostpointercapture", up);
 }
 </script>
 

@@ -12,6 +12,8 @@ function surface(element: HTMLElement): Frame {
   return [x, y, width, height, Math.min(width / 2, height / 2, 24)];
 }
 
+const maskCache = new WeakMap<HTMLElement, string>();
+
 // Keep some live document pixels above the native backing. The panel blurs
 // them in WebKit, leaving its own controls and labels in sharp focus.
 function softenOverlaps(element: HTMLElement, panels: Frame[]) {
@@ -19,7 +21,10 @@ function softenOverlaps(element: HTMLElement, panels: Frame[]) {
   const overlaps = panels.filter(([x, y, w, h]) =>
     x < rect.right && x + w > rect.left && y < rect.bottom && y + h > rect.top);
   if (!overlaps.length) {
-    element.style.removeProperty("mask-image");
+    if (maskCache.has(element)) {
+      maskCache.delete(element);
+      element.style.removeProperty("mask-image");
+    }
     return;
   }
   const shades = overlaps.map(([x, y, w, h, r]) =>
@@ -27,7 +32,18 @@ function softenOverlaps(element: HTMLElement, panels: Frame[]) {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${rect.width}" height="${rect.height}">
     <mask id="m"><rect width="100%" height="100%" fill="white"/>${shades}</mask>
     <rect width="100%" height="100%" mask="url(#m)"/></svg>`;
+  if (maskCache.get(element) === svg) return;
+  maskCache.set(element, svg);
   element.style.maskImage = `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+}
+
+function hasRunningDeskTransitions(desk: HTMLElement): boolean {
+  for (const child of desk.children) {
+    for (const anim of child.getAnimations()) {
+      if (anim instanceof CSSTransition && anim.playState === "running") return true;
+    }
+  }
+  return false;
 }
 
 export function mountGlass(desk: HTMLElement) {
@@ -77,19 +93,33 @@ export function mountGlass(desk: HTMLElement) {
       previous = signature;
       nativeGlassActive.value = true;
       workspace.classList.add("native-glass");
+      document.body.classList.add("native-glass-active");
       for (const el of paper) softenOverlaps(el, frames);
       panels.forEach((panel, i) => softenOverlaps(panel.parentElement!, frames.slice(0, i)));
     }
     if (dirty && !frame) void update();
-    else if (desk.getAnimations({ subtree: true }).some(a => a instanceof CSSTransition && a.playState === "running")) schedule();
+    else if (hasRunningDeskTransitions(desk)) schedule();
   }
 
   const observer = new MutationObserver(changes => {
+    let relevant = false;
+    let springFrame = false;
+    for (const c of changes) {
+      const target = c.target;
+      if (!(target instanceof Element)) continue;
+      // Scrolling PDF pages, file tree updates and review cards live inside `.contents`
+      // and never alter the panel frame geometry sent to AppKit.
+      if (target.closest(".contents")) continue;
+      relevant = true;
+      if (target.matches(".glass-frame")) springFrame = true;
+    }
+    if (!relevant) return;
     // The spring already runs on an animation frame. Do not wait a second
     // frame before forwarding its position, or queue stale positions.
-    if (changes.some(c => c.target instanceof Element && c.target.matches(".glass-frame"))) {
+    if (springFrame) {
       dirty = true;
       cancelAnimationFrame(frame);
+      frame = 0;
       void update();
     } else {
       schedule();
@@ -108,7 +138,11 @@ export function mountGlass(desk: HTMLElement) {
     desk.removeEventListener("transitionend", schedule);
     nativeGlassActive.value = false;
     workspace.classList.remove("native-glass");
-    for (const el of [...paper, ...desk.querySelectorAll<HTMLElement>(".layer")]) el.style.removeProperty("mask-image");
+    document.body.classList.remove("native-glass-active");
+    for (const el of [...paper, ...desk.querySelectorAll<HTMLElement>(".layer")]) {
+      maskCache.delete(el);
+      el.style.removeProperty("mask-image");
+    }
     void invoke("layer_glass", { width: window.innerWidth, frames: [], clear: null, dark: isDarkUi() }).catch(() => {});
   }
 

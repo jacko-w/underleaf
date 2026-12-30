@@ -2,8 +2,9 @@
 import { syncToCode } from "./store";
 
 export function syncFromPdfView() {
-  const scroller = document.querySelector<HTMLElement>(".pdf-page")?.parentElement?.parentElement;
-  if (!scroller) return;
+  // Only the compiled document: a PDF figure open in the editor has pages too.
+  const scroller = document.querySelector<HTMLElement>(".pdf-pane .pdf-page")?.parentElement?.parentElement;
+  if (!scroller?.clientHeight) return; // hidden in the editor-only layout
   const mid = scroller.getBoundingClientRect().top + scroller.clientHeight / 3;
   const page = [...scroller.querySelectorAll<HTMLElement>(".pdf-page")].find((el) => {
     const r = el.getBoundingClientRect();

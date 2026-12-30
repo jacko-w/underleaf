@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, defineAsyncComponent, ref } from "vue";
 import { compile, state, syncToCode, syncToPdf } from "../lib/store";
 import { syncFromPdfView } from "../lib/pdfSync";
 import { downloadPdf } from "../lib/actions";
@@ -7,10 +7,13 @@ import Dropdown from "./Dropdown.vue";
 import Icon from "./Icon.vue";
 import LogsPane from "./LogsPane.vue";
 import MenuItem from "./MenuItem.vue";
-import PdfViewer, { type ViewerState, type ZoomMode } from "./PdfViewer.vue";
+import type PdfViewerType from "./PdfViewer.vue";
+import type { ViewerState, ZoomMode } from "./PdfViewer.vue";
+
+const PdfViewer = defineAsyncComponent(() => import("./PdfViewer.vue"));
 
 defineProps<{ compact?: boolean }>();
-const viewer = ref<InstanceType<typeof PdfViewer>>();
+const viewer = ref<InstanceType<typeof PdfViewerType>>();
 const vs = ref<ViewerState>({ page: 1, numPages: 0, scale: 1, mode: "fit-width" });
 const pageInput = ref("");
 

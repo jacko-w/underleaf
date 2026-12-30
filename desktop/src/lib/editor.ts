@@ -172,6 +172,8 @@ function commandCompletions(): Completion[] {
 }
 
 let cachedCommands: Completion[] | null = null;
+const cachedEnvironments: Completion[] = ENVIRONMENTS.map((e) => ({ label: e, type: "class" }));
+const cachedPackages: Completion[] = PACKAGES.map((p) => ({ label: p, type: "namespace" }));
 
 export function latexCompletions(ctx: CompletionContext): CompletionResult | null {
   // Inside an argument: \cite{a, b|}, \ref{|}, \begin{|}, \includegraphics{|} ...
@@ -188,9 +190,9 @@ export function latexCompletions(ctx: CompletionContext): CompletionResult | nul
     } else if (REF_CMDS.test(cmd)) {
       options = projectLabels().map((l) => ({ label: l, type: "variable" }));
     } else if (cmd === "begin" || cmd === "end") {
-      options = ENVIRONMENTS.map((e) => ({ label: e, type: "class" }));
+      options = cachedEnvironments;
     } else if (cmd === "usepackage" || cmd === "RequirePackage") {
-      options = PACKAGES.map((p) => ({ label: p, type: "namespace" }));
+      options = cachedPackages;
     } else if (cmd === "includegraphics") {
       options = relativeFiles(/\.(png|jpe?g|pdf|eps|svg)$/i, false);
     } else if (cmd === "input" || cmd === "include" || cmd === "subfile") {
@@ -335,17 +337,30 @@ export function reliableDragSelection(): Extension {
       const x0 = event.clientX;
       const y0 = event.clientY;
       let moved = false;
+      let dragRaf = 0;
+      let lastX = x0;
+      let lastY = y0;
 
-      const move = (e: MouseEvent) => {
-        if (!moved && Math.abs(e.clientX - x0) + Math.abs(e.clientY - y0) < 4) return;
-        moved = true;
-        const head = view.posAtCoords({ x: e.clientX, y: e.clientY }, false);
+      const applyMove = () => {
+        dragRaf = 0;
+        const head = view.posAtCoords({ x: lastX, y: lastY }, false);
         const sel = view.state.selection.main;
         if (sel.anchor !== anchor || sel.head !== head) {
           view.dispatch({ selection: { anchor, head }, scrollIntoView: true, userEvent: "select.pointer" });
         }
       };
+      const move = (e: MouseEvent) => {
+        if (!moved && Math.abs(e.clientX - x0) + Math.abs(e.clientY - y0) < 4) return;
+        moved = true;
+        lastX = e.clientX;
+        lastY = e.clientY;
+        if (!dragRaf) dragRaf = requestAnimationFrame(applyMove);
+      };
       const up = () => {
+        if (dragRaf) {
+          cancelAnimationFrame(dragRaf);
+          applyMove();
+        }
         document.removeEventListener("mousemove", move, true);
         document.removeEventListener("mouseup", up, true);
         window.removeEventListener("blur", up);

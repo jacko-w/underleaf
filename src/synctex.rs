@@ -51,12 +51,18 @@ async fn run(args: &[&str], pdf: &Path) -> Result<String> {
     let binary = crate::compiler::find_in_path("synctex")
         .context("the `synctex` command is not installed (it ships with TeX Live / MacTeX)")?;
     let workdir = pdf.parent().unwrap_or(Path::new("."));
-    let output = Command::new(binary)
+    let child = Command::new(binary)
         .args(args)
         .current_dir(workdir)
         .stdin(Stdio::null())
-        .output()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .context("failed to spawn synctex")?;
+    let output = tokio::time::timeout(std::time::Duration::from_secs(10), child.wait_with_output())
         .await
+        .context("synctex timed out")?
         .context("failed to run synctex")?;
     if !output.status.success() {
         bail!(

@@ -5,7 +5,7 @@
 // Defaults to the bundled fixture (e2e/fixture) and writes screenshots to e2e/screenshots.
 // Requires the Vite dev server (`npm run dev`) and a compiled PDF in
 // <project_dir>/.texcraft/build/main.pdf or <project_dir>/build/main.pdf.
-import { webkit } from "playwright";
+import { chromium, webkit } from "playwright";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -33,6 +33,15 @@ function tree(dir = root) {
 
 let failCompile = false;
 let exitConfirmed = false;
+let exitHeld = false;
+// Which project the backend has open, and the project each write went to.
+let openRoot = null;
+let openDelay = 0;
+let deleteDelay = 0;
+let writesAtDelete;
+const writes = [];
+const settingsWrites = [];
+let inverseCalls = 0;
 let savedSettings = null;
 let renamedTo = null;
 // Answer of the native "Replace files?" dialog, and calls to import_files.
@@ -52,9 +61,23 @@ let syncCount = 0;
 let comparisons = 0;
 const handlers = {
   initial_project: () => (process.env.NO_PROJECT ? null : root),
-  open_project: () => ({
-    root: displayRoot,
-    name: path.basename(displayRoot),
+  open_project: ({ path: p } = {}) => {
+    openRoot = p ?? displayRoot;
+    return new Promise((resolve) => setTimeout(() => resolve(handlers.project_info(openRoot)), openDelay));
+  },
+  delete_path: ({ path: p }) => {
+    writesAtDelete = writes.length;
+    deleted.add(p);
+    written.delete(p);
+    return new Promise((resolve) => setTimeout(() => resolve(null), deleteDelay));
+  },
+  hold_exit: () => {
+    exitHeld = true;
+    return null;
+  },
+  project_info: (projectRoot = displayRoot) => ({
+    root: projectRoot,
+    name: path.basename(projectRoot),
     overleafName: process.env.DOCS ? null : "Sample",
     mainDocument: "main.tex",
     tree: tree(),
@@ -124,7 +147,9 @@ const handlers = {
   },
   read_binary_file: ({ path: p }) => ({ __bytes: [...fs.readFileSync(path.join(root, p))] }),
   write_project_file: ({ path: p, content }) => {
+    deleted.delete(p);
     written.set(p, content);
+    writes.push({ root: openRoot, path: p, content });
     return null;
   },
   compile_tex: ({ engine }) => ({
@@ -146,7 +171,10 @@ const handlers = {
     ],
   }),
   synctex_forward: () => [{ page: 1, h: 133.8, v: 300, width: 343.7, height: 10 }],
-  synctex_inverse: () => ({ file: "main.tex", line: 12 }),
+  synctex_inverse: () => {
+    inverseCalls++;
+    return { file: "main.tex", line: 12 };
+  },
   update_menu_state: ({ sync }) => {
     lastMenuSync = sync;
     return null;
@@ -154,11 +182,12 @@ const handlers = {
   open_external: () => null,
   save_project_settings: ({ settings }) => {
     savedSettings = settings;
+    settingsWrites.push({ root: openRoot, engine: settings.engine });
     return null;
   },
   rename_open_project: ({ newName }) => {
     renamedTo = newName;
-    return { ...handlers.open_project(), root: path.join(path.dirname(displayRoot), newName), name: newName };
+    return { ...handlers.project_info(), root: path.join(path.dirname(displayRoot), newName), name: newName };
   },
   confirm_exit: () => {
     exitConfirmed = true;
@@ -171,7 +200,15 @@ const handlers = {
   },
 };
 
-const browser = await webkit.launch();
+const benchmark = process.env.BENCH;
+if (benchmark === "large") {
+  const main = fs.readFileSync(path.join(root, "main.tex"), "utf8");
+  written.set("main.tex", main.replace("\\end{document}",
+    "A synthetic paragraph with an equation $x^2 + y^2$ and a reference to \\ref{sec:intro}.\n\n".repeat(5000) + "\\end{document}"));
+}
+const engine = process.env.BENCH_BROWSER === "chromium" ? chromium : webkit;
+const server = benchmark ? await engine.launchServer() : null;
+const browser = server ? await engine.connect(server.wsEndpoint()) : await webkit.launch();
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
 page.on("pageerror", (e) => {
   errors.push(String(e));
@@ -185,6 +222,7 @@ await page.exposeFunction("__bridge", (cmd, args) => {
     const [ok, cancel] = args?.buttons?.OkCancelCustom ?? ["Yes", "No"];
     return askAnswer ? ok : cancel;
   }
+  if (cmd === "plugin:dialog|open") return path.join(path.dirname(displayRoot), "other-project");
   if (cmd.startsWith("plugin:")) return null;
   const h = handlers[cmd];
   if (!h) throw new Error(`unmocked command ${cmd}`);
@@ -239,6 +277,7 @@ await page.addInitScript(() => {
         window.__expired = false;
         return;
       }
+      if (cmd === "open_project") window.openStarted = performance.now();
       const r = await window.__bridge(cmd, args);
       return r && r.__bytes ? new Uint8Array(r.__bytes).buffer : r;
     },
@@ -253,6 +292,18 @@ const shot = async (name) => {
   await page.screenshot({ path: path.join(outDir, `${name}.png`) });
   console.log("screenshot", name);
 };
+
+if (server) {
+  try {
+    const { measure } = await import("./performance.mjs");
+    await measure(page, url, server.process().pid);
+    if (errors.length) throw new Error(errors.join("\n"));
+  } finally {
+    await browser.close();
+    await server.close();
+  }
+  process.exit(0);
+}
 
 await page.goto(url);
 await page.waitForSelector(".pdf-page canvas", { timeout: 20000 });
@@ -399,8 +450,8 @@ if (!await proof.evaluate(el => {
     getComputedStyle(clear).color === "rgba(0, 0, 0, 0)";
 })) throw new Error("the foreground control should leave the PDF intact");
 await proof.evaluate(el => { el.scrollTop = 96; });
-if (!await tool("PDF").evaluate(el => getComputedStyle(el, "::before").backgroundColor === "rgb(19, 134, 84)")) {
-  throw new Error("open PDF shortcut has no active fill");
+if (await tool("PDF").evaluate(el => getComputedStyle(el).color) === await tool("Files").evaluate(el => getComputedStyle(el).color)) {
+  throw new Error("open PDF shortcut looks inactive");
 }
 await page.locator("[data-layer=pdf] .pdf-pane").hover();
 await page.getByTitle("Make room for PDF").click();
@@ -560,7 +611,7 @@ await tool("Review").click();
 await page.getByText("Could we define this term?").waitFor();
 for (const name of ["Reply", "Resolve"]) {
   const action = page.getByRole("button", { name, exact: true });
-  if (await action.evaluate(el => getComputedStyle(el).color) !== "rgb(11, 80, 50)") {
+  if (await action.evaluate(el => getComputedStyle(el).color) !== "rgb(54, 91, 64)") {
     throw new Error(name + " should use the darker green on glass");
   }
 }
@@ -612,7 +663,7 @@ if (!await original.evaluate(el => el.isConnected)) throw new Error("replaced th
 await page.waitForSelector(".pdf-page canvas");
 const activeLine = () => page.locator(".cm-activeLine").innerText();
 const newLine = async (text) => {
-  await page.click(".cm-content");
+  await page.locator(".cm-content").first().focus();
   await page.keyboard.press("Meta+ArrowDown");
   await page.keyboard.press("Enter");
   if (text) await page.keyboard.type(text);
@@ -705,16 +756,17 @@ await page.getByTitle("Refresh reviews").click();
 await page.getByText("Read-only · Last refreshed", { exact: false }).waitFor({ state: "hidden" });
 await page.getByTitle("Close review").click();
 await page.getByTitle("Version history", { exact: true }).click();
+await dialog.getByText("Saved review", { exact: false }).click();
 await dialog.getByText("Which regions did you include?", { exact: false }).waitFor();
 await dialog.getByText("We measured the effect in three regions.").waitFor();
 await shot("version-history");
-await dialog.getByText("Verified Overleaf copy").click();
-await dialog.getByText("No review saved with this version.").waitFor();
-await confirm("Restore this version");
-await dialog.getByText("notes.tex", { exact: false }).waitFor();
+await dialog.getByLabel("Saved version").selectOption("1783491000000");
+await dialog.getByText("Saved review", { exact: false }).waitFor({ state: "detached" });
+await confirm("Restore…");
+await dialog.locator("li", { hasText: "notes.tex" }).waitFor();
 await confirm("Cancel");
 if (restored) throw new Error("cancelled restore wrote files");
-await confirm("Restore this version");
+await confirm("Restore…");
 await confirm("Confirm restore");
 await dialog.waitFor({ state: "hidden" });
 await page.locator(".cm-line:has-text('Restored sample')").waitFor();
@@ -725,7 +777,7 @@ if (comparisons || syncCount) throw new Error("unexpected background sync");
 await page.getByTitle("Sync", { exact: true }).click();
 await dialog.getByText("Conflict 1 of 1").waitFor();
 if (await dialog.getByText("Review sync").isEnabled()) throw new Error("unresolved sync enabled");
-await confirm("Use local");
+await confirm("Use this Mac’s copy");
 await dialog.getByLabel("Resolution 1").fill("The study covered three coastal regions.\n");
 await page.getByText("Version restored locally.", { exact: false }).waitFor({ state: "hidden" });
 await shot("sync-conflict");
@@ -801,6 +853,86 @@ await page.waitForTimeout(600);
 deleted.delete("main.tex");
 if (!(written.get("main.tex") ?? "").includes("edit before deletion")) throw new Error("'Keep my version' after deletion did not save");
 console.log("ok  deleted-while-edited file asks, then saves");
+
+// Leaving the project or quitting must not bypass a pending disk conflict.
+await newLine("kept through the conflict");
+written.set("main.tex", "% changed elsewhere\n" + written.get("main.tex"));
+await page.evaluate(() => window.__emit("project://changed", { paths: ["main.tex"] }));
+await page.waitForSelector("text=main.tex changed on disk", { timeout: 3000 });
+for (const id of ["file.close_project", "file.new_project", "app.quit"]) await menu(id);
+await page.waitForTimeout(400);
+if (exitConfirmed || !exitHeld) throw new Error("quit discarded a pending conflict");
+if (!await page.locator(".cm-line:has-text('kept through the conflict')").count()) throw new Error("closing discarded a pending conflict");
+await page.click("text=Keep my version");
+await page.waitForTimeout(900);
+if (!written.get("main.tex").includes("kept through the conflict")) throw new Error("conflict lost the local version");
+console.log("ok  leaving is blocked until a disk conflict is resolved");
+
+// Edits and settings pending when another project opens stay with their own project.
+const originalMain = written.get("main.tex");
+const other = path.join(path.dirname(displayRoot), "other-project");
+openDelay = 500;
+writes.length = settingsWrites.length = 0;
+await newLine("belongs to the first project");
+await menu("engine:xelatex");
+await menu("file.open");
+await page.waitForTimeout(150);
+if (!await page.locator("#app").evaluate(el => el.inert)) throw new Error("old editor still accepts input during open");
+await page.keyboard.type(" late");
+await page.waitForTimeout(1500);
+openDelay = 0;
+if (openRoot !== other) throw new Error("the second project did not open");
+if (writes.some((w) => w.root === other)) throw new Error("an edit was saved into the wrong project");
+if (!writes.some((w) => w.content.includes("belongs to the first project"))) throw new Error("switching lost an edit");
+if (!settingsWrites.some((w) => w.root !== other && w.engine === "xelatex")) throw new Error("switching lost a settings change");
+if (settingsWrites.some((w) => w.root === other && w.engine === "xelatex")) throw new Error("settings were saved into the wrong project");
+await menu("file.close_project");
+await page.locator(`button[title="${root}"]`).first().evaluate(el => el.click());
+await page.waitForSelector(".cm-content");
+await page.waitForTimeout(700);
+console.log("ok  pending edits and settings stay with their project");
+
+// Deleting the open file right after typing must not bring it back.
+await page.getByTitle("chapters", { exact: true }).click();
+await page.getByTitle("chapters/method.tex", { exact: true }).click();
+await page.waitForTimeout(300);
+await newLine("typed before deleting");
+deleteDelay = 900;
+await page.getByTitle("chapters/method.tex", { exact: true }).click({ button: "right" });
+await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+await page.getByRole("dialog").getByRole("button", { name: "Delete", exact: true }).click();
+await page.waitForTimeout(1700);
+deleteDelay = 0;
+if (writesAtDelete === undefined || writes.length !== writesAtDelete || written.has("chapters/method.tex")) throw new Error("autosave recreated a deleted file");
+deleted.clear();
+await page.evaluate(() => window.__emit("project://changed", { paths: ["chapters/method.tex"] }));
+console.log("ok  a deleted file stays deleted");
+
+// "Show in source" follows the compiled document, never a PDF open in the editor.
+await page.getByTitle("build", { exact: true }).click();
+await page.getByTitle("build/main.pdf", { exact: true }).click();
+await menu("layout:editor");
+await page.waitForSelector(".pdf-page");
+await page.waitForTimeout(300);
+await menu("build.sync_to_code");
+await page.waitForTimeout(300);
+if (inverseCalls) throw new Error("SyncTeX used the PDF open in the editor");
+await menu("layout:split");
+await page.getByTitle("main.tex", { exact: true }).click();
+await page.waitForSelector(".cm-content");
+console.log("ok  source lookup ignores PDF figures");
+
+// The Insert menu keeps math such as ${y}^2$ in the selection.
+await newLine("x ${y}^2$");
+await page.keyboard.press("Shift+Home");
+await menu("insert.section");
+await page.locator(".cm-line", { hasText: "\\section{x ${y}^2$}" }).waitFor({ timeout: 2000 });
+console.log("ok  Insert keeps the selected math");
+
+await page.waitForTimeout(900);
+written.set("main.tex", originalMain);
+await page.evaluate(() => window.__emit("project://changed", { paths: ["main.tex"] }));
+await page.waitForTimeout(500);
 }
 
 
@@ -842,9 +974,19 @@ console.log("insert.section wrapped the selection");
 
 // Menu bar: Settings… (⌘,) → Shortcuts, then Theme → Light.
 await menu("app.settings");
+if (!process.env.DOCS) {
+  await page.click("text=Appearance");
+  const sizes = page.locator("select:has(option[value='28'])");
+  for (let i = 0; i < 14; i++) await menu("view.font_bigger");
+  if (await sizes.inputValue() !== "28") throw new Error("28px is missing from Appearance");
+  await menu("view.font_reset");
+  await page.keyboard.press("Escape");
+}
 await page.click("text=Shortcuts");
 await shot("7-settings-shortcuts");
+await page.keyboard.press("Escape"); // back to the category list
 await page.keyboard.press("Escape");
+await page.getByRole("dialog").waitFor({ state: "detached" });
 await menu("theme:light");
 await shot("8-editor-light");
 if (lastMenuSync?.theme !== "light") throw new Error("menu state not synced: " + JSON.stringify(lastMenuSync));
@@ -911,12 +1053,13 @@ if (!process.env.DOCS) {
 // Settings and shortcuts open from the dashboard too, and don't reappear later.
 if (!process.env.DOCS) {
   await page.click('button[title^="All projects"]');
-  await page.waitForSelector("text=All projects");
+  await page.getByRole("heading", { name: "Recently opened" }).waitFor();
   await menu("app.settings");
-  await page.waitForSelector("text=Auto-complete", { timeout: 2000 });
-  if (await page.locator("nav >> text=Compiler").count()) throw new Error("project-only Settings tabs shown on the dashboard");
+  const settingsDialog = page.getByRole("dialog");
+  await settingsDialog.getByRole("button", { name: "Appearance" }).waitFor({ timeout: 2000 });
+  if (await settingsDialog.getByRole("button", { name: "Compiler" }).count()) throw new Error("project-only Settings tabs shown on the dashboard");
   await page.keyboard.press("Escape");
-  await page.locator("tbody tr").first().click(); // most recent project (renamed earlier)
+  await page.locator("main li button").first().click(); // most recent project (renamed earlier)
   await page.waitForSelector(".cm-content");
   await page.waitForTimeout(600);
   if (await page.locator("h2", { hasText: "Settings" }).count()) throw new Error("Settings popped up after opening a project");
@@ -925,9 +1068,9 @@ if (!process.env.DOCS) {
 
 // Back to the project dashboard and open a project's ⋮ menu.
 await page.click('button[title^="All projects"]');
-await page.waitForSelector("text=All projects");
+await page.getByRole("heading", { name: "Recently opened" }).waitFor();
 await page.getByText("Underleaf", { exact: true }).waitFor();
-await page.click('button[title="Actions"]');
+await page.locator('button[aria-label^="Actions for"]').first().click();
 await shot("12-projects-menu");
 
 await browser.close();

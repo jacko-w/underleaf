@@ -15,6 +15,7 @@
 @end
 
 @implementation UnderleafBackdrop
+- (BOOL)isOpaque { return YES; }
 - (void)removeFromSuperview {
     [self.clearOverlay removeFromSuperview];
     [super removeFromSuperview];
@@ -110,7 +111,8 @@ bool underleaf_glass(void *view, double width, bool dark, const double frames[][
             // Anchor both views to the bottom of the content area. The web view
             // can extend under the title bar while the CSS viewport starts below it.
             NSRect content = [web.superview convertRect:web.window.contentLayoutRect fromView:nil];
-            back.frame = NSIntersectionRect(web.frame, content);
+            NSRect target = NSIntersectionRect(web.frame, content);
+            if (!NSEqualRects(back.frame, target)) back.frame = target;
             const CGFloat scale = NSWidth(back.bounds) / width;
             while (back.subviews.count > count) [back.subviews.lastObject removeFromSuperview];
             for (size_t i = 0; i < count; ++i) {

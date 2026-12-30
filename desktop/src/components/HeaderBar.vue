@@ -1,7 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
-import SyncDialog from "./SyncDialog.vue";
-import VersionHistory from "./VersionHistory.vue";
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { ipc } from "../lib/ipc";
 import { notify, closeProject, diagnostics, renameProject, state, toggleOutline } from "../lib/store";
 import { revealProject } from "../lib/actions";
@@ -10,9 +8,13 @@ import Logo from "./Logo.vue";
 import RecompileButton from "./RecompileButton.vue";
 import ToolbarButton from "./ToolbarButton.vue";
 
+const SyncDialog = defineAsyncComponent(() => import("./SyncDialog.vue"));
+const VersionHistory = defineAsyncComponent(() => import("./VersionHistory.vue"));
+
 defineEmits<{ workspace: [] }>();
 const historyOpen = defineModel<boolean>("historyOpen", { required: true });
-let backupTimer: ReturnType<typeof setInterval>;
+let initialBackupTimer: ReturnType<typeof setTimeout> | undefined;
+let backupTimer: ReturnType<typeof setInterval> | undefined;
 async function backup() {
   try {
     if (!historyOpen.value) await ipc.backups(true);
@@ -21,10 +23,16 @@ async function backup() {
   }
 }
 onMounted(() => {
-  void backup();
-  backupTimer = setInterval(backup, 5 * 60_000);
+  // Let initial project open and compilation finish before hashing the project tree.
+  initialBackupTimer = setTimeout(() => {
+    void backup();
+    backupTimer = setInterval(backup, 5 * 60_000);
+  }, 4_000);
 });
-onBeforeUnmount(() => clearInterval(backupTimer));
+onBeforeUnmount(() => {
+  clearTimeout(initialBackupTimer);
+  clearInterval(backupTimer);
+});
 
 const editing = ref(false);
 const draft = ref("");

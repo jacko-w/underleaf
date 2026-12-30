@@ -2,29 +2,25 @@
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
+use std::sync::Once;
 
 /// Programs launched from Finder, the Dock or another GUI app (e.g. an MCP client) get a
 /// minimal `PATH` that lacks TeX. Recover the user's login-shell `PATH` and add the usual
 /// TeX and Homebrew locations so the engines are found. Call it once, early, before any
 /// threads are spawned.
 pub fn fix_path() {
+    static DONE: Once = Once::new();
+    DONE.call_once(fix_path_once);
+}
+
+fn fix_path_once() {
     let mut paths: Vec<PathBuf> = std::env::var_os("PATH")
         .map(|p| std::env::split_paths(&p).collect())
         .unwrap_or_default();
 
     #[cfg(unix)]
-    if let Ok(shell) = std::env::var("SHELL") {
-        if let Ok(out) = std::process::Command::new(shell)
-            .args(["-lc", "printf '%s' \"$PATH\""])
-            .stdin(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .output()
-        {
-            let shell_path = String::from_utf8_lossy(&out.stdout);
-            if let Some(last) = shell_path.lines().last() {
-                paths.extend(std::env::split_paths(last));
-            }
-        }
+    if let Some(shell_path) = login_shell_path() {
+        paths.extend(std::env::split_paths(&shell_path));
     }
 
     #[cfg(unix)]
@@ -62,5 +58,43 @@ pub fn fix_path() {
     paths.retain(|p| seen.insert(p.clone()));
     if let Ok(joined) = std::env::join_paths(paths) {
         std::env::set_var("PATH", joined);
+    }
+}
+
+#[cfg(unix)]
+fn login_shell_path() -> Option<String> {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    let shell = std::env::var("SHELL").ok()?;
+    let mut child = Command::new(shell)
+        .args(["-lc", "printf '%s' \"$PATH\""])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    // Bound startup wait so a slow or hung shell profile falls back cleanly to standard paths.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if !status.success() {
+                    return None;
+                }
+                let mut out = String::new();
+                child.stdout.take()?.read_to_string(&mut out).ok()?;
+                return out.lines().last().map(str::to_owned);
+            }
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(15));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
     }
 }

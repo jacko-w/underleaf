@@ -139,7 +139,9 @@ pub(crate) async fn overleaf_checkout(
                     message: "Project downloaded, but the initial backup failed. Open the local folder and retry in Version history.",
                 })
         }
-        Action::Link => link_existing(&root, &link),
+        Action::Link => tokio::task::spawn_blocking(move || link_existing(&root, &link))
+            .await
+            .map_err(|_| FOLDER_ERROR)?,
     }
 }
 

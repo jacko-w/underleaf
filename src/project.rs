@@ -3,6 +3,8 @@
 //! Every path coming from an agent (MCP) or the desktop UI is relative to the project
 //! root and is rejected if it escapes it, through `..`, absolute paths or symlinks.
 
+use std::collections::HashMap;
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -10,7 +12,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::compiler::{CompilationResult, TeXEngine};
+use crate::compiler::{CompilationResult, TeXEngine, BUILD_LOCK_FILE};
 
 /// Largest text file served to clients.
 pub const MAX_TEXT_FILE_BYTES: u64 = 2 * 1024 * 1024;
@@ -158,9 +160,14 @@ impl Project {
     /// Writes a file atomically (temp file + rename), creating parent directories.
     pub async fn write(&self, rel: &str, contents: &[u8]) -> Result<()> {
         let path = self.resolve(rel)?;
+        self.write_resolved(&path, rel, contents).await
+    }
+
+    async fn write_resolved(&self, path: &Path, rel: &str, contents: &[u8]) -> Result<()> {
         if path == self.root {
             bail!("cannot write to the project root");
         }
+        self.check_root()?;
         if let Some(parent) = path.parent() {
             tokio::fs::create_dir_all(parent).await?;
         }
@@ -175,7 +182,7 @@ impl Project {
         tokio::fs::write(&tmp, contents)
             .await
             .with_context(|| format!("cannot write {rel}"))?;
-        if let Err(e) = tokio::fs::rename(&tmp, &path).await {
+        if let Err(e) = tokio::fs::rename(&tmp, path).await {
             let _ = tokio::fs::remove_file(&tmp).await;
             return Err(e).with_context(|| format!("cannot write {rel}"));
         }
@@ -187,7 +194,7 @@ impl Project {
         if path.exists() {
             bail!("{rel} already exists");
         }
-        self.write(rel, b"").await
+        self.write_resolved(&path, rel, b"").await
     }
 
     pub async fn create_dir(&self, rel: &str) -> Result<()> {
@@ -195,6 +202,7 @@ impl Project {
         if path.exists() {
             bail!("{rel} already exists");
         }
+        self.check_root()?;
         tokio::fs::create_dir_all(&path)
             .await
             .with_context(|| format!("cannot create folder {rel}"))
@@ -247,10 +255,16 @@ impl Project {
     /// Recursively lists the project, folders first, then files, both alphabetically.
     /// `exclude` names root-level directories to hide (e.g. the build output dir).
     pub fn tree(&self, exclude: &[&str]) -> Result<Vec<FileNode>> {
-        self.walk(&self.root, exclude, 0)
+        self.walk(&self.root, "", exclude, 0)
     }
 
-    fn walk(&self, dir: &Path, exclude: &[&str], depth: usize) -> Result<Vec<FileNode>> {
+    fn walk(
+        &self,
+        dir: &Path,
+        rel_prefix: &str,
+        exclude: &[&str],
+        depth: usize,
+    ) -> Result<Vec<FileNode>> {
         if depth > 16 {
             return Ok(Vec::new());
         }
@@ -271,35 +285,108 @@ impl Project {
             let Ok(file_type) = entry.file_type() else {
                 continue;
             };
-            if name == ".DS_Store" || name.ends_with(".texcraft-tmp") {
+            if name == ".DS_Store" || name == BUILD_LOCK_FILE || name.ends_with(".texcraft-tmp") {
                 continue;
             }
-            if file_type.is_dir()
+            let is_dir = file_type.is_dir();
+            if is_dir
                 && (HIDDEN_DIRS.contains(&name.as_str())
                     || (depth == 0 && exclude.contains(&name.as_str())))
             {
                 continue;
             }
-            let path = entry.path();
+            let rel_path = if rel_prefix.is_empty() {
+                name.clone()
+            } else {
+                format!("{rel_prefix}/{name}")
+            };
             // Symlinks are listed but never followed, so the tree can't escape the root.
-            let is_dir = file_type.is_dir();
+            let children = if is_dir {
+                Some(self.walk(&entry.path(), &rel_path, exclude, depth + 1)?)
+            } else {
+                None
+            };
             nodes.push(FileNode {
                 name,
-                path: self.relative(&path),
+                path: rel_path,
                 is_dir,
-                children: if is_dir {
-                    Some(self.walk(&path, exclude, depth + 1)?)
-                } else {
-                    None
-                },
+                children,
             });
         }
-        nodes.sort_by(|a, b| {
-            b.is_dir
-                .cmp(&a.is_dir)
-                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-        });
+        nodes.sort_by_cached_key(|n| (!n.is_dir, n.name.to_lowercase()));
         Ok(nodes)
+    }
+
+    /// Fails once the folder was renamed or moved away: creating files there would bring it back.
+    fn check_root(&self) -> Result<()> {
+        if !self.root.is_dir() {
+            bail!(
+                "the project folder {} no longer exists",
+                self.root.display()
+            );
+        }
+        Ok(())
+    }
+
+    // Lock the directory itself so a first compile and a rename contend on the same
+    // object even before the build directory exists. Windows needs a regular file.
+    fn compile_lock(&self) -> Result<std::fs::File> {
+        #[cfg(unix)]
+        let file = std::fs::File::open(&self.root)?;
+        #[cfg(not(unix))]
+        let file = {
+            let path = self.resolve(".texcraft/compile.lock")?;
+            std::fs::create_dir_all(path.parent().unwrap())?;
+            std::fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .read(true)
+                .write(true)
+                .open(path)?
+        };
+        Ok(file)
+    }
+
+    /// Marks the project as compiling until the returned file is dropped.
+    pub async fn lock_compiling(&self) -> Result<std::fs::File> {
+        let file = self.compile_lock()?;
+        let file = tokio::task::spawn_blocking(move || -> std::io::Result<_> {
+            file.lock_shared()?;
+            Ok(file)
+        })
+        .await?
+        .context("cannot lock the project")?;
+        self.check_root()?;
+        Ok(file)
+    }
+
+    /// Fails if an agent is compiling the project.
+    pub fn lock_idle(&self) -> Result<Option<std::fs::File>> {
+        let file = self.compile_lock()?;
+        match file.try_lock() {
+            // Windows can't rename a folder with open files in it.
+            Ok(()) => Ok((!cfg!(windows)).then_some(file)),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                bail!("an AI agent is compiling this project; try again when it has finished")
+            }
+            Err(std::fs::TryLockError::Error(e)) => {
+                Err(e).context("cannot check whether the project is compiling")
+            }
+        }
+    }
+
+    /// Updates the display name in the saved settings, if the project has any.
+    pub fn set_display_name(&self, name: &str) -> Result<()> {
+        let Some(mut settings) = self.load_settings() else {
+            return Ok(());
+        };
+        settings.display_name = Some(name.to_owned());
+        let path = self.resolve(SETTINGS_FILE)?;
+        let tmp = path.with_extension(format!("{}.texcraft-tmp", std::process::id()));
+        let mut file = std::fs::File::create_new(&tmp)?;
+        serde_json::to_writer_pretty(&mut file, &settings)?;
+        drop(file);
+        std::fs::rename(&tmp, &path).context("cannot save the project settings")
     }
 
     /// Settings saved for this project, or `None` if there are none (or they are unreadable).
@@ -315,9 +402,15 @@ impl Project {
 
     /// The main document: the one saved in the settings if it still exists, else the guess.
     pub fn main_document(&self) -> Option<String> {
-        self.load_settings()
-            .and_then(|s| s.main_document)
+        self.main_document_from(self.load_settings().as_ref())
+    }
+
+    /// Same as [`Self::main_document`], reusing already-loaded settings.
+    pub fn main_document_from(&self, settings: Option<&ProjectSettings>) -> Option<String> {
+        settings
+            .and_then(|s| s.main_document.as_deref())
             .filter(|m| self.resolve(m).map(|p| p.is_file()).unwrap_or(false))
+            .map(str::to_owned)
             .or_else(|| self.guess_main_document())
     }
 
@@ -334,16 +427,25 @@ impl Project {
         }
         let workdir = entry.parent().unwrap_or(&self.root);
         let entry_rel = self.relative(entry);
+        let mut cache: HashMap<String, String> = HashMap::new();
         for list in ["errors", "warnings"] {
             if let Some(Value::Array(items)) = value.get_mut(list) {
                 for item in items {
-                    let resolved = item
-                        .get("file")
-                        .and_then(Value::as_str)
-                        .and_then(|f| workdir.join(f).canonicalize().ok())
-                        .filter(|p| p.starts_with(&self.root))
-                        .map(|p| self.relative(&p))
-                        .unwrap_or_else(|| entry_rel.clone());
+                    let resolved = match item.get("file").and_then(Value::as_str) {
+                        Some(f) => cache
+                            .entry(f.to_string())
+                            .or_insert_with(|| {
+                                workdir
+                                    .join(f)
+                                    .canonicalize()
+                                    .ok()
+                                    .filter(|p| p.starts_with(&self.root))
+                                    .map(|p| self.relative(&p))
+                                    .unwrap_or_else(|| entry_rel.clone())
+                            })
+                            .clone(),
+                        None => entry_rel.clone(),
+                    };
                     item["file"] = Value::String(resolved);
                 }
             }
@@ -359,18 +461,26 @@ impl Project {
             .filter_map(|e| e.ok())
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .filter(|n| n.ends_with(".tex"))
-            .filter(|n| {
-                std::fs::read_to_string(self.root.join(n))
-                    .map(|s| s.contains("\\documentclass"))
-                    .unwrap_or(false)
-            })
             .collect();
         candidates.sort();
-        candidates
-            .iter()
-            .find(|n| n.as_str() == "main.tex")
-            .or_else(|| candidates.first())
-            .cloned()
+        // Check `main.tex` first so we stop after a single small prefix read in the common case.
+        if let Some(pos) = candidates.iter().position(|n| n == "main.tex") {
+            candidates.swap(0, pos);
+            candidates[1..].sort();
+        }
+        let mut buf = Vec::with_capacity(16 * 1024);
+        for name in candidates {
+            let Ok(file) = std::fs::File::open(self.root.join(&name)) else {
+                continue;
+            };
+            buf.clear();
+            if file.take(16 * 1024).read_to_end(&mut buf).is_ok()
+                && String::from_utf8_lossy(&buf).contains("\\documentclass")
+            {
+                return Some(name);
+            }
+        }
+        None
     }
 }
 
@@ -497,6 +607,16 @@ mod tests {
             Some("other.tex"),
             "stale setting ignored"
         );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn build_lock_is_hidden_from_the_tree() {
+        let (dir, project) = temp_project();
+        project.write("main.tex", b"x").await.unwrap();
+        std::fs::write(dir.join(BUILD_LOCK_FILE), "").unwrap();
+        let tree = project.tree(&[]).unwrap();
+        assert_eq!(tree.len(), 1);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

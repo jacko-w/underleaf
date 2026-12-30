@@ -1,13 +1,13 @@
 // Project lifecycle: recent projects, per-project settings, opening and closing projects.
 import { overleaf } from "./overleaf";
-import { watch } from "vue";
+import { nextTick, watch } from "vue";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ipc, type Engine, type ProjectInfo } from "./ipc";
 import { requiredEngine } from "./latex";
 import { readStored, removeStored, writeStored } from "./storage";
 import { allFiles, ancestors, guarded, notify, session, state, type ProjectPrefs } from "./state";
-import { cancelPendingSave, flushSave, indexProject, onExternalChange, openFile } from "./files";
+import { betweenSaves, cancelPendingSave, clearFileCaches, indexProject, onExternalChange, openFile, settleEdits } from "./files";
 import { cancelAutoCompile, compile, reloadPdf } from "./compile";
 
 // ---------------------------------------------------------------------------
@@ -85,12 +85,14 @@ function loadLegacyPrefs(root: string): ProjectPrefs | null {
 }
 
 let prefsTimer: ReturnType<typeof setTimeout> | undefined;
+let pendingPrefs: ProjectPrefs | null = null;
+let prefsWrite: Promise<unknown> = Promise.resolve();
 let loadingProject = false;
 
 /** Saves the project's settings to `.texcraft/settings.json` (debounced). */
 function savePrefs() {
   if (!state.info || loadingProject) return;
-  const prefs: ProjectPrefs = {
+  pendingPrefs = {
     displayName: state.displayName,
     mainDocument: state.mainDocument,
     engine: state.engine,
@@ -99,7 +101,36 @@ function savePrefs() {
     stopOnFirstError: state.stopOnFirstError,
   };
   clearTimeout(prefsTimer);
-  prefsTimer = setTimeout(() => void ipc.saveProjectSettings(prefs).catch(() => undefined), 300);
+  prefsTimer = setTimeout(() => void flushPrefs(), 300);
+}
+
+/** Writes pending settings now, while the project they belong to is still the open one. */
+function flushPrefs(): Promise<unknown> {
+  clearTimeout(prefsTimer);
+  const prefs = pendingPrefs;
+  pendingPrefs = null;
+  if (prefs) prefsWrite = prefsWrite.then(() => ipc.saveProjectSettings(prefs)).catch(() => undefined);
+  return prefsWrite;
+}
+
+/** Saves everything before the open project changes; false if the user has to decide something first. */
+async function settleProject() {
+  if (!(await settleEdits())) return false;
+  await nextTick(); // settings changed in this very tick reach `savePrefs` through a watcher
+  await flushPrefs();
+  return true;
+}
+
+/** Saves everything before the window closes or the app quits; false if it must stay open. */
+export async function flushBeforeExit(): Promise<boolean> {
+  // Cancel the native fallback before a slow write or a conflict prompt.
+  await ipc.holdExit();
+  return settleProject();
+}
+
+/** Quits once everything is saved. */
+export async function quit() {
+  if (await flushBeforeExit()) await ipc.confirmExit();
 }
 
 watch(
@@ -122,22 +153,38 @@ watch(
 
 let unlisteners: UnlistenFn[] = [];
 
-
 export async function openProject(path: string) {
-  const info = await guarded(() => ipc.openProject(path));
-  if (info) await loadProject(info);
+  await switchProject(() => ipc.openProject(path));
 }
 
 export async function createProject(parent: string, name: string) {
-  const info = await guarded(() => ipc.createProject(parent, name));
+  await switchProject(() => ipc.createProject(parent, name));
+}
+
+async function switchProject(open: () => Promise<ProjectInfo>) {
+  const app = document.getElementById("app")!;
+  if (app.inert) return;
+  // The old editor must stop accepting input before the backend changes roots.
+  app.inert = true;
+  let info: ProjectInfo | undefined;
+  try {
+    if (!(await settleProject())) return;
+    info = await betweenSaves(async () => {
+      const info = await guarded(open);
+      if (info) {
+        resetProjectState();
+        state.info = info;
+        state.tree = info.tree;
+      }
+      return info;
+    });
+  } finally {
+    app.inert = false;
+  }
   if (info) await loadProject(info);
 }
 
 async function loadProject(info: ProjectInfo) {
-  await flushSave();
-  resetProjectState();
-  state.info = info;
-  state.tree = info.tree;
   if (info.overleafName) {
     const project = state.info;
     void overleaf.cachedReview().then(review => {
@@ -162,12 +209,22 @@ async function loadProject(info: ProjectInfo) {
     texFiles[0] ??
     null;
 
-  state.engines = (await guarded(() => ipc.listEngines())) ?? [];
+  const gen = session.generation;
+  const mainDoc = state.mainDocument;
+  const [engines, synctexAvailable, , mainText] = await Promise.all([
+    guarded(() => ipc.listEngines()),
+    ipc.synctexAvailable().catch(() => false),
+    subscribeToEvents(),
+    mainDoc ? guarded(() => ipc.readFile(mainDoc)) : Promise.resolve(undefined),
+  ]);
+  if (gen !== session.generation) return;
+
+  state.engines = engines ?? [];
   // Overleaf's default compiler is pdfLaTeX; fall back through the others.
   const preference: Engine[] = ["pdflatex", "xelatex", "lualatex", "tectonic"];
   const installed = preference.filter((p) => state.engines.some((e) => e.engine === p && e.installed));
   state.engine = prefs.engine && installed.includes(prefs.engine) ? prefs.engine : (installed[0] ?? "pdflatex");
-  state.synctexAvailable = (await ipc.synctexAvailable().catch(() => false)) ?? false;
+  state.synctexAvailable = synctexAvailable ?? false;
 
   state.recent = [
     { root: info.root, name: state.displayName, lastOpened: Date.now() },
@@ -175,10 +232,9 @@ async function loadProject(info: ProjectInfo) {
   ];
   saveRecent();
 
-  await subscribeToEvents();
-  await indexProject();
+  if (mainDoc && mainText !== undefined) state.texts[mainDoc] = mainText;
   // First time a project is opened: pick the engine its preamble needs (e.g. fontspec → XeLaTeX/LuaLaTeX).
-  const needed = !prefs.engine && state.mainDocument ? requiredEngine(state.texts[state.mainDocument] ?? "") : null;
+  const needed = !prefs.engine && mainDoc ? requiredEngine(state.texts[mainDoc] ?? "") : null;
   if (needed && installed.includes(needed)) state.engine = needed;
   loadingProject = false;
   // Persist the resolved settings (also migrates legacy ones into the project).
@@ -190,17 +246,22 @@ async function loadProject(info: ProjectInfo) {
       /* ignore */
     }
   }
-  if (state.mainDocument) {
-    for (const dir of ancestors(state.mainDocument)) state.expanded[dir] = true;
-    await openFile(state.mainDocument);
+  if (mainDoc) {
+    for (const dir of ancestors(mainDoc)) state.expanded[dir] = true;
+    await openFile(mainDoc, mainText);
     // Like Overleaf, show a fresh preview as soon as the project opens.
     void compile();
   }
+  // Index remaining .tex/.bib files in the background so opening large projects stays instant.
+  void indexProject(mainDoc && mainText !== undefined ? new Set([mainDoc]) : undefined);
 }
 
 function resetProjectState() {
   session.generation++;
   cancelPendingSave();
+  clearTimeout(prefsTimer);
+  pendingPrefs = null;
+  clearFileCaches();
   cancelAutoCompile();
   Object.assign(state, {
     info: null,
@@ -227,28 +288,46 @@ function resetProjectState() {
   state.ui.commentSelection = null;
   state.reviewCached = true;
   state.reviewMarks = [];
+  state.reviewSnapshot = null;
   state.selectedReview = "";
   state.ui.syncOpen = false;
 }
 
-export async function closeProject() {
-  await flushSave();
+/** Returns to the dashboard; false if unsaved edits keep the project open. */
+export async function closeProject(): Promise<boolean> {
+  if (!(await settleProject())) return false;
+  await leaveProject();
+  return true;
+}
+
+async function leaveProject() {
   unlisteners.forEach((u) => u());
   unlisteners = [];
-  await ipc.closeProject().catch(() => undefined);
-  resetProjectState();
+  await betweenSaves(async () => {
+    await ipc.closeProject().catch(() => undefined);
+    resetProjectState();
+  });
 }
 
 /** Renames the open project: its folder on disk and its displayed name. */
 export async function renameProject(name: string) {
   const trimmed = name.trim();
   if (!trimmed || !state.info || trimmed === state.displayName) return;
-  await flushSave();
+  if (!(await settleProject()) || !state.info) return;
   const oldRoot = state.info.root;
-  const info = await guarded(() => ipc.renameOpenProject(trimmed));
-  if (!info) return;
-  state.info = info;
-  state.displayName = trimmed;
+  const info = await betweenSaves(async () => {
+    const info = await guarded(() => ipc.renameOpenProject(trimmed));
+    if (info) {
+      state.info = info;
+      state.displayName = trimmed;
+    }
+    return info;
+  });
+  if (!info) {
+    // Normally the project is still open where it was; if the backend lost it, don't pretend.
+    if (!(await ipc.getTree().catch(() => null))) await leaveProject();
+    return;
+  }
   relocateRecent(oldRoot, info.root, trimmed);
   savePrefs();
   notify(`Renamed to “${trimmed}”`, "success");

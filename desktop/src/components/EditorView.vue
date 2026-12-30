@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { closeProject, compile, importFiles, renameProject, state, syncToPdf } from "../lib/store";
+import { useWordCount, wordCountSummary } from "../lib/wordCount";
 import { syncFromPdfView } from "../lib/pdfSync";
 import { readStored, writeStored } from "../lib/storage";
 import { revealProject } from "../lib/actions";
@@ -24,6 +25,7 @@ const renaming = ref(false);
 const historyOpen = ref(false);
 const paper = ref({ left: "0px", width: "100%" });
 const layers = computed(() => state.ui.layers && state.ui.layout !== "pdf");
+const wordCount = useWordCount();
 const status = computed(() => ({
   error: "Save failed",
   unsaved: "Unsaved changes",
@@ -58,14 +60,14 @@ const sidebarWidth = ref(stored("sidebarWidth", 240));
 const pdfRatio = ref(stored("pdfRatio", 0.5));
 const splitArea = ref<HTMLDivElement>();
 
-watch([sidebarWidth, pdfRatio], () => {
+function saveLayoutSizes() {
   try {
     writeStored("sidebarWidth", String(sidebarWidth.value));
     writeStored("pdfRatio", String(pdfRatio.value));
   } catch {
     /* ignore */
   }
-});
+}
 
 function dragSidebar(dx: number) {
   state.ui.sidebarCollapsed = false;
@@ -129,7 +131,7 @@ onBeforeUnmount(() => {
       />
       <template v-else-if="!layers && !state.ui.sidebarCollapsed">
         <Sidebar :style="{ width: `${sidebarWidth}px` }" class="shrink-0" />
-        <ResizeHandle title="Drag to resize, double-click to hide" @drag="dragSidebar" @toggle="state.ui.sidebarCollapsed = true" />
+        <ResizeHandle title="Drag to resize, double-click to hide" @drag="dragSidebar" @drag-end="saveLayoutSizes" @toggle="state.ui.sidebarCollapsed = true" />
       </template>
       <!-- Collapsed sidebar: a slim strip with the arrow to bring it back -->
       <div v-else-if="!layers" class="flex w-9 shrink-0 flex-col items-center border-r border-divider bg-sidebar text-sidebar-fg">
@@ -149,7 +151,7 @@ onBeforeUnmount(() => {
         </section>
 
         <!-- SyncTeX arrows live on the divider, as in Overleaf -->
-        <ResizeHandle v-if="!layers && showEditor && showPdf" class="w-[14px]!" @drag="dragSplit">
+        <ResizeHandle v-if="!layers && showEditor && showPdf" class="w-[14px]!" @drag="dragSplit" @drag-end="saveLayoutSizes">
           <div class="flex flex-col gap-1.5">
             <button
               class="sync-btn"
@@ -183,6 +185,15 @@ onBeforeUnmount(() => {
 
       <ImagePreview v-if="imagePreview" />
       <LayerDesk v-if="layers" @position="position" />
+      <button
+        v-if="layers && wordCount"
+        class="word-pill"
+        :title="wordCountSummary(wordCount) + ' — click for breakdown'"
+        aria-label="Word count"
+        @click="state.ui.wordCountOpen = !state.ui.wordCountOpen"
+      >
+        {{ wordCount.words.toLocaleString() }} {{ wordCount.words === 1 ? "word" : "words" }}
+      </button>
       <header v-if="layers" class="manuscript-row" :style="paper">
         <Dropdown class="min-w-0" width="14rem">
           <template #trigger="{ toggle }">
@@ -243,6 +254,16 @@ onBeforeUnmount(() => {
 .mode { padding:4px 11px; font-size:12px; border-radius:9px; }
 .mode[aria-pressed=true] { background:var(--surface); box-shadow:0 1px 3px #20342620; }
 .manuscript { position:absolute; top:84px; bottom:58px; transition:left .28s ease; }
+.word-pill {
+  position:absolute; left:82px; bottom:34px; z-index:31;
+  height:40px; padding:0 13px; border-radius:20px;
+  font-size:12.5px; font-variant-numeric:tabular-nums; color:var(--toolbar-fg);
+  background:color-mix(in srgb, var(--surface) 78%, transparent);
+  -webkit-backdrop-filter:blur(8px); backdrop-filter:blur(8px);
+  box-shadow:var(--glass-rim);
+  display:inline-flex; align-items:center;
+}
+.word-pill:hover { color:var(--action-ink); background:color-mix(in srgb, var(--surface) 92%, transparent); }
 
 @media (prefers-reduced-motion: reduce) { .manuscript, .manuscript-row { transition:none; } }
 .sync-btn {

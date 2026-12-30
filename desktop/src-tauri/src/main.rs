@@ -15,11 +15,12 @@ mod projects;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+use notify::event::ModifyKind;
+use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -42,13 +43,23 @@ struct OpenProject {
     _watcher: Option<RecommendedWatcher>,
 }
 
+fn epoch_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
 #[derive(Default)]
 pub(crate) struct AppState {
     /// Set once the UI has saved everything and allowed the app to quit.
     exit_allowed: AtomicBool,
+    /// Bumped by every quit request, and when the UI needs the user before it can quit.
+    exit_request: AtomicU64,
     open: RwLock<Option<OpenProject>>,
     compile_lock: tokio::sync::Mutex<()>,
     compiling: Arc<AtomicBool>,
+    last_compile_finished_ms: Arc<AtomicU64>,
 }
 
 impl AppState {
@@ -123,17 +134,31 @@ async fn open_project_at(
         })
         .await
         .map_err(err)??;
-    let watcher = match start_watcher(app, project.root().to_path_buf(), state.compiling.clone()) {
-        Ok(w) => Some(w),
-        Err(e) => {
-            tracing::warn!("file watcher unavailable: {e}");
-            None
+    let watch_root = project.root().to_path_buf();
+    let watch_app = app.clone();
+    let watch_compiling = state.compiling.clone();
+    let watch_last_compile = state.last_compile_finished_ms.clone();
+    let watcher = tokio::task::spawn_blocking(move || {
+        match start_watcher(watch_app, watch_root, watch_compiling, watch_last_compile) {
+            Ok(w) => Some(w),
+            Err(e) => {
+                tracing::warn!("file watcher unavailable: {e}");
+                None
+            }
         }
+    })
+    .await
+    .map_err(err)?;
+    let previous = {
+        let mut slot = state.open.write().map_err(err)?;
+        slot.replace(OpenProject {
+            project,
+            _watcher: watcher,
+        })
     };
-    *state.open.write().map_err(err)? = Some(OpenProject {
-        project,
-        _watcher: watcher,
-    });
+    if let Some(old) = previous {
+        let _ = tokio::task::spawn_blocking(move || drop(old)).await;
+    }
     Ok(info)
 }
 
@@ -185,25 +210,55 @@ async fn rename_open_project(
         return Err("wait for the compilation to finish before renaming the project".into());
     }
     let old_root = state.project()?.root().to_path_buf();
-    // Stop watching before the folder moves.
-    *state.open.write().map_err(err)? = None;
+    // Stop watching before the folder moves, dropping the watcher outside the write lock. The
+    // project itself stays open until it is replaced, so a failure never leaves the UI without one.
+    let watcher = state
+        .open
+        .write()
+        .map_err(err)?
+        .as_mut()
+        .and_then(|open| open._watcher.take());
     let from = old_root.clone();
-    let renamed = tokio::task::spawn_blocking(move || projects::rename_dir(&from, &new_name))
-        .await
-        .map_err(err)?;
-    match renamed {
-        Ok(new_root) => open_project_at(app, &state, PathBuf::from(new_root)).await,
-        Err(e) => {
-            // Leave the project open where it was.
-            let _ = open_project_at(app, &state, old_root).await;
-            Err(e)
+    let renamed = tokio::task::spawn_blocking(move || {
+        drop(watcher);
+        projects::rename_checked(None, &from, &new_name)
+    })
+    .await
+    .map_err(err)?;
+    let error = match renamed {
+        Ok(new_root) => {
+            let new_root = PathBuf::from(new_root);
+            match open_project_at(app.clone(), &state, new_root.clone()).await {
+                Ok(info) => return Ok(info),
+                Err(e) => {
+                    let back = old_root.clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        if let Some(name) = back.file_name().and_then(|n| n.to_str()) {
+                            if let Err(error) = projects::rename_checked(None, &new_root, name) {
+                                tracing::warn!("cannot undo project rename: {error}");
+                            }
+                        }
+                    })
+                    .await;
+                    e
+                }
+            }
         }
+        Err(e) => e,
+    };
+    // Reopen the project where it was, which also starts watching it again.
+    if let Err(e) = open_project_at(app, &state, old_root).await {
+        tracing::warn!("cannot reopen the project after a failed rename: {e}");
     }
+    Err(error)
 }
 
 #[tauri::command]
-fn close_project(state: State<'_, AppState>) -> CmdResult<()> {
-    *state.open.write().map_err(err)? = None;
+async fn close_project(state: State<'_, AppState>) -> CmdResult<()> {
+    let previous = state.open.write().map_err(err)?.take();
+    if let Some(old) = previous {
+        let _ = tokio::task::spawn_blocking(move || drop(old)).await;
+    }
     Ok(())
 }
 
@@ -232,15 +287,16 @@ fn project_info(project: &Project) -> CmdResult<ProjectInfo> {
     let exe = std::env::current_exe()
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|_| "texcraft-core".into());
+    let settings = project.load_settings();
     Ok(ProjectInfo {
         root: root.to_string_lossy().into_owned(),
         name: root
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "Project".into()),
-        main_document: project.main_document(),
+        main_document: project.main_document_from(settings.as_ref()),
         overleaf_name: overleaf_bridge::checkout::linked_name(root),
-        settings: project.load_settings(),
+        settings,
         tree: project.tree(&[]).map_err(anyhow_err)?,
         mcp_command: vec![
             exe,
@@ -358,7 +414,6 @@ async fn export_file(
     destination: String,
 ) -> CmdResult<()> {
     let src = state.project()?.resolve(&path).map_err(anyhow_err)?;
-    let bytes = tokio::fs::read(&src).await.map_err(err)?;
     // Write only the contents into a brand-new file. `fs::copy` would also carry over
     // macOS file flags, and build output inside the hidden `.texcraft` folder is flagged
     // `hidden`, which made exported PDFs invisible in Finder. Removing an existing file
@@ -368,7 +423,11 @@ async fn export_file(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(err(e)),
     }
-    tokio::fs::write(&destination, bytes).await.map_err(err)?;
+    let mut reader = tokio::fs::File::open(&src).await.map_err(err)?;
+    let mut writer = tokio::fs::File::create(&destination).await.map_err(err)?;
+    tokio::io::copy(&mut reader, &mut writer)
+        .await
+        .map_err(err)?;
     Ok(())
 }
 
@@ -377,23 +436,38 @@ async fn export_file(
 // ---------------------------------------------------------------------------
 
 #[tauri::command]
-fn list_available_engines() -> Vec<EngineInfo> {
-    TeXEngine::ALL
-        .iter()
-        .map(|&engine| {
-            let path = engine.locate();
-            EngineInfo {
-                engine,
-                installed: path.is_some(),
-                path: path.map(|p| p.to_string_lossy().into_owned()),
-            }
-        })
-        .collect()
+async fn list_available_engines() -> CmdResult<Vec<EngineInfo>> {
+    tokio::task::spawn_blocking(|| {
+        TeXEngine::ALL
+            .iter()
+            .map(|&engine| {
+                let path = engine.locate();
+                EngineInfo {
+                    engine,
+                    installed: path.is_some(),
+                    path: path.map(|p| p.to_string_lossy().into_owned()),
+                }
+            })
+            .collect()
+    })
+    .await
+    .map_err(err)
+}
+
+struct CompilingGuard {
+    flag: Arc<AtomicBool>,
+    finished_ms: Arc<AtomicU64>,
+}
+
+impl Drop for CompilingGuard {
+    fn drop(&mut self) {
+        self.finished_ms.store(epoch_ms(), Ordering::SeqCst);
+        self.flag.store(false, Ordering::SeqCst);
+    }
 }
 
 #[tauri::command]
 async fn compile_tex(
-    app: AppHandle,
     state: State<'_, AppState>,
     entry_point: String,
     engine: TeXEngine,
@@ -407,24 +481,15 @@ async fn compile_tex(
 
     let _guard = state.compile_lock.lock().await;
     state.compiling.store(true, Ordering::SeqCst);
-    let _ = app.emit(
-        "compile://started",
-        json!({ "entryPoint": entry_point, "engine": engine }),
-    );
-
-    let outcome = compiler::compile_with(engine, &entry, &output_dir, &opts).await;
-    state.compiling.store(false, Ordering::SeqCst);
-
-    let payload = match outcome {
-        Ok(result) => project.relativize_compilation(&entry, &result),
-        Err(e) => {
-            let msg = anyhow_err(e);
-            let _ = app.emit("compile://failed", json!({ "message": msg }));
-            return Err(msg);
-        }
+    let _compiling_guard = CompilingGuard {
+        flag: state.compiling.clone(),
+        finished_ms: state.last_compile_finished_ms.clone(),
     };
-    let _ = app.emit("compile://finished", &payload);
-    Ok(payload)
+
+    let result = compiler::compile_with(engine, &entry, &output_dir, &opts)
+        .await
+        .map_err(anyhow_err)?;
+    Ok(project.relativize_compilation(&entry, &result))
 }
 
 #[tauri::command]
@@ -504,12 +569,14 @@ async fn synctex_inverse(
 }
 
 #[tauri::command]
-fn synctex_available() -> bool {
-    synctex::is_available()
+async fn synctex_available() -> CmdResult<bool> {
+    tokio::task::spawn_blocking(synctex::is_available)
+        .await
+        .map_err(err)
 }
 
 /// Opens a folder or URL with the system's default handler (Finder, Explorer, xdg-open).
-fn open_with_system(target: &str) -> CmdResult<()> {
+async fn open_with_system(target: String) -> CmdResult<()> {
     let opener = if cfg!(target_os = "macos") {
         "open"
     } else if cfg!(windows) {
@@ -517,36 +584,44 @@ fn open_with_system(target: &str) -> CmdResult<()> {
     } else {
         "xdg-open"
     };
-    std::process::Command::new(opener)
-        .arg(target)
+    let mut child = tokio::process::Command::new(opener)
+        .arg(&target)
         .spawn()
         .map_err(err)?;
+    // Reap the helper process in the background so it never lingers as a zombie.
+    tokio::spawn(async move {
+        let _ = child.wait().await;
+    });
     Ok(())
 }
 
 /// Opens the system file manager on a folder (Finder on macOS).
 #[tauri::command]
-fn reveal_in_file_manager(path: String) -> CmdResult<()> {
-    open_with_system(&path)
+async fn reveal_in_file_manager(path: String) -> CmdResult<()> {
+    open_with_system(path).await
 }
 
 /// Opens a web page in the default browser (Help menu links).
 #[tauri::command]
-fn open_external(url: String) -> CmdResult<()> {
+async fn open_external(url: String) -> CmdResult<()> {
     if !url.starts_with("https://") {
         return Err("only https links can be opened".into());
     }
-    open_with_system(&url)
+    open_with_system(url).await
 }
 
 /// Project folder passed on the command line (`Underleaf path/to/project`), if any.
 #[tauri::command]
-fn initial_project() -> Option<String> {
-    std::env::args()
-        .skip(1)
-        .find(|a| !a.starts_with('-') && Path::new(a).is_dir())
-        .and_then(|a| std::fs::canonicalize(a).ok())
-        .map(|p| p.to_string_lossy().into_owned())
+async fn initial_project() -> CmdResult<Option<String>> {
+    tokio::task::spawn_blocking(|| {
+        std::env::args()
+            .skip(1)
+            .find(|a| !a.starts_with('-') && Path::new(a).is_dir())
+            .and_then(|a| std::fs::canonicalize(a).ok())
+            .map(|p| p.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(err)
 }
 
 /// Called by the UI after it has flushed pending saves in response to `app://exit-requested`.
@@ -555,6 +630,12 @@ fn confirm_exit(app: AppHandle, state: State<'_, AppState>) {
     tracing::info!("pending edits saved, exiting");
     state.exit_allowed.store(true, Ordering::SeqCst);
     app.exit(0);
+}
+
+/// The quit request is waiting for the user (e.g. an unresolved disk conflict): keep running.
+#[tauri::command]
+fn hold_exit(state: State<'_, AppState>) {
+    state.exit_request.fetch_add(1, Ordering::SeqCst);
 }
 
 /// Surfaces webview errors in the terminal, where `tauri dev` users look first.
@@ -578,6 +659,7 @@ fn start_watcher(
     app: AppHandle,
     root: PathBuf,
     compiling: Arc<AtomicBool>,
+    last_compile_finished_ms: Arc<AtomicU64>,
 ) -> notify::Result<RecommendedWatcher> {
     let (tx, rx) = std::sync::mpsc::channel::<notify::Result<notify::Event>>();
     let mut watcher = notify::recommended_watcher(tx)?;
@@ -595,7 +677,9 @@ fn start_watcher(
             let mut changed = BTreeSet::new();
             let mut pdf_changed = false;
             for ev in batch.into_iter().flatten() {
-                if ev.kind.is_access() {
+                if ev.kind.is_access()
+                    || matches!(ev.kind, EventKind::Modify(ModifyKind::Metadata(_)))
+                {
                     continue;
                 }
                 for path in ev.paths {
@@ -611,9 +695,18 @@ fn start_watcher(
                     // Compare whole folder names: `.gitignore` and `.github/` are project files.
                     let top = rel.split('/').next().unwrap_or("");
                     if rel.is_empty()
-                        || top == ".git"
-                        || top == ".texcraft"
+                        || matches!(
+                            top,
+                            ".git"
+                                | ".texcraft"
+                                | ".olcli-base"
+                                | ".olcli.json"
+                                | ".olignore"
+                                | "node_modules"
+                                | "target"
+                        )
                         || name == ".DS_Store"
+                        || name == compiler::BUILD_LOCK_FILE
                         || name.ends_with(".texcraft-tmp")
                     {
                         continue;
@@ -624,7 +717,10 @@ fn start_watcher(
             if !changed.is_empty() {
                 let _ = app.emit("project://changed", json!({ "paths": changed }));
             }
-            if pdf_changed && !compiling.load(Ordering::SeqCst) {
+            let own_compile_echo = compiling.load(Ordering::SeqCst)
+                || epoch_ms().saturating_sub(last_compile_finished_ms.load(Ordering::SeqCst))
+                    < 1500;
+            if pdf_changed && !own_compile_echo {
                 let _ = app.emit("project://pdf-changed", ());
             }
         }
@@ -720,6 +816,7 @@ fn main() {
             synctex_available,
             initial_project,
             confirm_exit,
+            hold_exit,
             reveal_in_file_manager,
             open_external,
             menu::update_menu_state,
@@ -739,14 +836,16 @@ fn main() {
                     return;
                 }
                 api.prevent_exit();
+                let request = state.exit_request.fetch_add(1, Ordering::SeqCst) + 1;
                 let _ = app.emit("app://exit-requested", ());
                 let handle = app.clone();
                 std::thread::spawn(move || {
                     std::thread::sleep(Duration::from_secs(3));
-                    handle
-                        .state::<AppState>()
-                        .exit_allowed
-                        .store(true, Ordering::SeqCst);
+                    let state = handle.state::<AppState>();
+                    if state.exit_request.load(Ordering::SeqCst) != request {
+                        return;
+                    }
+                    state.exit_allowed.store(true, Ordering::SeqCst);
                     handle.exit(0);
                 });
             }
