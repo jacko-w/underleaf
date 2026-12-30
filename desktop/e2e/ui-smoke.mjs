@@ -1056,6 +1056,26 @@ await page.click('button[title^="Show sidebar"]');
 await page.waitForSelector("text=File outline");
 await shot("11-sidebar-shown");
 
+// Find in project replaces after a confirmation; Find in PDF highlights the text layer.
+if (!process.env.DOCS) {
+  await menu("edit.find_project");
+  const search = page.getByRole("dialog", { name: "Find in project" });
+  await search.getByLabel("Find in project").fill("Hello world");
+  await search.getByRole("button", { name: "Replace 1 in 1 file" }).click();
+  await search.getByLabel("Replace with").fill("Hello there");
+  await search.getByRole("button", { name: "Replace 1 in 1 file" }).click();
+  await search.getByRole("button", { name: "Confirm replace" }).click();
+  await page.getByText("Replaced 1 match.", { exact: false }).waitFor();
+  if (!written.get("main.tex")?.includes("Hello there")) throw new Error("project replace was not saved");
+  await search.getByRole("button", { name: "Close" }).click();
+  await page.getByTitle("Find in PDF").click();
+  await page.getByLabel("Find in PDF").fill("Introduction");
+  await page.locator(".pdf-find-highlight.active").first().waitFor();
+  await page.getByLabel("Find in PDF").press("Escape");
+  await page.locator(".pdf-find-highlight").first().waitFor({ state: "detached" });
+  console.log("ok  find in project and in the PDF");
+}
+
 // Project settings are written to the project (.texcraft/settings.json) when they change.
 if (!process.env.DOCS) {
   await menu("engine:xelatex");

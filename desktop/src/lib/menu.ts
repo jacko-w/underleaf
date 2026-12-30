@@ -76,6 +76,11 @@ function setFontSize(size: number) {
 }
 
 async function handle(id: string) {
+  if (id === "edit.find" && (document.activeElement?.closest(".pdf-pane") || state.ui.layout === "pdf")) {
+    state.ui.pdfFind = true;
+    document.querySelector<HTMLInputElement>("[data-pdf-find]")?.select();
+    return;
+  }
   // Editor shortcuts may reach both CodeMirror and the menu; the editor bridge dedupes those.
   if (EDITOR_COMMANDS[id]) return editorBridge.command?.(EDITOR_COMMANDS[id]);
   if (id.startsWith("insert.")) {
@@ -102,6 +107,9 @@ async function handle(id: string) {
   }
 
   switch (id) {
+    case "edit.find_project":
+      if (state.info) state.ui.projectSearch = true;
+      return;
     case "app.settings":
       return openSettings();
     case "app.quit":

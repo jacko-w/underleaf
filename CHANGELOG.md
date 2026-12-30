@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+- Find and replace across the project, with a recovery point in Version history first.
+- Folding for LaTeX sections and environments.
+- Find in the PDF preview.
+- Each file keeps its undo history and folds when you switch between files.
+
 ### Fixed
 - Exported files (e.g. *Download PDF*) were saved with the macOS `hidden` flag, inherited from the build folder, and did not show up in Finder.
 - Edits typed right before closing the window or quitting are saved instead of lost.

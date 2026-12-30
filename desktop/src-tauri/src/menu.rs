@@ -32,6 +32,7 @@ const PROJECT_ITEMS: &[&str] = &[
     "file.close_project",
     "edit.find",
     "edit.replace",
+    "edit.find_project",
     "edit.goto_line",
     "edit.comment",
     "edit.bold",
@@ -196,6 +197,11 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         .separator()
         .item(&b.item("edit.find", "Find…", Some("CmdOrCtrl+F"))?)
         .item(&b.item("edit.replace", "Find and Replace…", Some("CmdOrCtrl+Alt+F"))?)
+        .item(&b.item(
+            "edit.find_project",
+            "Find in Project…",
+            Some("CmdOrCtrl+Shift+F"),
+        )?)
         .item(&b.item("edit.goto_line", "Go to Line…", Some("CmdOrCtrl+L"))?)
         .separator()
         .item(&b.item("edit.comment", "Toggle Comment", Some("CmdOrCtrl+/"))?)

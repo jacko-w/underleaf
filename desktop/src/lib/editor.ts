@@ -118,6 +118,7 @@ export function editorTheme(id: EditorThemeId | "manuscript" | "forest", fontSiz
       ".cm-activeLineGutter": { backgroundColor: p.activeGutter, color: p.fg },
       ".cm-lineNumbers .cm-gutterElement": { padding: "0 8px 0 12px", minWidth: "36px" },
       ".cm-foldGutter .cm-gutterElement": { padding: "0 4px", cursor: "pointer" },
+      ".cm-foldPlaceholder": { backgroundColor: p.selection, color: p.fg, border: "none", borderRadius: "6px", padding: "0 6px" },
       "&.cm-focused .cm-matchingBracket": { backgroundColor: p.matchBracket, outline: "none" },
       ".cm-searchMatch": { backgroundColor: p.searchMatch },
       ".cm-searchMatch.cm-searchMatch-selected": { backgroundColor: p.selection },
