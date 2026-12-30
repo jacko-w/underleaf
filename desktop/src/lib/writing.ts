@@ -2,6 +2,7 @@ import { readGroup, stripComment, type BibEntry } from "./latex";
 
 export const writingTools = {
   symbols: "Symbols", equations: "Equations", citations: "Citations", figures: "Figures", references: "References",
+  tables: "Tables",
 } as const;
 export type WritingTool = keyof typeof writingTools;
 

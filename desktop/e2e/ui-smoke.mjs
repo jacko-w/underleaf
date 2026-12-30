@@ -379,6 +379,21 @@ async function checkWritingTools() {
   await page.locator(".cm-line", { hasText: "\\label{fig:leaf-2}" }).waitFor();
   await page.keyboard.press("Meta+z");
   if (await firstLine.innerText() !== before) throw new Error("Undo did not remove the figure");
+
+  await menu("insert.tables");
+  await dialog.getByLabel("Row 1, column 1").fill("Leaf");
+  await dialog.getByRole("button", { name: "Insert table" }).click();
+  const row = page.locator(".cm-line", { hasText: "Leaf &" });
+  await row.click();
+  await menu("insert.tables");
+  await dialog.getByLabel("Row 1, column 2").fill("Count");
+  await dialog.getByRole("button", { name: "Update table" }).click();
+  await page.locator(".cm-line", { hasText: "Leaf & Count" }).waitFor();
+  await page.keyboard.press("Meta+z");
+  await row.waitFor();
+  if (await page.locator(".cm-line", { hasText: "Leaf & Count" }).count()) throw new Error("Undo did not restore the table");
+  await page.keyboard.press("Meta+z");
+  if (await firstLine.innerText() !== before) throw new Error("Undo did not remove the table");
 }
 await checkWritingTools();
 const initial = await source.boundingBox();

@@ -8,7 +8,7 @@ export const tools = {
   citations: { label: "Citations", icon: "format_quote" },
   figures: { label: "Insert figure", icon: "image" },
   references: { label: "Insert reference", icon: "link" },
-  table: { label: "Insert table", icon: "table_chart" },
+  table: { label: "Table editor", icon: "table_chart" },
 };
 
 export type Tool = keyof typeof tools;

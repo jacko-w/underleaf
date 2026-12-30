@@ -3,7 +3,6 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { defaults, loadShortcuts, moveTool, panelPosition, pitch, sides, toolIds, tools, workspace, type Side, type Tool } from "../lib/layers";
 import { readStored, writeStored } from "../lib/storage";
 import { editorBridge, state } from "../lib/store";
-import { insertTable } from "../lib/menu";
 import { writingTools, type WritingTool } from "../lib/writing";
 import { mountGlass } from "../lib/nativeGlass";
 import { isDarkUi, settings } from "../lib/settings";
@@ -69,7 +68,7 @@ function close(id: Tool) {
 
 function toggle(id: Tool) {
   if (id in writingTools) ui.writingTool = id as WritingTool;
-  else if (id === "table") insertTable();
+  else if (id === "table") ui.writingTool = "tables";
   else if (order.value.includes(id)) close(id);
   else setOpen(id, true);
 }
