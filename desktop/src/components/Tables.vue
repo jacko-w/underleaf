@@ -68,7 +68,7 @@ const needsBooktabs = computed(() => output.value.rules.flat().some(rule => /top
   !loadsPackage(Object.values(state.texts), "booktabs"));
 
 function submit() {
-  if (!changed.value || problem.value) return;
+  if ((props.editing && !changed.value) || problem.value) return;
   if (props.editing) return emit("replace", tabularSource(output.value, props.editing.indent));
   const text = caption.value.trim();
   emit("insert", [
@@ -196,7 +196,7 @@ function onPaste(event: ClipboardEvent, row: number, column: number) {
     </template>
     <div class="mt-3 flex items-center justify-between gap-3">
       <span class="text-surface-muted">{{ problem }}</span>
-      <Btn variant="primary" :disabled="!changed || !!problem" @click="submit">{{ editing ? "Update table" : "Insert table" }}</Btn>
+      <Btn variant="primary" :disabled="(!!editing && !changed) || !!problem" @click="submit">{{ editing ? "Update table" : "Insert table" }}</Btn>
     </div>
   </div>
 </template>
