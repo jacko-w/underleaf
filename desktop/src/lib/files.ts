@@ -2,7 +2,7 @@
 import { nextTick } from "vue";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { ipc, errorMessage } from "./ipc";
-import { basename, dirname, duplicateNames, extractBibKeys, extractLabels } from "./latex";
+import { type BibEntry, basename, dirname, duplicateNames, extractBibKeys, extractLabels } from "./latex";
 import { allFiles, editorBridge, fileKind, findNode, guarded, notify, session, state } from "./state";
 import { scheduleAutoCompile } from "./compile";
 
@@ -24,7 +24,7 @@ export function targetFolder(): string {
 }
 
 const labelCache = new Map<string, { text: string; labels: string[] }>();
-const bibCache = new Map<string, { text: string; keys: { key: string; info: string }[] }>();
+const bibCache = new Map<string, { text: string; keys: BibEntry[] }>();
 
 export async function indexProject(skip?: Set<string>) {
   const gen = session.generation;
@@ -55,9 +55,9 @@ export function projectLabels(): string[] {
   return [...seen];
 }
 
-export function projectBibKeys(): { key: string; info: string }[] {
+export function projectBibKeys(): BibEntry[] {
   syncContentFromEditor();
-  const out: { key: string; info: string }[] = [];
+  const out: BibEntry[] = [];
   for (const [p, text] of Object.entries(state.texts)) {
     if (!p.endsWith(".bib")) continue;
     let cached = bibCache.get(p);

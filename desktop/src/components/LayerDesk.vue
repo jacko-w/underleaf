@@ -67,7 +67,8 @@ function close(id: Tool) {
 }
 
 function toggle(id: Tool) {
-  if (id === "table") insertTable();
+  if (id === "symbols" || id === "equations" || id === "citations") ui.writingTool = id;
+  else if (id === "table") insertTable();
   else if (order.value.includes(id)) close(id);
   else setOpen(id, true);
 }
@@ -233,7 +234,7 @@ const showBin = computed(() => drag.value?.tool && (drag.value.held || drag.valu
         :class="{ target: drag?.moving && drag.tool === id, joined: present.has(id) }"
         :style="{ left: col.x+'px', top: col.y+i*pitch+'px' }"
         :title="tools[id].label" :aria-label="tools[id].label" :aria-expanded="order.includes(id)"
-        :disabled="id === 'table' && state.openKind !== 'text'"
+        :disabled="['table', 'symbols', 'equations', 'citations'].includes(id) && state.openKind !== 'text'"
         @pointerdown="start($event, col.side, id)" @click="!$event.detail && toggle(id)">
         <Icon :name="tools[id].icon" :fill="order.includes(id)" />
       </button>

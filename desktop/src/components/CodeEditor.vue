@@ -337,13 +337,17 @@ onMounted(() => {
   editorBridge.focus = () => view?.focus();
   editorBridge.command = runCommand;
   editorBridge.insert = insertSnippet;
+  editorBridge.replaceSelection = text => {
+    if (!view) return;
+    view.dispatch({ ...view.state.replaceSelection(text), scrollIntoView: true, userEvent: "input.complete" });
+  };
   view.focus();
 });
 
 onBeforeUnmount(() => {
   clearTimeout(flashTimer);
   editorBridge.getContent = editorBridge.setContent = editorBridge.goto = editorBridge.focus = undefined;
-  editorBridge.selection = editorBridge.command = editorBridge.insert = undefined;
+  editorBridge.selection = editorBridge.command = editorBridge.insert = editorBridge.replaceSelection = undefined;
   view?.destroy();
   view = null;
 });

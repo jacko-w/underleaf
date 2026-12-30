@@ -78,7 +78,12 @@ async function handle(id: string) {
   // Editor shortcuts may reach both CodeMirror and the menu; the editor bridge dedupes those.
   if (EDITOR_COMMANDS[id]) return editorBridge.command?.(EDITOR_COMMANDS[id]);
   if (id.startsWith("insert.")) {
-    const ins = INSERTS[id.slice("insert.".length)];
+    const tool = id.slice("insert.".length);
+    if (tool === "symbols" || tool === "equations" || tool === "citations") {
+      if (state.openKind === "text" && editorBridge.selection?.()) state.ui.writingTool = tool;
+      return;
+    }
+    const ins = INSERTS[tool];
     if (ins && state.openKind === "text") editorBridge.insert?.(ins.tpl, ins.complete);
     return;
   }

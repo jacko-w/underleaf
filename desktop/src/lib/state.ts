@@ -127,6 +127,7 @@ export const state = reactive({
     layout: "split" as Layout,
     settingsOpen: false,
     settingsTab: "index" as "index" | "editor" | "compiler" | "appearance" | "shortcuts" | "agent",
+    writingTool: null as "symbols" | "equations" | "citations" | null,
     wordCountOpen: false,
     /** Set by File → New Project; the dashboard opens its "new project" prompt. */
     newProjectRequested: false,
@@ -149,6 +150,7 @@ export const editorBridge: {
   focus?: () => void;
   /** Runs an editor command (menu bar). */
   command?: (cmd: EditorCommand) => void;
+  replaceSelection?: (text: string) => void;
   /** Inserts a CodeMirror snippet (`#{}` fields) at the cursor, wrapping the selection into the first field. */
   insert?: (template: string, complete?: boolean) => void;
 } = {};
