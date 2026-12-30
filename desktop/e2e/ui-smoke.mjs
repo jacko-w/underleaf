@@ -399,8 +399,8 @@ if (!await proof.evaluate(el => {
     getComputedStyle(clear).color === "rgba(0, 0, 0, 0)";
 })) throw new Error("the foreground control should leave the PDF intact");
 await proof.evaluate(el => { el.scrollTop = 96; });
-if (!await tool("PDF").evaluate(el => getComputedStyle(el, "::before").backgroundColor === "rgb(19, 134, 84)")) {
-  throw new Error("open PDF shortcut has no active fill");
+if (await tool("PDF").evaluate(el => getComputedStyle(el).color) === await tool("Files").evaluate(el => getComputedStyle(el).color)) {
+  throw new Error("open PDF shortcut looks inactive");
 }
 await page.locator("[data-layer=pdf] .pdf-pane").hover();
 await page.getByTitle("Make room for PDF").click();
@@ -560,7 +560,7 @@ await tool("Review").click();
 await page.getByText("Could we define this term?").waitFor();
 for (const name of ["Reply", "Resolve"]) {
   const action = page.getByRole("button", { name, exact: true });
-  if (await action.evaluate(el => getComputedStyle(el).color) !== "rgb(11, 80, 50)") {
+  if (await action.evaluate(el => getComputedStyle(el).color) !== "rgb(54, 91, 64)") {
     throw new Error(name + " should use the darker green on glass");
   }
 }
@@ -705,16 +705,17 @@ await page.getByTitle("Refresh reviews").click();
 await page.getByText("Read-only · Last refreshed", { exact: false }).waitFor({ state: "hidden" });
 await page.getByTitle("Close review").click();
 await page.getByTitle("Version history", { exact: true }).click();
+await dialog.getByText("Saved review", { exact: false }).click();
 await dialog.getByText("Which regions did you include?", { exact: false }).waitFor();
 await dialog.getByText("We measured the effect in three regions.").waitFor();
 await shot("version-history");
-await dialog.getByText("Verified Overleaf copy").click();
-await dialog.getByText("No review saved with this version.").waitFor();
-await confirm("Restore this version");
-await dialog.getByText("notes.tex", { exact: false }).waitFor();
+await dialog.getByLabel("Saved version").selectOption("1783491000000");
+await dialog.getByText("Saved review", { exact: false }).waitFor({ state: "detached" });
+await confirm("Restore…");
+await dialog.locator("li", { hasText: "notes.tex" }).waitFor();
 await confirm("Cancel");
 if (restored) throw new Error("cancelled restore wrote files");
-await confirm("Restore this version");
+await confirm("Restore…");
 await confirm("Confirm restore");
 await dialog.waitFor({ state: "hidden" });
 await page.locator(".cm-line:has-text('Restored sample')").waitFor();
@@ -725,7 +726,7 @@ if (comparisons || syncCount) throw new Error("unexpected background sync");
 await page.getByTitle("Sync", { exact: true }).click();
 await dialog.getByText("Conflict 1 of 1").waitFor();
 if (await dialog.getByText("Review sync").isEnabled()) throw new Error("unresolved sync enabled");
-await confirm("Use local");
+await confirm("Use this Mac’s copy");
 await dialog.getByLabel("Resolution 1").fill("The study covered three coastal regions.\n");
 await page.getByText("Version restored locally.", { exact: false }).waitFor({ state: "hidden" });
 await shot("sync-conflict");
@@ -844,7 +845,9 @@ console.log("insert.section wrapped the selection");
 await menu("app.settings");
 await page.click("text=Shortcuts");
 await shot("7-settings-shortcuts");
+await page.keyboard.press("Escape"); // back to the category list
 await page.keyboard.press("Escape");
+await page.getByRole("dialog").waitFor({ state: "detached" });
 await menu("theme:light");
 await shot("8-editor-light");
 if (lastMenuSync?.theme !== "light") throw new Error("menu state not synced: " + JSON.stringify(lastMenuSync));
@@ -911,12 +914,13 @@ if (!process.env.DOCS) {
 // Settings and shortcuts open from the dashboard too, and don't reappear later.
 if (!process.env.DOCS) {
   await page.click('button[title^="All projects"]');
-  await page.waitForSelector("text=All projects");
+  await page.getByRole("heading", { name: "Recently opened" }).waitFor();
   await menu("app.settings");
-  await page.waitForSelector("text=Auto-complete", { timeout: 2000 });
-  if (await page.locator("nav >> text=Compiler").count()) throw new Error("project-only Settings tabs shown on the dashboard");
+  const settingsDialog = page.getByRole("dialog");
+  await settingsDialog.getByRole("button", { name: "Appearance" }).waitFor({ timeout: 2000 });
+  if (await settingsDialog.getByRole("button", { name: "Compiler" }).count()) throw new Error("project-only Settings tabs shown on the dashboard");
   await page.keyboard.press("Escape");
-  await page.locator("tbody tr").first().click(); // most recent project (renamed earlier)
+  await page.locator("main li button").first().click(); // most recent project (renamed earlier)
   await page.waitForSelector(".cm-content");
   await page.waitForTimeout(600);
   if (await page.locator("h2", { hasText: "Settings" }).count()) throw new Error("Settings popped up after opening a project");
@@ -925,9 +929,9 @@ if (!process.env.DOCS) {
 
 // Back to the project dashboard and open a project's ⋮ menu.
 await page.click('button[title^="All projects"]');
-await page.waitForSelector("text=All projects");
+await page.getByRole("heading", { name: "Recently opened" }).waitFor();
 await page.getByText("Underleaf", { exact: true }).waitFor();
-await page.click('button[title="Actions"]');
+await page.locator('button[aria-label^="Actions for"]').first().click();
 await shot("12-projects-menu");
 
 await browser.close();

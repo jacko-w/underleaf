@@ -156,6 +156,12 @@ body,
   overflow: hidden;
 }
 
+/* `hidden` can still be scrolled by focus, which shifted the whole workspace sideways. */
+body,
+#app {
+  overflow: clip;
+}
+
 body {
   background: var(--app-bg);
   color: var(--surface-fg);
