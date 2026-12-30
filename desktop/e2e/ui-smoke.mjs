@@ -5,7 +5,7 @@
 // Defaults to the bundled fixture (e2e/fixture) and writes screenshots to e2e/screenshots.
 // Requires the Vite dev server (`npm run dev`) and a compiled PDF in
 // <project_dir>/.texcraft/build/main.pdf or <project_dir>/build/main.pdf.
-import { webkit } from "playwright";
+import { chromium, webkit } from "playwright";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -200,7 +200,15 @@ const handlers = {
   },
 };
 
-const browser = await webkit.launch();
+const benchmark = process.env.BENCH;
+if (benchmark === "large") {
+  const main = fs.readFileSync(path.join(root, "main.tex"), "utf8");
+  written.set("main.tex", main.replace("\\end{document}",
+    "A synthetic paragraph with an equation $x^2 + y^2$ and a reference to \\ref{sec:intro}.\n\n".repeat(5000) + "\\end{document}"));
+}
+const engine = process.env.BENCH_BROWSER === "chromium" ? chromium : webkit;
+const server = benchmark ? await engine.launchServer() : null;
+const browser = server ? await engine.connect(server.wsEndpoint()) : await webkit.launch();
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
 page.on("pageerror", (e) => {
   errors.push(String(e));
@@ -269,6 +277,7 @@ await page.addInitScript(() => {
         window.__expired = false;
         return;
       }
+      if (cmd === "open_project") window.openStarted = performance.now();
       const r = await window.__bridge(cmd, args);
       return r && r.__bytes ? new Uint8Array(r.__bytes).buffer : r;
     },
@@ -283,6 +292,18 @@ const shot = async (name) => {
   await page.screenshot({ path: path.join(outDir, `${name}.png`) });
   console.log("screenshot", name);
 };
+
+if (server) {
+  try {
+    const { measure } = await import("./performance.mjs");
+    await measure(page, url, server.process().pid);
+    if (errors.length) throw new Error(errors.join("\n"));
+  } finally {
+    await browser.close();
+    await server.close();
+  }
+  process.exit(0);
+}
 
 await page.goto(url);
 await page.waitForSelector(".pdf-page canvas", { timeout: 20000 });

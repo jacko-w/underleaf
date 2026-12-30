@@ -276,6 +276,55 @@ mod tests {
     use super::*;
     use crate::backups::tests::sample;
 
+    #[tokio::test]
+    #[ignore = "release benchmark requiring pdflatex and bibtex"]
+    async fn offline_timings() -> Result<()> {
+        use std::time::Instant;
+        use texcraft_core::compiler::{compile, TeXEngine};
+
+        for paragraphs in [1, 5000] {
+            for run in 1..=3 {
+                let (temp, history) = sample("timings");
+                let root = &history.root;
+                let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../e2e/fixture");
+                for file in ["refs.bib", "chapters/method.tex", "figures/leaf.png"] {
+                    let dest = root.join(file);
+                    fs::create_dir_all(dest.parent().unwrap())?;
+                    fs::copy(fixture.join(file), dest)?;
+                }
+                let main = root.join("main.tex");
+                let prose = "A synthetic paragraph with an equation $x^2 + y^2$ and a reference to \\ref{sec:intro}.\n\n".repeat(paragraphs);
+                let doc = fs::read_to_string(fixture.join("main.tex"))?
+                    .replace("\\end{document}", &(prose + "\\end{document}"));
+                fs::write(&main, &doc)?;
+                let start = Instant::now();
+                history.capture(false)?;
+                let backup = start.elapsed();
+                let id = history.versions()?[0].created;
+                fs::write(&main, "replaced")?;
+                let preview = history.preview(id)?;
+                let start = Instant::now();
+                history.restore_version(id, &preview.digest)?;
+                let restore = start.elapsed();
+                assert_eq!(fs::read_to_string(&main)?, doc);
+
+                let out = root.join(".texcraft/build");
+                let start = Instant::now();
+                let first = compile(TeXEngine::PdfLaTeX, &main, &out).await?;
+                assert!(first.success, "{:?}", first.errors);
+                let cold = start.elapsed();
+                fs::write(&main, doc.replace("Hello world", "Hello again"))?;
+                let start = Instant::now();
+                let second = compile(TeXEngine::PdfLaTeX, &main, &out).await?;
+                assert!(second.success, "{:?}", second.errors);
+                let edit = start.elapsed();
+                println!("{paragraphs} paragraphs run {run}: backup {backup:?}, restore {restore:?}, first {cold:?}, edit {edit:?}");
+                fs::remove_dir_all(temp)?;
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn restore_and_undo_keep_the_link_and_current_review() -> Result<()> {
         let (temp, history) = sample("restore");
