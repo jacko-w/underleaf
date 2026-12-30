@@ -2,7 +2,7 @@
 import { nextTick } from "vue";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { ipc, errorMessage } from "./ipc";
-import { basename, dirname, extractBibKeys, extractLabels } from "./latex";
+import { basename, dirname, duplicateNames, extractBibKeys, extractLabels } from "./latex";
 import { allFiles, editorBridge, fileKind, findNode, guarded, notify, session, state } from "./state";
 import { scheduleAutoCompile } from "./compile";
 
@@ -92,8 +92,7 @@ function joinTarget(name: string) {
 }
 
 export async function renamePath(from: string, to: string) {
-  if (from === to) return;
-  await flushSave();
+  if (from === to || !(await settleEdits())) return;
   if ((await guarded(() => ipc.rename(from, to))) === undefined) return;
   const remap = (p: string | null) =>
     p && (p === from || p.startsWith(from + "/")) ? to + p.slice(from.length) : p;
@@ -111,14 +110,20 @@ export async function renamePath(from: string, to: string) {
 }
 
 export async function deletePath(path: string) {
-  if ((await guarded(() => ipc.remove(path))) === undefined) return;
   const gone = (p: string | null) => !!p && (p === path || p.startsWith(path + "/"));
-  if (gone(state.openPath)) {
-    state.openPath = null;
-    state.openKind = null;
-    state.content = state.savedContent = "";
-    state.saveState = "saved";
-  }
+  // An autosave due during the deletion waits, then finds the file closed instead of recreating it.
+  const removed = await betweenSaves(async () => {
+    if ((await guarded(() => ipc.remove(path))) === undefined) return false;
+    if (gone(state.openPath)) {
+      state.openPath = null;
+      state.openKind = null;
+      state.content = state.savedContent = "";
+      state.saveState = "saved";
+      state.conflict = null;
+    }
+    return true;
+  });
+  if (!removed) return;
   if (gone(state.selectedPath)) state.selectedPath = null;
   for (const key of Object.keys(state.texts)) if (gone(key)) delete state.texts[key];
   await refreshTree();
@@ -129,6 +134,13 @@ export async function deletePath(path: string) {
 
 export async function importFiles(paths: string[], targetDir = targetFolder()) {
   const name = (p: string) => p.split(/[\\/]/).pop() ?? p;
+  // Same-named files from different folders would overwrite each other: upload neither.
+  const clashes = duplicateNames(paths);
+  if (clashes.size) {
+    notify(`Not uploaded: several files are named ${[...clashes].join(", ")}. Rename them or upload them one at a time.`, "error");
+    paths = paths.filter((p) => !clashes.has(name(p).toLowerCase()));
+    if (!paths.length) return;
+  }
   const existing = paths.filter((p) => findNode(targetDir ? `${targetDir}/${name(p)}` : name(p)));
   let overwrite = false;
   if (existing.length) {
@@ -188,8 +200,7 @@ export function syncContentFromEditor() {
 }
 
 export async function openFile(path: string, preloadedText?: string) {
-  if (path === state.openPath) return;
-  await flushSave();
+  if (path === state.openPath || !(await settleEdits())) return;
   const gen = session.generation;
   const kind = fileKind(path);
   state.selectedPath = path;
@@ -283,6 +294,45 @@ async function saveNow() {
   }
 }
 
+/**
+ * Runs `task` in the save queue: earlier saves finish first and later ones wait for it. Used for
+ * anything that changes what a relative path refers to. `task` must not wait for a save itself.
+ */
+export function betweenSaves<T>(task: () => Promise<T>): Promise<T> {
+  const run = saveChain.then(task, task);
+  saveChain = run.then(() => undefined, () => undefined);
+  return run;
+}
+
+function hasUnsavedEdits() {
+  syncContentFromEditor();
+  return state.openKind === "text" && !!state.openPath && state.content !== state.savedContent;
+}
+
+/**
+ * Saves pending edits before leaving the open file. Returns false if the file must stay open:
+ * a disk conflict is waiting for a choice, or it can't be saved and the user wants to keep it.
+ */
+export async function settleEdits(): Promise<boolean> {
+  await flushSave();
+  const failed = state.saveState === "error";
+  if (!hasUnsavedEdits()) return true;
+  const name = basename(state.openPath!);
+  if (state.conflict) {
+    notify(`Choose which version of ${name} to keep first`, "error");
+    return false;
+  }
+  // Typed during the save above: one more round normally catches up.
+  if (!failed) await flushSave();
+  if (!hasUnsavedEdits()) return true;
+  return ask(`Your latest changes to ${name} could not be saved. Discard them and continue?`, {
+    title: "Unsaved changes",
+    kind: "warning",
+    okLabel: "Discard changes",
+    cancelLabel: "Keep editing",
+  }).catch(() => false);
+}
+
 export async function flushSave() {
   syncContentFromEditor();
   if (state.saveState === "unsaved" || state.saveState === "error") await save();
@@ -374,13 +424,6 @@ function resolveDeletedOpenFile(path: string) {
   state.saveState = "saved";
   notify(`${basename(path)} was deleted on disk`);
 }
-
-/** Saves everything before the window closes or the app quits. */
-export async function flushBeforeExit() {
-  clearTimeout(saveTimer);
-  await flushSave();
-}
-
 
 /** A verified pull can match a previous autosave, which the watcher normally ignores. */
 export async function reloadSyncedFiles(paths: string[]) {

@@ -235,6 +235,7 @@ impl Server {
             stop_on_first_error: args.stop_on_first_error,
             draft: args.draft,
         };
+        let _compiling = self.project.lock_compiling().await?;
         let mut result = compiler::compile_with(engine, &entry, &output_dir, &opts).await?;
         result.stdout = tail(&result.stdout, MAX_STREAM_CHARS);
         result.stderr = tail(&result.stderr, MAX_STREAM_CHARS);

@@ -4,15 +4,15 @@ import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { ipc, type Engine } from "./ipc";
-import { settings, type OverallTheme } from "./settings";
+import { FONT_SIZES, settings, type OverallTheme } from "./settings";
 import {
   closeProject,
   compile,
   editorBridge,
-  flushBeforeExit,
   flushSave,
   notify,
   openProject,
+  quit,
   recentlyRan,
   recompileFromScratch,
   save,
@@ -71,7 +71,7 @@ async function openFolder() {
 }
 
 function setFontSize(size: number) {
-  settings.fontSize = Math.min(28, Math.max(9, size));
+  settings.fontSize = Math.min(FONT_SIZES.at(-1)!, Math.max(FONT_SIZES[0], size));
 }
 
 async function handle(id: string) {
@@ -99,17 +99,17 @@ async function handle(id: string) {
     case "app.settings":
       return openSettings();
     case "app.quit":
-      await flushBeforeExit().catch(() => undefined);
-      return invoke("confirm_exit");
+      return quit();
     case "file.new_project":
-      if (state.info) await closeProject();
+      if (state.info && !(await closeProject())) return;
       state.ui.newProjectRequested = true;
       return;
     case "file.open":
       return openFolder();
     case "file.projects":
     case "file.close_project":
-      return closeProject();
+      await closeProject();
+      return;
     case "file.new_file":
     case "file.new_folder":
       if (!state.ui.layers) state.ui.showReview = false;

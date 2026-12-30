@@ -22,7 +22,6 @@ import {
   autocompletion,
   closeBracketsKeymap,
   completionKeymap,
-  snippet,
   startCompletion,
 } from "@codemirror/autocomplete";
 import { gotoLine, highlightSelectionMatches, openSearchPanel, searchKeymap } from "@codemirror/search";
@@ -38,6 +37,7 @@ import {
   wrapSelection,
 } from "../lib/editor";
 import { reviewPassages } from "../lib/review";
+import { insertTemplate } from "../lib/snippets";
 import { FONT_FAMILIES, LINE_HEIGHTS, effectiveEditorTheme, isDarkUi, settings } from "../lib/settings";
 import { compile, editorBridge, markContentDirty, recentlyRan, save, state, type EditorCommand } from "../lib/store";
 
@@ -313,11 +313,7 @@ function runCommand(cmd: EditorCommand) {
 
 function insertSnippet(template: string, complete = false) {
   if (!view) return;
-  const { from, to } = view.state.selection.main;
-  const selected = view.state.sliceDoc(from, to);
-  // Wrap the selection: it becomes the content of the first empty field.
-  const tpl = selected && template.includes("#{}") ? template.replace("#{}", selected.replace(/[#$]\{/g, "\\$&")) : template;
-  snippet(tpl)(view, { label: "" }, from, to);
+  insertTemplate(view, template);
   view.focus();
   if (complete) requestAnimationFrame(() => view && startCompletion(view));
 }

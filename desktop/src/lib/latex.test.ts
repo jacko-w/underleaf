@@ -7,6 +7,7 @@ import {
   hintFor,
   joinPath,
   parseOutline,
+  duplicateNames,
   requiredEngine,
   stripComment,
 } from "./latex";
@@ -84,6 +85,13 @@ describe("countWords", () => {
     expect(count.files).toBe(2);
     // "Two words" + "One two three four" + "Five six eight"
     expect(count.words).toBe(9);
+  });
+});
+
+describe("duplicateNames", () => {
+  it("finds files that would overwrite each other", () => {
+    expect([...duplicateNames(["/a/fig.png", "/b/Fig.png", "C:\\c\\refs.bib"])]).toEqual(["fig.png"]);
+    expect(duplicateNames(["/a/fig.png", "/a/fig.pdf"]).size).toBe(0);
   });
 });
 

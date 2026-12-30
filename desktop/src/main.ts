@@ -9,7 +9,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { applyUiTheme } from "./lib/settings";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
-import { flushBeforeExit, openProject } from "./lib/store";
+import { flushBeforeExit, flushSave, openProject, quit } from "./lib/store";
 import { installMenuBar } from "./lib/menu";
 
 function report(level: "error" | "warn" | "info", message: string) {
@@ -31,16 +31,15 @@ report("info", "frontend mounted");
 // Never lose the last keystrokes: save before the window closes (⌘W, red button) and before
 // the app quits (⌘Q, which the backend holds until `confirm_exit`).
 void getCurrentWindow()
-  .onCloseRequested(async () => {
-    await flushBeforeExit().catch(() => undefined);
+  .onCloseRequested(async (event) => {
+    if (!(await flushBeforeExit().catch(() => false))) event.preventDefault();
   })
   .catch(() => undefined);
 // Quitting from the Dock or logging out terminates the app without warning on macOS:
 // save whenever the window loses focus, so nothing is pending at that point.
-window.addEventListener("blur", () => void flushBeforeExit().catch(() => undefined));
+window.addEventListener("blur", () => void flushSave().catch(() => undefined));
 void listen("app://exit-requested", async () => {
-  await flushBeforeExit().catch(() => undefined);
-  await invoke("confirm_exit").catch(() => undefined);
+  await quit().catch(() => undefined);
 }).catch(() => undefined);
 
 void invoke<string | null>("initial_project").then((path) => {

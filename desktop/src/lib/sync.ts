@@ -17,6 +17,7 @@ export async function gotoLocation(file: string | null, line: number | null) {
   }
   for (const dir of ancestors(target)) state.expanded[dir] = true;
   await openFile(target);
+  if (state.openPath !== target) return;
   await nextTick();
   if (line) editorBridge.goto?.(line);
   editorBridge.focus?.();

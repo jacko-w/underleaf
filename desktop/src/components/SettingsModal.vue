@@ -3,7 +3,7 @@ import { computed, ref, watch } from "vue";
 import { nativeGlassActive } from "../lib/nativeGlass";
 import { ENGINE_LABELS } from "../lib/ipc";
 import { EDITOR_THEMES } from "../lib/editor";
-import { FONT_FAMILIES, LINE_HEIGHTS, settings } from "../lib/settings";
+import { FONT_FAMILIES, FONT_SIZES, LINE_HEIGHTS, settings } from "../lib/settings";
 import { allFiles, notify, state } from "../lib/store";
 import Icon from "./Icon.vue";
 import Modal from "./Modal.vue";
@@ -53,7 +53,6 @@ const SHORTCUTS: { group: string; items: [string, string][] }[] = [
 ];
 
 const texFiles = computed(() => allFiles(state.tree).filter((p) => p.endsWith(".tex")));
-const fontSizes = [10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24];
 
 const mcpJson = computed(() => {
   const [command, ...args] = state.info?.mcpCommand ?? ["texcraft-core", "--mcp"];
@@ -166,7 +165,7 @@ async function copy(text: string) {
           </SettingRow>
           <SettingRow label="Font size">
             <select v-model.number="settings.fontSize" class="select">
-              <option v-for="s in fontSizes" :key="s" :value="s">{{ s }}px</option>
+              <option v-for="s in FONT_SIZES" :key="s" :value="s">{{ s }}px</option>
             </select>
           </SettingRow>
           <SettingRow label="Font family">

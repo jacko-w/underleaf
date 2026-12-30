@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use crate::{err, AppState, CmdResult};
 use tauri::State;
+use texcraft_core::project::Project;
 
 /// Canonicalizes a project folder and refuses paths that must never be renamed/moved/trashed.
 pub(crate) fn checked_project_dir(state: &AppState, root: &str) -> CmdResult<PathBuf> {
@@ -27,6 +28,13 @@ fn checked_dir(open_root: Option<&Path>, root: &str) -> CmdResult<PathBuf> {
     Ok(path)
 }
 
+/// Refuses to touch a folder an agent is compiling in: its TeX run would recreate the old path.
+fn idle(root: &Path) -> CmdResult<Option<std::fs::File>> {
+    Project::open(root)
+        .and_then(|p| p.lock_idle())
+        .map_err(|e| format!("{e:#}"))
+}
+
 fn valid_name(name: &str) -> CmdResult<&str> {
     let name = name.trim();
     if name.is_empty() || name.starts_with('.') || name.contains(['/', '\\', ':']) {
@@ -44,22 +52,40 @@ pub async fn rename_project_folder(
 ) -> CmdResult<String> {
     let open_root = state.open_root();
     tokio::task::spawn_blocking(move || {
-        let src = checked_dir(open_root.as_deref(), &root)?;
-        rename_dir(&src, &new_name)
+        rename_checked(open_root.as_deref(), Path::new(&root), &new_name)
     })
     .await
     .map_err(err)?
 }
 
-pub(crate) fn rename_dir(src: &Path, new_name: &str) -> CmdResult<String> {
+/// Checks and renames a project folder, and the name saved in its settings. Pass the open
+/// project's root as `open_root` to refuse renaming it.
+pub(crate) fn rename_checked(
+    open_root: Option<&Path>,
+    root: &Path,
+    new_name: &str,
+) -> CmdResult<String> {
+    let src = checked_dir(open_root, &root.to_string_lossy())?;
+    let renamed = {
+        let _idle = idle(&src)?;
+        rename_dir(&src, new_name)?
+    };
+    // Otherwise the header would show the previous name again on the next open.
+    if let Err(e) = Project::open(&renamed).and_then(|p| p.set_display_name(new_name.trim())) {
+        tracing::warn!("cannot update the project name in its settings: {e:#}");
+    }
+    Ok(renamed)
+}
+
+fn rename_dir(src: &Path, new_name: &str) -> CmdResult<String> {
     let name = valid_name(new_name)?;
     let dst = src.parent().ok_or("invalid project folder")?.join(name);
     if dst == src {
         return Ok(dst.to_string_lossy().into_owned());
     }
-    // Allow case-only renames on case-insensitive file systems.
-    let case_only = dst.to_string_lossy().to_lowercase() == src.to_string_lossy().to_lowercase();
-    if dst.exists() && !case_only {
+    // On case-insensitive file systems a case-only rename finds the folder itself.
+    let same_folder = matches!((dst.canonicalize(), src.canonicalize()), (Ok(a), Ok(b)) if a == b);
+    if dst.exists() && !same_folder {
         return Err(format!("{} already exists", dst.display()));
     }
     std::fs::rename(src, &dst).map_err(err)?;
@@ -75,9 +101,12 @@ pub async fn move_project_folder(
     destination: String,
 ) -> CmdResult<String> {
     let src = checked_project_dir(&state, &root)?;
-    tokio::task::spawn_blocking(move || move_dir(&src, &destination, false))
-        .await
-        .map_err(err)?
+    tokio::task::spawn_blocking(move || {
+        let _idle = idle(&src)?;
+        move_dir(&src, &destination, false)
+    })
+    .await
+    .map_err(err)?
 }
 
 /// `force_copy` exercises the cross-volume path in tests.
@@ -136,6 +165,7 @@ pub async fn trash_project_folder(state: State<'_, AppState>, root: String) -> C
     let open_root = state.open_root();
     tokio::task::spawn_blocking(move || {
         let path = checked_dir(open_root.as_deref(), &root)?;
+        let _idle = idle(&path)?;
         trash::delete(&path).map_err(err)
     })
     .await
@@ -210,6 +240,63 @@ mod tests {
             rename_dir(&dir.join("tesi-finale"), "archive").is_err(),
             "must not overwrite"
         );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn case_only_rename_never_replaces_another_folder() {
+        let dir = sandbox("case");
+        let case_sensitive = !dir.join("THESIS").exists();
+        if case_sensitive {
+            std::fs::create_dir(dir.join("Thesis")).unwrap();
+            assert!(rename_dir(&dir.join("thesis"), "Thesis").is_err());
+            assert!(dir.join("thesis/chapters/intro.tex").is_file());
+        } else {
+            rename_dir(&dir.join("thesis"), "Thesis").unwrap();
+            let names: Vec<_> = std::fs::read_dir(&dir)
+                .unwrap()
+                .flatten()
+                .map(|e| e.file_name())
+                .collect();
+            assert!(names.contains(&"Thesis".into()) && !names.contains(&"thesis".into()));
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn checked_rename_updates_the_saved_name_and_waits_for_agents() {
+        let dir = sandbox("checked");
+        let root = dir.join("thesis");
+        let project = Project::open(&root).unwrap();
+        rename_checked(None, &root, "untitled").unwrap();
+        let root = dir.join("untitled");
+        let project_after = Project::open(&root).unwrap();
+        assert_eq!(
+            project_after.load_settings(),
+            None,
+            "no settings are invented"
+        );
+        assert!(
+            project.write("main.tex", b"x").await.is_err() && !dir.join("thesis").exists(),
+            "an agent on the old path must not recreate the folder"
+        );
+
+        std::fs::create_dir_all(root.join(".texcraft")).unwrap();
+        std::fs::write(
+            root.join(".texcraft/settings.json"),
+            r#"{"displayName":"untitled","draft":true}"#,
+        )
+        .unwrap();
+        let compiling = project_after.lock_compiling().await.unwrap();
+        assert!(rename_checked(None, &root, "final").is_err(), "compiling");
+        drop(compiling);
+        let renamed = rename_checked(None, &root, " final ").unwrap();
+        let settings = Project::open(&renamed).unwrap().load_settings().unwrap();
+        assert_eq!(settings.display_name.as_deref(), Some("final"));
+        assert_eq!(settings.draft, Some(true));
+
+        let current = Path::new(&renamed);
+        assert!(rename_checked(Some(current), current, "blocked").is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

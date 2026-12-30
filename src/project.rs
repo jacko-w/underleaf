@@ -12,7 +12,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::compiler::{CompilationResult, TeXEngine};
+use crate::compiler::{CompilationResult, TeXEngine, BUILD_LOCK_FILE};
 
 /// Largest text file served to clients.
 pub const MAX_TEXT_FILE_BYTES: u64 = 2 * 1024 * 1024;
@@ -167,6 +167,7 @@ impl Project {
         if path == self.root {
             bail!("cannot write to the project root");
         }
+        self.check_root()?;
         if let Some(parent) = path.parent() {
             tokio::fs::create_dir_all(parent).await?;
         }
@@ -201,6 +202,7 @@ impl Project {
         if path.exists() {
             bail!("{rel} already exists");
         }
+        self.check_root()?;
         tokio::fs::create_dir_all(&path)
             .await
             .with_context(|| format!("cannot create folder {rel}"))
@@ -283,7 +285,7 @@ impl Project {
             let Ok(file_type) = entry.file_type() else {
                 continue;
             };
-            if name == ".DS_Store" || name.ends_with(".texcraft-tmp") {
+            if name == ".DS_Store" || name == BUILD_LOCK_FILE || name.ends_with(".texcraft-tmp") {
                 continue;
             }
             let is_dir = file_type.is_dir();
@@ -313,6 +315,78 @@ impl Project {
         }
         nodes.sort_by_cached_key(|n| (!n.is_dir, n.name.to_lowercase()));
         Ok(nodes)
+    }
+
+    /// Fails once the folder was renamed or moved away: creating files there would bring it back.
+    fn check_root(&self) -> Result<()> {
+        if !self.root.is_dir() {
+            bail!(
+                "the project folder {} no longer exists",
+                self.root.display()
+            );
+        }
+        Ok(())
+    }
+
+    // Lock the directory itself so a first compile and a rename contend on the same
+    // object even before the build directory exists. Windows needs a regular file.
+    fn compile_lock(&self) -> Result<std::fs::File> {
+        #[cfg(unix)]
+        let file = std::fs::File::open(&self.root)?;
+        #[cfg(not(unix))]
+        let file = {
+            let path = self.resolve(".texcraft/compile.lock")?;
+            std::fs::create_dir_all(path.parent().unwrap())?;
+            std::fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .read(true)
+                .write(true)
+                .open(path)?
+        };
+        Ok(file)
+    }
+
+    /// Marks the project as compiling until the returned file is dropped.
+    pub async fn lock_compiling(&self) -> Result<std::fs::File> {
+        let file = self.compile_lock()?;
+        let file = tokio::task::spawn_blocking(move || -> std::io::Result<_> {
+            file.lock_shared()?;
+            Ok(file)
+        })
+        .await?
+        .context("cannot lock the project")?;
+        self.check_root()?;
+        Ok(file)
+    }
+
+    /// Fails if an agent is compiling the project.
+    pub fn lock_idle(&self) -> Result<Option<std::fs::File>> {
+        let file = self.compile_lock()?;
+        match file.try_lock() {
+            // Windows can't rename a folder with open files in it.
+            Ok(()) => Ok((!cfg!(windows)).then_some(file)),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                bail!("an AI agent is compiling this project; try again when it has finished")
+            }
+            Err(std::fs::TryLockError::Error(e)) => {
+                Err(e).context("cannot check whether the project is compiling")
+            }
+        }
+    }
+
+    /// Updates the display name in the saved settings, if the project has any.
+    pub fn set_display_name(&self, name: &str) -> Result<()> {
+        let Some(mut settings) = self.load_settings() else {
+            return Ok(());
+        };
+        settings.display_name = Some(name.to_owned());
+        let path = self.resolve(SETTINGS_FILE)?;
+        let tmp = path.with_extension(format!("{}.texcraft-tmp", std::process::id()));
+        let mut file = std::fs::File::create_new(&tmp)?;
+        serde_json::to_writer_pretty(&mut file, &settings)?;
+        drop(file);
+        std::fs::rename(&tmp, &path).context("cannot save the project settings")
     }
 
     /// Settings saved for this project, or `None` if there are none (or they are unreadable).
@@ -533,6 +607,16 @@ mod tests {
             Some("other.tex"),
             "stale setting ignored"
         );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn build_lock_is_hidden_from_the_tree() {
+        let (dir, project) = temp_project();
+        project.write("main.tex", b"x").await.unwrap();
+        std::fs::write(dir.join(BUILD_LOCK_FILE), "").unwrap();
+        let tree = project.tree(&[]).unwrap();
+        assert_eq!(tree.len(), 1);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

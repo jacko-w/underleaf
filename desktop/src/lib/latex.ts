@@ -30,6 +30,18 @@ export function stripComment(line: string): string {
   return line;
 }
 
+/** Lower-cased names shared by several of `paths` (file systems often ignore case). */
+export function duplicateNames(paths: string[]): Set<string> {
+  const seen = new Set<string>();
+  const repeated = new Set<string>();
+  for (const p of paths) {
+    const name = (p.split(/[\\/]/).pop() ?? p).toLowerCase();
+    if (seen.has(name)) repeated.add(name);
+    seen.add(name);
+  }
+  return repeated;
+}
+
 /** Reads a balanced `{...}` group starting at `start` (which must be `{`). */
 function readGroup(text: string, start: number): string | null {
   if (text[start] !== "{") return null;

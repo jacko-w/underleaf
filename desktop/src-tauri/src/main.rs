@@ -54,6 +54,8 @@ fn epoch_ms() -> u64 {
 pub(crate) struct AppState {
     /// Set once the UI has saved everything and allowed the app to quit.
     exit_allowed: AtomicBool,
+    /// Bumped by every quit request, and when the UI needs the user before it can quit.
+    exit_request: AtomicU64,
     open: RwLock<Option<OpenProject>>,
     compile_lock: tokio::sync::Mutex<()>,
     compiling: Arc<AtomicBool>,
@@ -208,23 +210,47 @@ async fn rename_open_project(
         return Err("wait for the compilation to finish before renaming the project".into());
     }
     let old_root = state.project()?.root().to_path_buf();
-    // Stop watching before the folder moves, dropping the watcher outside the write lock.
-    let previous = state.open.write().map_err(err)?.take();
-    if let Some(old) = previous {
-        let _ = tokio::task::spawn_blocking(move || drop(old)).await;
-    }
+    // Stop watching before the folder moves, dropping the watcher outside the write lock. The
+    // project itself stays open until it is replaced, so a failure never leaves the UI without one.
+    let watcher = state
+        .open
+        .write()
+        .map_err(err)?
+        .as_mut()
+        .and_then(|open| open._watcher.take());
     let from = old_root.clone();
-    let renamed = tokio::task::spawn_blocking(move || projects::rename_dir(&from, &new_name))
-        .await
-        .map_err(err)?;
-    match renamed {
-        Ok(new_root) => open_project_at(app, &state, PathBuf::from(new_root)).await,
-        Err(e) => {
-            // Leave the project open where it was.
-            let _ = open_project_at(app, &state, old_root).await;
-            Err(e)
+    let renamed = tokio::task::spawn_blocking(move || {
+        drop(watcher);
+        projects::rename_checked(None, &from, &new_name)
+    })
+    .await
+    .map_err(err)?;
+    let error = match renamed {
+        Ok(new_root) => {
+            let new_root = PathBuf::from(new_root);
+            match open_project_at(app.clone(), &state, new_root.clone()).await {
+                Ok(info) => return Ok(info),
+                Err(e) => {
+                    let back = old_root.clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        if let Some(name) = back.file_name().and_then(|n| n.to_str()) {
+                            if let Err(error) = projects::rename_checked(None, &new_root, name) {
+                                tracing::warn!("cannot undo project rename: {error}");
+                            }
+                        }
+                    })
+                    .await;
+                    e
+                }
+            }
         }
+        Err(e) => e,
+    };
+    // Reopen the project where it was, which also starts watching it again.
+    if let Err(e) = open_project_at(app, &state, old_root).await {
+        tracing::warn!("cannot reopen the project after a failed rename: {e}");
     }
+    Err(error)
 }
 
 #[tauri::command]
@@ -606,6 +632,12 @@ fn confirm_exit(app: AppHandle, state: State<'_, AppState>) {
     app.exit(0);
 }
 
+/// The quit request is waiting for the user (e.g. an unresolved disk conflict): keep running.
+#[tauri::command]
+fn hold_exit(state: State<'_, AppState>) {
+    state.exit_request.fetch_add(1, Ordering::SeqCst);
+}
+
 /// Surfaces webview errors in the terminal, where `tauri dev` users look first.
 #[tauri::command]
 fn frontend_log(level: String, message: String) {
@@ -674,6 +706,7 @@ fn start_watcher(
                                 | "target"
                         )
                         || name == ".DS_Store"
+                        || name == compiler::BUILD_LOCK_FILE
                         || name.ends_with(".texcraft-tmp")
                     {
                         continue;
@@ -783,6 +816,7 @@ fn main() {
             synctex_available,
             initial_project,
             confirm_exit,
+            hold_exit,
             reveal_in_file_manager,
             open_external,
             menu::update_menu_state,
@@ -802,14 +836,16 @@ fn main() {
                     return;
                 }
                 api.prevent_exit();
+                let request = state.exit_request.fetch_add(1, Ordering::SeqCst) + 1;
                 let _ = app.emit("app://exit-requested", ());
                 let handle = app.clone();
                 std::thread::spawn(move || {
                     std::thread::sleep(Duration::from_secs(3));
-                    handle
-                        .state::<AppState>()
-                        .exit_allowed
-                        .store(true, Ordering::SeqCst);
+                    let state = handle.state::<AppState>();
+                    if state.exit_request.load(Ordering::SeqCst) != request {
+                        return;
+                    }
+                    state.exit_allowed.store(true, Ordering::SeqCst);
                     handle.exit(0);
                 });
             }

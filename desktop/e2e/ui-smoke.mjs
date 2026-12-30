@@ -33,6 +33,15 @@ function tree(dir = root) {
 
 let failCompile = false;
 let exitConfirmed = false;
+let exitHeld = false;
+// Which project the backend has open, and the project each write went to.
+let openRoot = null;
+let openDelay = 0;
+let deleteDelay = 0;
+let writesAtDelete;
+const writes = [];
+const settingsWrites = [];
+let inverseCalls = 0;
 let savedSettings = null;
 let renamedTo = null;
 // Answer of the native "Replace files?" dialog, and calls to import_files.
@@ -52,9 +61,23 @@ let syncCount = 0;
 let comparisons = 0;
 const handlers = {
   initial_project: () => (process.env.NO_PROJECT ? null : root),
-  open_project: () => ({
-    root: displayRoot,
-    name: path.basename(displayRoot),
+  open_project: ({ path: p } = {}) => {
+    openRoot = p ?? displayRoot;
+    return new Promise((resolve) => setTimeout(() => resolve(handlers.project_info(openRoot)), openDelay));
+  },
+  delete_path: ({ path: p }) => {
+    writesAtDelete = writes.length;
+    deleted.add(p);
+    written.delete(p);
+    return new Promise((resolve) => setTimeout(() => resolve(null), deleteDelay));
+  },
+  hold_exit: () => {
+    exitHeld = true;
+    return null;
+  },
+  project_info: (projectRoot = displayRoot) => ({
+    root: projectRoot,
+    name: path.basename(projectRoot),
     overleafName: process.env.DOCS ? null : "Sample",
     mainDocument: "main.tex",
     tree: tree(),
@@ -124,7 +147,9 @@ const handlers = {
   },
   read_binary_file: ({ path: p }) => ({ __bytes: [...fs.readFileSync(path.join(root, p))] }),
   write_project_file: ({ path: p, content }) => {
+    deleted.delete(p);
     written.set(p, content);
+    writes.push({ root: openRoot, path: p, content });
     return null;
   },
   compile_tex: ({ engine }) => ({
@@ -146,7 +171,10 @@ const handlers = {
     ],
   }),
   synctex_forward: () => [{ page: 1, h: 133.8, v: 300, width: 343.7, height: 10 }],
-  synctex_inverse: () => ({ file: "main.tex", line: 12 }),
+  synctex_inverse: () => {
+    inverseCalls++;
+    return { file: "main.tex", line: 12 };
+  },
   update_menu_state: ({ sync }) => {
     lastMenuSync = sync;
     return null;
@@ -154,11 +182,12 @@ const handlers = {
   open_external: () => null,
   save_project_settings: ({ settings }) => {
     savedSettings = settings;
+    settingsWrites.push({ root: openRoot, engine: settings.engine });
     return null;
   },
   rename_open_project: ({ newName }) => {
     renamedTo = newName;
-    return { ...handlers.open_project(), root: path.join(path.dirname(displayRoot), newName), name: newName };
+    return { ...handlers.project_info(), root: path.join(path.dirname(displayRoot), newName), name: newName };
   },
   confirm_exit: () => {
     exitConfirmed = true;
@@ -185,6 +214,7 @@ await page.exposeFunction("__bridge", (cmd, args) => {
     const [ok, cancel] = args?.buttons?.OkCancelCustom ?? ["Yes", "No"];
     return askAnswer ? ok : cancel;
   }
+  if (cmd === "plugin:dialog|open") return path.join(path.dirname(displayRoot), "other-project");
   if (cmd.startsWith("plugin:")) return null;
   const h = handlers[cmd];
   if (!h) throw new Error(`unmocked command ${cmd}`);
@@ -612,7 +642,7 @@ if (!await original.evaluate(el => el.isConnected)) throw new Error("replaced th
 await page.waitForSelector(".pdf-page canvas");
 const activeLine = () => page.locator(".cm-activeLine").innerText();
 const newLine = async (text) => {
-  await page.click(".cm-content");
+  await page.locator(".cm-content").first().focus();
   await page.keyboard.press("Meta+ArrowDown");
   await page.keyboard.press("Enter");
   if (text) await page.keyboard.type(text);
@@ -802,6 +832,86 @@ await page.waitForTimeout(600);
 deleted.delete("main.tex");
 if (!(written.get("main.tex") ?? "").includes("edit before deletion")) throw new Error("'Keep my version' after deletion did not save");
 console.log("ok  deleted-while-edited file asks, then saves");
+
+// Leaving the project or quitting must not bypass a pending disk conflict.
+await newLine("kept through the conflict");
+written.set("main.tex", "% changed elsewhere\n" + written.get("main.tex"));
+await page.evaluate(() => window.__emit("project://changed", { paths: ["main.tex"] }));
+await page.waitForSelector("text=main.tex changed on disk", { timeout: 3000 });
+for (const id of ["file.close_project", "file.new_project", "app.quit"]) await menu(id);
+await page.waitForTimeout(400);
+if (exitConfirmed || !exitHeld) throw new Error("quit discarded a pending conflict");
+if (!await page.locator(".cm-line:has-text('kept through the conflict')").count()) throw new Error("closing discarded a pending conflict");
+await page.click("text=Keep my version");
+await page.waitForTimeout(900);
+if (!written.get("main.tex").includes("kept through the conflict")) throw new Error("conflict lost the local version");
+console.log("ok  leaving is blocked until a disk conflict is resolved");
+
+// Edits and settings pending when another project opens stay with their own project.
+const originalMain = written.get("main.tex");
+const other = path.join(path.dirname(displayRoot), "other-project");
+openDelay = 500;
+writes.length = settingsWrites.length = 0;
+await newLine("belongs to the first project");
+await menu("engine:xelatex");
+await menu("file.open");
+await page.waitForTimeout(150);
+if (!await page.locator("#app").evaluate(el => el.inert)) throw new Error("old editor still accepts input during open");
+await page.keyboard.type(" late");
+await page.waitForTimeout(1500);
+openDelay = 0;
+if (openRoot !== other) throw new Error("the second project did not open");
+if (writes.some((w) => w.root === other)) throw new Error("an edit was saved into the wrong project");
+if (!writes.some((w) => w.content.includes("belongs to the first project"))) throw new Error("switching lost an edit");
+if (!settingsWrites.some((w) => w.root !== other && w.engine === "xelatex")) throw new Error("switching lost a settings change");
+if (settingsWrites.some((w) => w.root === other && w.engine === "xelatex")) throw new Error("settings were saved into the wrong project");
+await menu("file.close_project");
+await page.locator(`button[title="${root}"]`).first().evaluate(el => el.click());
+await page.waitForSelector(".cm-content");
+await page.waitForTimeout(700);
+console.log("ok  pending edits and settings stay with their project");
+
+// Deleting the open file right after typing must not bring it back.
+await page.getByTitle("chapters", { exact: true }).click();
+await page.getByTitle("chapters/method.tex", { exact: true }).click();
+await page.waitForTimeout(300);
+await newLine("typed before deleting");
+deleteDelay = 900;
+await page.getByTitle("chapters/method.tex", { exact: true }).click({ button: "right" });
+await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+await page.getByRole("dialog").getByRole("button", { name: "Delete", exact: true }).click();
+await page.waitForTimeout(1700);
+deleteDelay = 0;
+if (writesAtDelete === undefined || writes.length !== writesAtDelete || written.has("chapters/method.tex")) throw new Error("autosave recreated a deleted file");
+deleted.clear();
+await page.evaluate(() => window.__emit("project://changed", { paths: ["chapters/method.tex"] }));
+console.log("ok  a deleted file stays deleted");
+
+// "Show in source" follows the compiled document, never a PDF open in the editor.
+await page.getByTitle("build", { exact: true }).click();
+await page.getByTitle("build/main.pdf", { exact: true }).click();
+await menu("layout:editor");
+await page.waitForSelector(".pdf-page");
+await page.waitForTimeout(300);
+await menu("build.sync_to_code");
+await page.waitForTimeout(300);
+if (inverseCalls) throw new Error("SyncTeX used the PDF open in the editor");
+await menu("layout:split");
+await page.getByTitle("main.tex", { exact: true }).click();
+await page.waitForSelector(".cm-content");
+console.log("ok  source lookup ignores PDF figures");
+
+// The Insert menu keeps math such as ${y}^2$ in the selection.
+await newLine("x ${y}^2$");
+await page.keyboard.press("Shift+Home");
+await menu("insert.section");
+await page.locator(".cm-line", { hasText: "\\section{x ${y}^2$}" }).waitFor({ timeout: 2000 });
+console.log("ok  Insert keeps the selected math");
+
+await page.waitForTimeout(900);
+written.set("main.tex", originalMain);
+await page.evaluate(() => window.__emit("project://changed", { paths: ["main.tex"] }));
+await page.waitForTimeout(500);
 }
 
 
@@ -843,6 +953,14 @@ console.log("insert.section wrapped the selection");
 
 // Menu bar: Settings… (⌘,) → Shortcuts, then Theme → Light.
 await menu("app.settings");
+if (!process.env.DOCS) {
+  await page.click("text=Appearance");
+  const sizes = page.locator("select:has(option[value='28'])");
+  for (let i = 0; i < 14; i++) await menu("view.font_bigger");
+  if (await sizes.inputValue() !== "28") throw new Error("28px is missing from Appearance");
+  await menu("view.font_reset");
+  await page.keyboard.press("Escape");
+}
 await page.click("text=Shortcuts");
 await shot("7-settings-shortcuts");
 await page.keyboard.press("Escape"); // back to the category list

@@ -23,6 +23,8 @@ use tokio::process::Command;
 
 /// Upper bound for a single tool run, so a stuck engine cannot hang an agent forever.
 const COMPILE_TIMEOUT: Duration = Duration::from_secs(300);
+/// Lock file inside every output folder (see `lock_output_dir`); hidden from the file tree.
+pub const BUILD_LOCK_FILE: &str = ".texcraft.lock";
 /// Extra LaTeX passes allowed when the log asks for a rerun (cross-references, bibliography).
 const MAX_RERUNS: usize = 3;
 /// TeX hard-wraps log lines at this many characters (`max_print_line`).
@@ -363,7 +365,7 @@ pub async fn compile_with(
 }
 
 async fn lock_output_dir(output_dir: &Path) -> Result<std::fs::File> {
-    let lock_path = output_dir.join(".texcraft.lock");
+    let lock_path = output_dir.join(BUILD_LOCK_FILE);
     let file = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -564,6 +566,20 @@ fn mirror_dirs(src: &Path, dst: &Path, skip: &Path, depth: usize) {
     }
 }
 
+/// The part of a line before its comment; `\%` is a literal percent sign.
+fn strip_comment(line: &str) -> &str {
+    let mut escaped = false;
+    for (i, c) in line.char_indices() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' => escaped = true,
+            '%' => return &line[..i],
+            _ => {}
+        }
+    }
+    line
+}
+
 /// The engine a preamble requires, if any (mirrors the desktop app's detection).
 pub fn required_engine(source: &str) -> Option<TeXEngine> {
     static RES: OnceLock<[Regex; 2]> = OnceLock::new();
@@ -576,7 +592,7 @@ pub fn required_engine(source: &str) -> Option<TeXEngine> {
     // Ignore commented-out lines.
     let code: String = source
         .lines()
-        .map(|l| l.split_once('%').map_or(l, |(code, _)| code))
+        .map(strip_comment)
         .collect::<Vec<_>>()
         .join("\n");
     if lua.is_match(&code) {
@@ -960,6 +976,14 @@ Overfull \\hbox (12.0pt too wide) in paragraph at lines 30--32
         );
         assert_eq!(
             required_engine("% \\usepackage{fontspec}\n\\begin{document}"),
+            None
+        );
+        assert_eq!(
+            required_engine("\\newcommand{\\pc}{\\%}\\usepackage{fontspec}"),
+            Some(TeXEngine::XeLaTeX)
+        );
+        assert_eq!(
+            required_engine("\\newline\\\\% \\usepackage{fontspec}"),
             None
         );
     }

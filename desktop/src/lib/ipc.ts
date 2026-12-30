@@ -108,6 +108,9 @@ export const ipc = {
   closeProject: () => invoke<void>("close_project"),
   renameOpenProject: (newName: string) => invoke<ProjectInfo>("rename_open_project", { newName }),
   saveProjectSettings: (settings: ProjectSettings) => invoke<void>("save_project_settings", { settings }),
+  /** The quit request is waiting for the user: don't force the app to exit. */
+  holdExit: () => invoke<void>("hold_exit"),
+  confirmExit: () => invoke<void>("confirm_exit"),
   getTree: () => invoke<FileNode[]>("get_tree"),
 
   readFile: (path: string) => invoke<string>("read_project_file", { path }),
