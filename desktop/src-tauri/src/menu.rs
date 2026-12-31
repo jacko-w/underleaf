@@ -49,6 +49,7 @@ const PROJECT_ITEMS: &[&str] = &[
     "insert.citations",
     "insert.figures",
     "insert.references",
+    "insert.tables",
     "insert.equation",
     "insert.align",
     "insert.cite",
@@ -228,6 +229,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         .item(&b.item("insert.citations", "Citations…", None)?)
         .item(&b.item("insert.figures", "Figures…", None)?)
         .item(&b.item("insert.references", "References…", None)?)
+        .item(&b.item("insert.tables", "Table Editor…", None)?)
         .separator()
         .item(&b.item("insert.equation", "Equation", Some("CmdOrCtrl+Alt+E"))?)
         .item(&b.item("insert.align", "Aligned Equations", None)?)

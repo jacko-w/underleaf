@@ -48,10 +48,6 @@ const INSERTS: Record<string, { tpl: string; complete?: boolean }> = {
   link: { tpl: "\\href{#{https://}}{#{}}" },
 };
 
-export function insertTable() {
-  if (state.openKind === "text") editorBridge.insert?.(INSERTS.table.tpl);
-}
-
 const EDITOR_COMMANDS: Record<string, EditorCommand> = {
   "edit.find": "find",
   "edit.replace": "replace",

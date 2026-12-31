@@ -13,7 +13,7 @@ const PLAIN_ENVS = new Set(["document", "center", "minipage", "appendices"]);
 const blank = (text: string) => text.replace(/[^\n]/g, " ");
 
 /** Blanks comments and verbatim text, keeping every offset. */
-function visible(text: string) {
+export function visible(text: string) {
   return text.replace(HIDDEN_RE, (match, delimiter, begin, _env, body) => {
     if (begin) return begin + blank(body);
     if (delimiter || match[0] === "%") return blank(match);
