@@ -7,6 +7,7 @@
 //! can drive the very project that is open in the editor. Edits the agent makes are
 //! picked up by the file watcher and pushed to the UI as events.
 
+mod ai;
 mod backups;
 mod export;
 mod glass;
@@ -158,6 +159,7 @@ async fn open_project_at(
             _watcher: watcher,
         })
     };
+    ai::clear();
     if let Some(old) = previous {
         let _ = tokio::task::spawn_blocking(move || drop(old)).await;
     }
@@ -258,6 +260,7 @@ async fn rename_open_project(
 #[tauri::command]
 async fn close_project(state: State<'_, AppState>) -> CmdResult<()> {
     let previous = state.open.write().map_err(err)?.take();
+    ai::clear();
     if let Some(old) = previous {
         let _ = tokio::task::spawn_blocking(move || drop(old)).await;
     }
@@ -833,6 +836,10 @@ fn main() {
             export::export_aux,
             export::check_export,
             export::write_export,
+            ai::ai_status,
+            ai::ai_send,
+            ai::ai_cancel,
+            ai::grammar_prepare,
             projects::rename_project_folder,
             projects::move_project_folder,
             projects::trash_project_folder,
@@ -841,6 +848,13 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("error while building Underleaf")
         .run(|app, event| {
+            // Claude Code processes must not outlive the app.
+            if matches!(
+                event,
+                tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
+            ) {
+                ai::shutdown();
+            }
             // Quitting (⌘Q, Dock → Quit) would drop edits still waiting for autosave: let the
             // UI save first. It answers with `confirm_exit`; a timeout guards against a hung UI.
             if let tauri::RunEvent::ExitRequested { api, .. } = event {

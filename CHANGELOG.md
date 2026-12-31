@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Added
+- Grammar check of chosen sections through your own signed-in Claude Code. Text is shown first and sent only when you click Send; corrections are accepted one at a time.
 - Find and replace across the project, with a recovery point in Version history first.
 - Folding for LaTeX sections and environments.
 - Find in the PDF preview.

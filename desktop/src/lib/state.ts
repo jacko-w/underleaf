@@ -1,5 +1,6 @@
 // Shared application state: the local-first equivalent of Overleaf's editor context.
 // Actions live in projects.ts, files.ts, compile.ts and sync.ts (all re-exported by store.ts).
+import type { Suggestion } from "./ai";
 import type { IncognitoStatus } from "./incognito";
 import type { Review } from "./overleaf";
 import type { ReviewItem } from "./review";
@@ -86,6 +87,8 @@ export const state = reactive({
   reviewCached: false,
   reviewSnapshot: null as { root: string; review: Review; fetchedAt: number; cached: boolean } | null,
   selectedReview: "",
+  /** The last grammar check of this project, kept in memory only. */
+  grammar: null as { suggestions: Suggestion[]; discarded: number } | null,
   /** Set while the open project is local only. */
   incognito: null as IncognitoStatus | null,
 
@@ -134,10 +137,11 @@ export const state = reactive({
     showRawLog: false,
     layout: "split" as Layout,
     settingsOpen: false,
-    settingsTab: "index" as "index" | "editor" | "compiler" | "appearance" | "shortcuts" | "agent",
+    settingsTab: "index" as "index" | "editor" | "compiler" | "appearance" | "shortcuts" | "agent" | "claude",
     writingTool: null as WritingTool | null,
     exportOpen: false,
     wordCountOpen: false,
+    grammarOpen: false,
     projectSearch: false,
     pdfFind: false,
     /** Set by File → New Project; the dashboard opens its "new project" prompt. */

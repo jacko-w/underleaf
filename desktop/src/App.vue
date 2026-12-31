@@ -11,6 +11,7 @@ const SettingsModal = defineAsyncComponent(() => import("./components/SettingsMo
 const ProjectSearch = defineAsyncComponent(() => import("./components/ProjectSearch.vue"));
 const WordCountModal = defineAsyncComponent(() => import("./components/WordCountModal.vue"));
 const ExportModal = defineAsyncComponent(() => import("./components/ExportModal.vue"));
+const GrammarModal = defineAsyncComponent(() => import("./components/GrammarModal.vue"));
 
 // Mirror workspace palette state on <html> to avoid expensive `:root:has(...)` invalidations in WebKit.
 watchEffect(() => {
@@ -29,6 +30,7 @@ watchEffect(() => {
   <WritingTools v-if="state.ui.writingTool && state.info" :tool="state.ui.writingTool" />
   <ProjectSearch v-if="state.ui.projectSearch && state.info" />
   <ExportModal v-if="state.ui.exportOpen && state.info" />
+  <GrammarModal v-if="state.ui.grammarOpen && state.info" />
   <ConflictModal />
   <Toasts />
 </template>

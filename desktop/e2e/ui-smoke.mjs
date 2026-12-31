@@ -242,6 +242,28 @@ const handlers = {
     return null;
   },
   reveal_in_file_manager: () => null,
+  // Claude Code is never run here: a signed-in plan, a fixed preview and one correction.
+  ai_status: () => ({
+    found: true, version: "2.1.358", signedIn: true, plan: "max", problem: null,
+    fiveHour: { used: 12, resetsAt: null }, sevenDay: { used: 34, resetsAt: null },
+  }),
+  grammar_prepare: ({ model }) => ({
+    id: "sample", model, instructions: "Sample instructions.", input: '[{"id":0,"text":"Sample text."}]',
+    estimatedTokens: 12, withheld: 0,
+  }),
+  ai_send: ({ id }) => {
+    if (id !== "sample") throw new Error("sent something that was not previewed");
+    const text = written.get("main.tex") ?? fs.readFileSync(path.join(root, "main.tex"), "utf8");
+    const original = "Introduction";
+    const from = text.indexOf("\\section{" + original) + "\\section{".length;
+    const to = from + original.length;
+    return {
+      discarded: 0, inputTokens: 20, outputTokens: 5, model: "claude-sample",
+      suggestions: [{ id: 0, path: "main.tex", from, to, original, replacement: "Overview", reason: "Sample reason.",
+        before: text.slice(Math.max(0, from - 24), from), after: text.slice(to, to + 24) }],
+    };
+  },
+  ai_cancel: () => null,
   frontend_log: ({ level, message }) => {
     if (level === "error") errors.push(message);
     console.log(`[frontend:${level}] ${message}`);
@@ -1226,6 +1248,21 @@ if (!process.env.DOCS) {
   await page.waitForTimeout(600);
   if (await page.locator("h2", { hasText: "Settings" }).count()) throw new Error("Settings popped up after opening a project");
   console.log("ok  settings from the dashboard");
+}
+
+// Grammar check: nothing is sent before Send, and a correction is applied only on Accept.
+if (!process.env.DOCS) {
+  await menu("build.grammar");
+  const grammar = page.getByRole("dialog", { name: "Grammar check" });
+  await grammar.getByRole("button", { name: "Select all" }).click();
+  await grammar.getByRole("button", { name: "Preview" }).click();
+  await grammar.getByRole("button", { name: "Send to Claude" }).click();
+  await grammar.getByText("Sample reason.").waitFor();
+  await grammar.getByRole("button", { name: "Accept" }).click();
+  await page.waitForTimeout(800);
+  if (!written.get("main.tex")?.includes("\\section{Overview}")) throw new Error("grammar correction was not applied");
+  await grammar.getByRole("button", { name: "Close" }).click();
+  console.log("ok  grammar check previews, sends and applies one correction");
 }
 
 // Back to the project dashboard and open a project's ⋮ menu.

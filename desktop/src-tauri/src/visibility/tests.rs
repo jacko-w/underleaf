@@ -413,3 +413,53 @@ async fn documents_without_a_body_show_nothing() {
     assert!(outline.sections.is_empty());
     assert_eq!(outline.warnings.len(), 1);
 }
+
+#[tokio::test]
+async fn renders_gaps_and_withholds_references_into_them() {
+    let paper = Paper::body(
+        "\\section{Shown}\nSee \\ref{sec:secret} and \\cref{sec:shown, fig:hidden} here.\
+         \\label{sec:shown}\n\
+         \\section{Secret title}\n\\label{sec:secret}\nHidden words.\n\
+         \\section{After \\ref{fig:hidden}}\nMore of \\hyperref[sec:secret]{this} and \
+         \\href{https://example.invalid}{a link}.\n\
+         \\section{Last}\nAlso hidden.\n",
+    );
+    paper.select(&["Shown", "After fig:hidden"]).await;
+    let text = paper.visible(Use::Export).await.render();
+    for hidden in [
+        "sec:secret",
+        "fig:hidden",
+        "Secret",
+        "Hidden words",
+        "Also",
+        "Last",
+        "main.tex",
+    ] {
+        assert!(!text.contains(hidden), "{hidden} in {text}");
+    }
+    assert!(text.starts_with("Parts of this manuscript have been redacted"));
+    let body: Vec<&str> = text.split("\n\n").skip(1).collect();
+    let body = body.join("\n\n");
+    let expected = [
+        "[Section: Shown]",
+        "\\section{Shown}",
+        "See \\ref{[withheld]} and \\cref{sec:shown, [withheld]} here.\\label{sec:shown}",
+        "[REDACTED]",
+        "[Section: After [withheld]]",
+        "\\section{After \\ref{[withheld]}}",
+        "More of \\hyperref[[withheld]]{this} and \\href{https://example.invalid}{a link}.",
+        "[REDACTED]",
+    ];
+    assert_eq!(body, expected.join("\n"));
+}
+
+#[tokio::test]
+async fn renders_a_complete_selection_without_notice() {
+    let paper = Paper::body("\\section{Only}\nSee \\ref{a} here.\\label{a}\n");
+    paper.select(&["Only"]).await;
+    let text = paper.visible(Use::Export).await.render();
+    assert_eq!(
+        text,
+        "[Section: Only]\n\\section{Only}\nSee \\ref{a} here.\\label{a}"
+    );
+}

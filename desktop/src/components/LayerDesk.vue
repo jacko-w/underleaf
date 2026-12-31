@@ -69,6 +69,7 @@ function close(id: Tool) {
 function toggle(id: Tool) {
   if (id in writingTools) ui.writingTool = id as WritingTool;
   else if (id === "table") ui.writingTool = "tables";
+  else if (id === "grammar") ui.grammarOpen = true;
   else if (id === "incognito") ui.incognitoOpen = true;
   else if (order.value.includes(id)) close(id);
   else setOpen(id, true);

@@ -290,7 +290,9 @@ function resetProjectState() {
     compileQueued: false,
     conflict: null,
     incognito: null,
+    grammar: null,
   });
+  state.ui.grammarOpen = false;
   state.ui.showLogs = false;
   state.ui.showReview = false;
   state.ui.exportOpen = false;
