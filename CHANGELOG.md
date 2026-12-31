@@ -4,6 +4,7 @@
 
 ### Added
 - Grammar check of chosen sections through your own signed-in Claude Code. Text is shown first and sent only when you click Send; corrections are accepted one at a time.
+- Read-only research chat with your own signed-in Claude Code. It can read only the sections and folders you choose, cannot edit anything, and sends nothing until you click.
 - Find and replace across the project, with a recovery point in Version history first.
 - Folding for LaTeX sections and environments.
 - Find in the PDF preview.

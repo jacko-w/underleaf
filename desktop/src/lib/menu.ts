@@ -19,6 +19,7 @@ import {
   state,
   syncToPdf,
   toggleOutline,
+  panelInSidebar,
   type EditorCommand,
   type Layout,
 } from "./store";
@@ -122,7 +123,7 @@ async function handle(id: string) {
       return;
     case "file.new_file":
     case "file.new_folder":
-      if (!state.ui.layers) state.ui.showReview = false;
+      if (!state.ui.layers) state.ui.showReview = state.ui.researchOpen = false;
       state.ui.sidebarCollapsed = false;
       state.ui.fileModal = id === "file.new_file" ? "file" : "folder";
       return;
@@ -147,8 +148,8 @@ async function handle(id: string) {
     case "file.reveal":
       return revealProject();
     case "view.file_tree":
-      state.ui.sidebarCollapsed = (state.ui.layers || !state.ui.showReview) && !state.ui.sidebarCollapsed;
-      if (!state.ui.layers) state.ui.showReview = false;
+      state.ui.sidebarCollapsed = (state.ui.layers || !panelInSidebar()) && !state.ui.sidebarCollapsed;
+      if (!state.ui.layers) state.ui.showReview = state.ui.researchOpen = false;
       return;
     case "view.outline":
       toggleOutline();
@@ -227,8 +228,8 @@ export async function installMenuBar() {
       installedEngines: state.engines.filter((e) => e.installed).map((e) => e.engine),
       layout: state.ui.layout,
       theme: settings.overallTheme,
-      showFileTree: (state.ui.layers || !state.ui.showReview) && !state.ui.sidebarCollapsed,
-      showOutline: (state.ui.layers || !state.ui.showReview) && state.ui.showOutline,
+      showFileTree: (state.ui.layers || !panelInSidebar()) && !state.ui.sidebarCollapsed,
+      showOutline: (state.ui.layers || !panelInSidebar()) && state.ui.showOutline,
       showLogs: state.ui.showLogs,
     }),
     (sync) => {

@@ -1,9 +1,12 @@
 //! Everything that talks to Claude Code. A command builds the exact text to send, the author
-//! reads it, and only `ai_send` passes it on. Nothing here starts on its own.
+//! reads it, and only `ai_send` or `chat_send` passes it on. Nothing here starts on its own.
 
 mod agent;
+pub(crate) mod chat;
 mod grammar;
 mod prose;
+pub(crate) mod scope;
+mod tools;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -92,9 +95,16 @@ fn lock(desk: &Mutex<Desk>) -> MutexGuard<'_, Desk> {
     desk.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// The project or what AI may read has changed: forget what was prepared and stop.
+/// The project has changed: forget what was prepared, stop and close the conversation.
 pub(crate) fn clear() {
     lock(&DESK).clear();
+    chat::clear();
+}
+
+/// What AI may read is now `ids`, or could not be saved.
+pub(crate) fn selection_changed(ids: Option<&[String]>) {
+    lock(&DESK).clear();
+    chat::selection_changed(ids);
 }
 
 /// The app is quitting: leave no process behind.

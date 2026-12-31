@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { ipc } from "../lib/ipc";
-import { notify, closeProject, diagnostics, renameProject, state, toggleOutline } from "../lib/store";
+import { notify, closeProject, diagnostics, renameProject, panelInSidebar, state, toggleOutline } from "../lib/store";
 import { revealProject } from "../lib/actions";
 import { incognitoLabel } from "../lib/incognito";
 import Icon from "./Icon.vue";
@@ -156,6 +156,13 @@ function toggleLogs() {
       :aria-pressed="state.ui.showReview"
       @click="state.ui.showReview = !state.ui.showReview"
     />
+    <ToolbarButton
+      icon="neurology"
+      label="Research"
+      :active="state.ui.researchOpen"
+      :aria-pressed="state.ui.researchOpen"
+      @click="state.ui.researchOpen = !state.ui.researchOpen"
+    />
     <ToolbarButton v-if="state.info?.overleafName" icon="sync" label="Sync" @click="state.ui.syncOpen = true" />
     <SyncDialog v-if="state.ui.syncOpen && state.info && !state.incognito" :key="state.info.root" @close="state.ui.syncOpen = false" />
     <ToolbarButton v-if="state.info?.overleafName" icon="visibility_off" label="Incognito" :active="!!state.incognito" @click="state.ui.incognitoOpen = true" />
@@ -166,7 +173,7 @@ function toggleLogs() {
     />
     <ToolbarButton icon="history" label="Version history" @click="historyOpen = true" />
     <VersionHistory v-if="historyOpen" @close="historyOpen = false" />
-    <ToolbarButton icon="toc" label="Outline" :active="(state.ui.layers || !state.ui.showReview) && state.ui.showOutline" @click="toggleOutline" />
+    <ToolbarButton icon="toc" label="Outline" :active="(state.ui.layers || !panelInSidebar()) && state.ui.showOutline" @click="toggleOutline" />
 
   </header>
 </template>

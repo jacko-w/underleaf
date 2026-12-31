@@ -80,7 +80,25 @@ pub(crate) struct Review {
     changes: Vec<Change>,
 }
 
+/// What a cached comment thread says, without ids or who wrote it.
+pub(crate) struct Thread {
+    pub(crate) path: String,
+    pub(crate) line: usize,
+    pub(crate) selected_text: String,
+    pub(crate) messages: Vec<String>,
+}
+
 impl Review {
+    pub(crate) fn thread(&self, id: &str) -> Option<Thread> {
+        let comment = self.comments.iter().find(|c| c.thread_id == id)?;
+        Some(Thread {
+            path: comment.location.path.clone(),
+            line: comment.location.line,
+            selected_text: comment.selected_text.clone(),
+            messages: comment.messages.iter().map(|m| m.content.clone()).collect(),
+        })
+    }
+
     pub(crate) fn content_digest(&self) -> String {
         use sha2::{Digest, Sha256};
         let data = serde_json::to_vec(&(&self.comments, &self.changes)).unwrap();

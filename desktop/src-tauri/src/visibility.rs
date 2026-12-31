@@ -261,6 +261,21 @@ async fn outline(dir: &Path, project: &Project, main: &str, usage: Use) -> Resul
     })
 }
 
+/// Gives AI exactly the sections with these titles.
+#[cfg(test)]
+pub(crate) async fn select_titles(dir: &Path, project: &Project, main: &str, titles: &[&str]) {
+    let found = outline(dir, project, main, Use::Ai).await.unwrap();
+    let ids: Vec<String> = found
+        .sections
+        .iter()
+        .filter(|row| titles.contains(&row.section.title.as_str()))
+        .map(|row| row.section.id.clone())
+        .collect();
+    select(dir, project, main, Use::Ai, &ids, &found.revision)
+        .await
+        .unwrap();
+}
+
 async fn select(
     dir: &Path,
     project: &Project,
@@ -742,7 +757,7 @@ pub(crate) async fn set_visibility(
     let saved = select(&dir, &project, &main, r#use, &ids, &revision).await;
     // What AI may read has changed: nothing built from the old selection may be sent.
     if r#use == Use::Ai {
-        crate::ai::clear();
+        crate::ai::selection_changed(saved.is_ok().then_some(ids.as_slice()));
     }
     saved.map_err(err)
 }

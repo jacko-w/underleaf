@@ -55,3 +55,12 @@ it("keeps groups on screen and preserves hidden and unlinked preferences", () =>
   expect(saved.left).toEqual(["review"]);
   expect(loadShortcuts("broken")).toEqual(defaults());
 });
+
+it("keeps shortcuts saved before Research existed and opens it beside them", () => {
+  const old = JSON.stringify({ left: ["review", "files"], right: ["pdf", "grammar"], heights: { left: 0.3 } });
+  const saved = loadShortcuts(old);
+  expect(JSON.stringify(saved)).toBe(old);
+  expect(workspace(1440, 800, saved, ["research"], false).columns[0].ids).toEqual(["files", "research"]);
+  const pinned = moveTool(saved, "research", "right");
+  expect(loadShortcuts(JSON.stringify(pinned)).right).toEqual(["pdf", "grammar", "research"]);
+});
