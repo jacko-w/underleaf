@@ -1,5 +1,5 @@
-//! The research conversation: one locked-down process that can read what the author chose and
-//! nothing else. A message is built here from ids and offsets, shown to the author and sent only
+//! The research conversation: one locked-down process of the chosen tool, which can read what the
+//! author chose and nothing else. A message is built here from ids and offsets, shown to the author and sent only
 //! when they click. If what may be read becomes less, the process is killed and forgotten.
 
 use std::path::{Path, PathBuf};
@@ -15,7 +15,8 @@ use tauri_plugin_dialog::DialogExt;
 use tokio::sync::watch;
 use tokio::time::{sleep, timeout};
 
-use super::agent::{self, cancelled, Error, Model, Progress, Reply, Session, Setup, Status};
+use super::process::{cancelled, Error, Progress, Reply};
+use super::providers::{Choice, Provider, Session, Setup};
 use super::scope::{self, Entry, Excerpt, Guard};
 use super::tools::{Folder, Lines, Reader, Scope, Seen, Target, MAX_TOTAL};
 use crate::backups::History;
@@ -54,6 +55,7 @@ const MAX_MESSAGE: usize = 120_000;
 const MAX_ATTACHMENTS: usize = 10;
 const MAX_COMMENTS: usize = 20;
 const MAX_COMMENT: usize = 4_000;
+const CHOICE_CHANGED: &str = "Start a new conversation to change the model.";
 const IDLE: Duration = Duration::from_secs(30 * 60);
 
 /// What the panel is told while an answer arrives.
@@ -114,7 +116,7 @@ struct Busy {
 
 struct Live {
     id: u64,
-    model: Model,
+    choice: Choice,
     /// Everything granted so far, including what a running turn is sending.
     scope: Scope,
     /// Messages claimed, to tell whether it has been idle.
@@ -133,7 +135,7 @@ struct Pending {
     id: String,
     /// The conversation it was built for, or `None` to start one.
     continues: Option<u64>,
-    model: Model,
+    choice: Choice,
     input: String,
     scope: Scope,
     attached: Seen,
@@ -153,6 +155,22 @@ pub(crate) struct Desk {
 }
 
 static DESK: Desk = Desk::new(IDLE);
+
+/// Why a conversation was closed from outside.
+#[derive(Clone, Copy)]
+enum Ending {
+    Narrowed,
+    Idle,
+}
+
+impl Ending {
+    fn message(self, provider: Provider) -> String {
+        match self {
+            Self::Narrowed => Error::Narrowed.message(provider),
+            Self::Idle => IDLE_END.into(),
+        }
+    }
+}
 
 fn next_id() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -176,7 +194,7 @@ impl Desk {
     }
 
     /// Kills the conversation's process and forgets it. With a reason, the panel is told.
-    fn end(&self, reason: Option<&str>) {
+    fn end(&self, reason: Option<Ending>) {
         let live = {
             let mut chat = self.lock();
             chat.pending = None;
@@ -192,7 +210,7 @@ impl Desk {
         drop(live.agent);
         if let Some(reason) = reason {
             (live.sink)(Event::Failed {
-                message: reason.to_owned(),
+                message: reason.message(live.choice.provider),
                 ended: true,
             });
         }
@@ -216,7 +234,7 @@ impl Desk {
             })
         };
         if narrower {
-            self.end(Some(&Error::Narrowed.to_string()));
+            self.end(Some(Ending::Narrowed));
         }
     }
 
@@ -230,7 +248,7 @@ impl Desk {
                 .is_some_and(|live| live.scope.folders.iter().any(|f| f.path == path))
         };
         if narrower {
-            self.end(Some(&Error::Narrowed.to_string()));
+            self.end(Some(Ending::Narrowed));
         }
     }
 
@@ -279,7 +297,7 @@ pub(crate) struct Readable {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Preview {
     id: String,
-    model: Model,
+    choice: Choice,
     instructions: &'static str,
     input: String,
     sections: Vec<Named>,
@@ -448,8 +466,11 @@ async fn prepare(
     sections: &[String],
     attachments: &[Attachment],
     folders: &[String],
-    model: Model,
+    choice: Choice,
 ) -> CmdResult<Preview> {
+    if !choice.provider.chats() {
+        return Err(Error::NoChat.message(choice.provider));
+    }
     let question = question.trim();
     if question.is_empty() {
         return Err("Type a question first.".into());
@@ -482,16 +503,23 @@ async fn prepare(
             .iter()
             .all(|f| approved.iter().any(|a| a.path == f.path));
         if !same_project || !keeps || previous.current().await.is_none() {
-            desk.end(Some(&Error::Narrowed.to_string()));
+            desk.end(Some(Ending::Narrowed));
         }
     }
-    let (continues, mut scope, questions, total, model) = match &desk.lock().live {
+    let changed = desk
+        .lock()
+        .live
+        .as_ref()
+        .is_some_and(|l| l.choice != choice);
+    if changed {
+        return Err(CHOICE_CHANGED.into());
+    }
+    let (continues, mut scope, questions, total) = match &desk.lock().live {
         Some(live) => (
             Some(live.id),
             live.scope.clone(),
             live.questions,
             live.total,
-            live.model,
         ),
         None => (
             None,
@@ -506,7 +534,6 @@ async fn prepare(
             },
             0,
             0,
-            model,
         ),
     };
     if questions >= MAX_QUESTIONS {
@@ -600,7 +627,7 @@ async fn prepare(
     let instructions = INSTRUCTIONS;
     let preview = Preview {
         id: id.clone(),
-        model,
+        choice: choice.clone(),
         instructions,
         input: input.clone(),
         sections,
@@ -616,7 +643,7 @@ async fn prepare(
     chat.pending = Some(Pending {
         id,
         continues,
-        model,
+        choice,
         input,
         scope,
         attached,
@@ -640,12 +667,20 @@ struct Turn {
 }
 
 impl Desk {
-    /// Hands out a prepared message once, and only for the project it was built from.
-    fn claim(&self, id: &str, root: Option<&Path>, sink: &Sink) -> Result<Turn, &'static str> {
+    /// Hands out a prepared message once, and only for the project it was built from and the
+    /// choice it showed. A different choice discards it.
+    fn claim(
+        &self,
+        id: &str,
+        choice: &Choice,
+        root: Option<&Path>,
+        sink: &Sink,
+    ) -> Result<Turn, &'static str> {
         let mut chat = self.lock();
         if chat.live.as_ref().is_some_and(|l| l.busy.is_some()) {
             return Err(BUSY);
         }
+        chat.pending.take_if(|p| p.id == id && p.choice != *choice);
         let pending = chat
             .pending
             .take_if(|p| p.id == id && root == Some(p.scope.project.root()))
@@ -671,7 +706,7 @@ impl Desk {
                 let id = next_id();
                 chat.live = Some(Live {
                     id,
-                    model: pending.model,
+                    choice: pending.choice.clone(),
                     scope: pending.scope.clone(),
                     turns: 1,
                     questions: 0,
@@ -702,18 +737,16 @@ async fn ready(
     turn: &mut Turn,
     sink: &Sink,
 ) -> Result<Box<Agent>, (Error, Option<Box<Agent>>)> {
-    let mut status = Status::default();
     let Some(mut agent) = turn.agent.take() else {
         let mut reader = Reader::new(turn.pending.scope.clone(), sink.clone());
         let started = tokio::select! {
             biased;
             () = cancelled(&mut turn.interrupt) => Err(Error::Stopped),
-            started = agent::start(
+            started = Session::start(
                 setup,
-                turn.pending.model,
+                &turn.pending.choice,
                 INSTRUCTIONS,
-                &mut status,
-                Some(&mut reader),
+                &mut reader,
                 &mut turn.kill,
             ) => started,
         };
@@ -726,7 +759,7 @@ async fn ready(
     let checked = tokio::select! {
         biased;
         () = cancelled(&mut turn.kill) => Err(Error::Stopped),
-        checked = agent::check(setup, turn.pending.model, &mut status, &mut turn.interrupt)
+        checked = agent.session.recheck(setup, &turn.pending.choice, &mut turn.interrupt)
             => checked,
     };
     match checked {
@@ -810,9 +843,11 @@ async fn send(
     setup: &Setup,
     root: Option<PathBuf>,
     id: &str,
+    choice: &Choice,
     sink: Sink,
 ) -> CmdResult<()> {
-    let mut turn = desk.claim(id, root.as_deref(), &sink)?;
+    let mut turn = desk.claim(id, choice, root.as_deref(), &sink)?;
+    let provider = turn.pending.choice.provider;
     let (reply, agent) = run(setup, &mut turn, &sink).await;
     let mut chat = desk.lock();
     // Closed while it ran: the reason has been given, and dropping the agent kills it.
@@ -829,7 +864,7 @@ async fn send(
             live.busy = None;
             let event = if reply.interrupted {
                 Event::Failed {
-                    message: Error::Stopped.to_string(),
+                    message: Error::Stopped.message(provider),
                     ended: false,
                 }
             } else {
@@ -852,14 +887,14 @@ async fn send(
             close_when_idle(desk, turn.id, live.turns);
             (
                 Event::Failed {
-                    message: Error::Stopped.to_string(),
+                    message: Error::Stopped.message(provider),
                     ended: false,
                 },
                 None,
             )
         }
         (reply, agent) => {
-            let message = reply.err().unwrap_or(Error::Failed).to_string();
+            let message = reply.err().unwrap_or(Error::Failed).message(provider);
             let live = chat.live.take();
             (
                 Event::Failed {
@@ -885,7 +920,7 @@ fn close_when_idle(desk: &'static Desk, id: u64, turns: usize) {
             .as_ref()
             .is_some_and(|l| l.id == id && l.turns == turns && l.busy.is_none());
         if unused {
-            desk.end(Some(IDLE_END));
+            desk.end(Some(Ending::Idle));
         }
     });
 }
@@ -1085,7 +1120,7 @@ pub(crate) async fn chat_add_folder(
         dialog
             .dialog()
             .file()
-            .set_title("Folder Claude may read")
+            .set_title("Folder AI may read")
             .blocking_pick_folder()
     })
     .await
@@ -1173,7 +1208,7 @@ pub(crate) async fn chat_prepare(
     sections: Vec<String>,
     attachments: Vec<Attachment>,
     folders: Vec<String>,
-    model: Model,
+    choice: Choice,
 ) -> CmdResult<Preview> {
     let context = context(&app, &state)?;
     prepare(
@@ -1183,7 +1218,7 @@ pub(crate) async fn chat_prepare(
         &sections,
         &attachments,
         &folders,
-        model,
+        choice,
     )
     .await
 }
@@ -1192,12 +1227,14 @@ pub(crate) async fn chat_prepare(
 pub(crate) async fn chat_send(
     state: State<'_, AppState>,
     id: String,
+    choice: Choice,
     on_event: Channel<Event>,
 ) -> CmdResult<()> {
     let sink: Sink = Arc::new(move |event| {
         let _ = on_event.send(event);
     });
-    send(&DESK, &Setup::from_env(), state.open_root(), &id, sink).await
+    let setup = Setup::from_env();
+    send(&DESK, &setup, state.open_root(), &id, &choice, sink).await
 }
 
 #[tauri::command]

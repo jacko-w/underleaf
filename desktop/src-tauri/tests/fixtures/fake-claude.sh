@@ -10,6 +10,20 @@ if [ "$1" = "--version" ]; then
     exit 0
 fi
 
+if [ "$1" = auth ]; then
+    printf '%s ' "$@" >>"$RECORD/auth"
+    env >"$RECORD/auth-env"
+    case $MODE in
+    login-fails) exit 1 ;;
+    login-hang)
+        sh -c 'trap "" TERM; sleep 30' &
+        echo $! >"$RECORD/grandchild"
+        wait
+        ;;
+    esac
+    exit 0
+fi
+
 echo start >>"$RECORD/starts"
 echo $$ >"$RECORD/pid"
 ls -A | wc -l >"$RECORD/cwd-entries"
@@ -71,7 +85,11 @@ while IFS= read -r line; do
         malformed) respond '{}' ;;
         garbage) echo 'not a message' ;;
         control-request) event '{"type":"control_request","request_id":"9","request":{"subtype":"can_use_tool"}}' ;;
-        *) respond "{\"account\":$account}" ;;
+        *)
+            efforts='"supportsEffort":true,"supportedEffortLevels":["low","medium","high","xhigh","max","ultra"]'
+            models="{\"value\":\"default\",\"displayName\":\"Default\",$efforts},{\"value\":\"sonnet\",\"displayName\":\"Sonnet\",$efforts},{\"value\":\"opus\",\"displayName\":\"Opus\",$efforts},{\"value\":\"haiku\",\"displayName\":\"Haiku\"}"
+            respond "{\"account\":$account,\"models\":[$models]}"
+            ;;
         esac
         ;;
     *'"subtype":"get_usage"'*)

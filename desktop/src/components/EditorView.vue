@@ -220,7 +220,7 @@ onBeforeUnmount(() => {
           <MenuItem icon="download" @select="state.ui.exportOpen = true">Export to Markdown…</MenuItem>
           <MenuItem icon="spellcheck" @select="state.ui.grammarOpen = true">Check grammar…</MenuItem>
           <MenuItem icon="fact_check" @select="state.ui.verifyOpen = true">Build/Verify paper…</MenuItem>
-          <MenuItem icon="neurology" @select="state.ui.researchOpen = true">Research with Claude</MenuItem>
+          <MenuItem icon="neurology" @select="state.ui.researchOpen = true">Research with AI</MenuItem>
           <MenuItem v-if="state.info?.overleafName" icon="sync" @select="state.ui.syncOpen = true">Sync with Overleaf</MenuItem>
           <MenuItem v-if="state.info?.overleafName" icon="visibility_off" @select="state.ui.incognitoOpen = true">Edit incognito…</MenuItem>
           <div class="my-1 border-t border-surface-border" />

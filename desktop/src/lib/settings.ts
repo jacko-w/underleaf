@@ -1,6 +1,6 @@
 // Editor preferences (Overleaf's Settings modal), persisted per machine.
 import { reactive, ref, watch, watchEffect } from "vue";
-import type { Model } from "./ai";
+import { savedChoices, type Choices } from "./providers";
 import { readStored, writeStored } from "./storage";
 
 export type OverallTheme = "dark" | "light" | "system";
@@ -25,11 +25,11 @@ export interface Settings {
   highlightActiveLine: boolean;
   /** System spell checker in the editor (it also flags LaTeX commands, hence off by default). */
   spellCheck: boolean;
-  /** The Claude model used when something is sent. */
-  aiModel: Model;
+  /** Which tool, model and effort each kind of AI request goes to. */
+  aiChoice: Choices;
 }
 
-const SETTINGS_VERSION = 2;
+const SETTINGS_VERSION = 3;
 
 const DEFAULTS: Settings = {
   version: SETTINGS_VERSION,
@@ -45,7 +45,7 @@ const DEFAULTS: Settings = {
   autoCloseBrackets: true,
   highlightActiveLine: true,
   spellCheck: false,
-  aiModel: "sonnet",
+  aiChoice: savedChoices({}),
 };
 
 export const FONT_FAMILIES: Record<FontFamily, { label: string; css: string }> = {
@@ -72,8 +72,9 @@ function load(): Settings {
   try {
     const raw = readStored(KEY);
     if (raw) {
-      const parsed = JSON.parse(raw) as Partial<Settings>;
-      const saved = { ...DEFAULTS, ...parsed } as Settings;
+      const parsed = JSON.parse(raw) as Partial<Settings> & { aiModel?: string };
+      const { aiModel, ...saved } = { ...DEFAULTS, ...parsed };
+      saved.aiChoice = savedChoices({ aiChoice: parsed.aiChoice, aiModel });
       // v2: JetBrains Mono became the default code font.
       if ((parsed.version ?? 1) < 2) saved.fontFamily = "jetbrains";
       saved.version = SETTINGS_VERSION;
@@ -82,7 +83,7 @@ function load(): Settings {
   } catch {
     /* storage unavailable: fall back to defaults */
   }
-  return { ...DEFAULTS };
+  return { ...DEFAULTS, aiChoice: savedChoices({}) };
 }
 
 export const settings = reactive<Settings>(load());

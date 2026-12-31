@@ -5,9 +5,9 @@ import { ENGINE_LABELS } from "../lib/ipc";
 import { EDITOR_THEMES } from "../lib/editor";
 import { FONT_FAMILIES, FONT_SIZES, LINE_HEIGHTS, settings } from "../lib/settings";
 import { allFiles, notify, state } from "../lib/store";
-import ClaudeSettings from "./ClaudeSettings.vue";
 import Icon from "./Icon.vue";
 import Modal from "./Modal.vue";
+import ProviderSettings from "./ProviderSettings.vue";
 import SettingRow from "./SettingRow.vue";
 import Toggle from "./Toggle.vue";
 
@@ -16,7 +16,7 @@ const allTabs = [
   { id: "compiler", label: "Compiler", icon: "build", needsProject: true },
   { id: "appearance", label: "Appearance", icon: "palette", needsProject: false },
   { id: "shortcuts", label: "Shortcuts", icon: "keyboard", needsProject: false },
-  { id: "claude", label: "Claude Code", icon: "neurology", needsProject: false },
+  { id: "ai", label: "AI providers", icon: "neurology", needsProject: false },
   { id: "agent", label: "AI agent (MCP)", icon: "smart_toy", needsProject: true },
 ] as const;
 // Compiler and agent settings belong to a project: hidden on the dashboard.
@@ -192,7 +192,7 @@ async function copy(text: string) {
           </div>
         </template>
 
-        <ClaudeSettings v-else-if="state.ui.settingsTab === 'claude'" />
+        <ProviderSettings v-else-if="state.ui.settingsTab === 'ai'" />
 
         <template v-else>
           <p class="py-3 text-[13px] leading-relaxed">

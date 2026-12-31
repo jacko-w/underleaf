@@ -2,12 +2,13 @@
 // value and decides every replacement; this only shows them and makes the edits the author ticked.
 import { invoke } from "@tauri-apps/api/core";
 import { nextTick, reactive } from "vue";
-import type { Model, Prepared, Usage } from "./ai";
+import type { Prepared, Usage } from "./ai";
 import type { Attachment } from "./chat";
 import type { CheckedChange } from "./editorSessions";
 import { flushSave, openFile, save } from "./files";
 import { errorMessage } from "./ipc";
 import { dirname } from "./latex";
+import type { Choice, ProviderId } from "./providers";
 import { visible, type Label } from "./references";
 import { editorBridge, session, state } from "./state";
 
@@ -79,7 +80,7 @@ export interface Claim {
 
 export interface Finding {
   category: string;
-  /** Claude's own assessment. */
+  /** The AI's own assessment. */
   status: "inconsistent" | "unverifiable" | "consistent";
   quote: string;
   explanation: string;
@@ -99,6 +100,8 @@ export interface Report {
 }
 
 export interface Run {
+  /** Who was asked. */
+  provider: ProviderId;
   report: Report;
   usage: Usage;
   /** The sections that were sent, to drop the report if fewer may be read. */
@@ -129,11 +132,11 @@ export function keepVisible(ids: string[]) {
 export const textChanged = (run: Run) =>
   Object.entries(run.texts).some(([path, text]) => state.texts[path] !== undefined && state.texts[path] !== text);
 
-export const prepareVerify = (sections: string[], attachments: Attachment[], model: Model, apply: boolean) =>
-  invoke<Prepared>("verify_prepare", { sections, attachments, model, apply });
+export const prepareVerify = (sections: string[], attachments: Attachment[], choice: Choice, apply: boolean) =>
+  invoke<Prepared>("verify_prepare", { sections, attachments, choice, apply });
 
-export async function sendVerify(id: string) {
-  return invoke<Usage & { report: Report }>("ai_send", { id });
+export async function sendVerify(id: string, choice: Choice) {
+  return invoke<Usage & { report: Report }>("ai_send", { id, choice });
 }
 
 export async function saveFirst() {

@@ -1,5 +1,8 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { apply, chat, newConversation, prepare, resetChat, send, start, type ChatEvent, type Preview } from "./chat";
+import type { Choice } from "./providers";
+
+const choice: Choice = { provider: "claude", model: "haiku", effort: null };
 
 const backend = vi.hoisted(() => ({
   calls: [] as string[],
@@ -47,24 +50,24 @@ it("keeps streamed text and reads in order, also once the citations arrive", () 
 
 it("sends a first message only on a second step, and a bare follow-up at once", async () => {
   chat.question = "First";
-  await prepare("haiku", async () => {});
+  await prepare(choice, async () => {});
   expect(chat.preview?.id).toBe("1");
   expect(backend.calls).not.toContain("chat_send");
-  await send();
+  await send(choice);
   expect(chat.running).toBe(true);
   event({ type: "done", segments: [], model: "m", inputTokens: 1, outputTokens: 1 });
   expect(chat.running).toBe(false);
 
   backend.plain = true;
   chat.question = "Second";
-  await prepare("haiku", async () => {});
+  await prepare(choice, async () => {});
   await vi.waitFor(() => expect(chat.turns.map(t => t.question)).toEqual(["First", "Second"]));
 });
 
 it("shows why a conversation closed and ignores events of one that was replaced", async () => {
   chat.question = "First";
-  await prepare("haiku", async () => {});
-  await send();
+  await prepare(choice, async () => {});
+  await send(choice);
   event({ type: "failed", message: "Closed.", ended: true });
   expect(chat.ended).toBe("Closed.");
   expect(chat.running).toBe(false);

@@ -27,6 +27,7 @@ import { applyUpdates, figureImage, keepVisible, textChanged, verify, type Claim
 
 const change = (path: string, expected: string, insert: string) => ({ path, from: 0, to: expected.length, expected, insert });
 const run = (): Run => ({
+  provider: "claude",
   report: {
     claims: [{ id: 0, path: "a.tex" }, { id: 1, path: "b.tex" }] as Claim[],
     findings: [], discarded: 0, outline: [], checked: 1, total: 1,

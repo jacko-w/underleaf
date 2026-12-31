@@ -2,6 +2,7 @@
 // What Underleaf made of the reply, in document order. There is no overall pass.
 import { computed, ref, watch } from "vue";
 import { errorMessage } from "../lib/ipc";
+import { PROVIDERS } from "../lib/providers";
 import { gotoLocation, state } from "../lib/store";
 import { applyUpdates, textChanged, type Claim, type Run } from "../lib/verify";
 import Btn from "./Btn.vue";
@@ -15,6 +16,7 @@ const failed = ref("");
 watch(() => props.run, () => { ticked.value = []; failed.value = ""; });
 
 const report = computed(() => props.run.report);
+const provider = computed(() => PROVIDERS[props.run.provider].name);
 const can = (claim: Claim) => props.apply && claim.status === "outdated" && claim.replacement !== null
   && !props.run.applied.includes(claim.id);
 const offered = computed(() => report.value.claims.filter(can).map(c => c.id));
@@ -75,7 +77,7 @@ async function applyTicked() {
     <p v-if="report.discarded" class="text-surface-muted">
       {{ report.discarded }} reply {{ report.discarded === 1 ? "item was" : "items were" }} discarded as unsupported.
     </p>
-    <p v-if="!groups.length" class="text-surface-muted">Claude reported no numbers or findings. That is not a pass.</p>
+    <p v-if="!groups.length" class="text-surface-muted">{{ provider }} reported no numbers or findings. That is not a pass.</p>
 
     <div v-for="group in groups" :key="group.title ?? ''" class="flex flex-col gap-2">
       <h3 class="font-semibold">{{ group.title ?? "Not placed" }}</h3>
@@ -102,7 +104,7 @@ async function applyTicked() {
       <article v-for="(finding, i) in group.findings" :key="i" class="rounded-xl border border-surface-border p-2.5">
         <div class="flex items-center gap-1.5">
           <strong class="capitalize">{{ finding.category }}</strong>
-          <span>· Claude's assessment: {{ finding.status }}</span>
+          <span>· {{ provider }}'s assessment: {{ finding.status }}</span>
           <span class="flex-1" />
           <button v-if="finding.path" class="font-mono text-[11px] text-surface-muted underline"
             @click="jump(finding.path, finding.line)">{{ finding.path }}:{{ finding.line }}</button>

@@ -19,6 +19,8 @@ const running = ref(false);
 const sent = ref(false);
 const failed = ref("");
 const run = computed(() => verify[props.place]);
+// The research panel's check goes to whoever the panel's conversation goes to.
+const choice = computed(() => settings.aiChoice[props.place === "paper" ? "verify" : "research"]);
 // The sources as they are when the preview is built.
 let texts: Record<string, string> = {};
 let asked: string[] = [];
@@ -29,7 +31,7 @@ function discard() {
   revision++;
   if (!running.value) prepared.value = undefined;
 }
-watch(() => JSON.stringify([settings.aiModel, props.sections, props.attachments]), discard);
+watch(() => JSON.stringify([choice.value, props.sections, props.attachments]), discard);
 
 async function preview() {
   discard();
@@ -40,7 +42,7 @@ async function preview() {
     await saveFirst();
     const snapshot = Object.fromEntries(Object.entries(state.texts).filter(([path]) => path.endsWith(".tex")));
     const sections = [...props.sections];
-    const next = await prepareVerify(sections, props.attachments, settings.aiModel, props.place === "paper");
+    const next = await prepareVerify(sections, props.attachments, choice.value, props.place === "paper");
     if (built !== revision) return;
     prepared.value = next;
     texts = snapshot;
@@ -59,10 +61,11 @@ async function send() {
   running.value = sent.value = true;
   failed.value = "";
   verify[props.place] = null;
+  const { id, choice: { provider } } = prepared.value;
   try {
-    const { report, ...usage } = await sendVerify(prepared.value.id);
+    const { report, ...usage } = await sendVerify(id, choice.value);
     if (generation !== session.generation) return;
-    verify[props.place] = { report, usage, sections: asked, texts, applied: [], changed: false };
+    verify[props.place] = { provider, report, usage, sections: asked, texts, applied: [], changed: false };
     prepared.value = undefined;
   } catch (error) {
     failed.value = errorMessage(error);

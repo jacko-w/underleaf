@@ -1,26 +1,11 @@
-// Claude Code, run by src-tauri/src/ai.rs. Only `ai.send` passes manuscript text to it.
+// Requests to the chosen AI tool, run by src-tauri/src/ai.rs. Only `ai.send` passes manuscript text on.
 import { invoke } from "@tauri-apps/api/core";
+import type { Choice } from "./providers";
 
-export const MODELS = { sonnet: "Sonnet", opus: "Opus", haiku: "Haiku" } as const;
-export type Model = keyof typeof MODELS;
-
-export interface UsageWindow { used: number; resetsAt: string | null }
-
-export interface AiStatus {
-  found: boolean;
-  version: string | null;
-  signedIn: boolean;
-  plan: string | null;
-  fiveHour: UsageWindow | null;
-  sevenDay: UsageWindow | null;
-  /** Why nothing can be sent. */
-  problem: string | null;
-}
-
-/** Exactly what one click on Send passes to Claude Code. */
+/** Exactly what one click on Send passes on, and to whom. */
 export interface Prepared {
   id: string;
-  model: Model;
+  choice: Choice;
   instructions: string;
   input: string;
   estimatedTokens: number;
@@ -49,8 +34,8 @@ export interface GrammarAnswer extends Usage {
 }
 
 export const ai = {
-  status: () => invoke<AiStatus>("ai_status"),
-  prepareGrammar: (sections: string[], model: Model) => invoke<Prepared>("grammar_prepare", { sections, model }),
-  send: (id: string) => invoke<GrammarAnswer>("ai_send", { id }),
+  prepareGrammar: (sections: string[], choice: Choice) => invoke<Prepared>("grammar_prepare", { sections, choice }),
+  /** `choice` is the one selected now: a preview made for another is refused. */
+  send: (id: string, choice: Choice) => invoke<GrammarAnswer>("ai_send", { id, choice }),
   cancel: () => invoke<void>("ai_cancel"),
 };

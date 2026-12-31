@@ -65,6 +65,7 @@ let reviewDraft;
 let paused = null;
 let syncCount = 0;
 let comparisons = 0;
+const signedOut = [];
 const handlers = {
   initial_project: () => (process.env.NO_PROJECT ? null : root),
   open_project: ({ path: p } = {}) => {
@@ -242,13 +243,23 @@ const handlers = {
     return null;
   },
   reveal_in_file_manager: () => null,
-  // Claude Code is never run here: a signed-in plan, a fixed preview and one correction.
-  ai_status: () => ({
-    found: true, version: "2.1.358", signedIn: true, plan: "max", problem: null,
-    fiveHour: { used: 12, resetsAt: null }, sevenDay: { used: 34, resetsAt: null },
-  }),
-  grammar_prepare: ({ model }) => ({
-    id: "sample", model, instructions: "Sample instructions.", input: '[{"id":0,"text":"Sample text."}]',
+  // No AI tool is ever run here: signed-in plans, a fixed preview and one correction.
+  ai_providers: () => [
+    ["claude", "max", true, "sonnet", "Sonnet"],
+    ["codex", "pro", true, "gpt-sample", "GPT Sample"],
+    ["antigravity", "pro", false, "flash-sample", "Sample Flash"],
+  ].map(([provider, plan, chat, id, name]) => ({
+    provider, installed: true, version: "1.0.0", signedIn: !signedOut.includes(provider), plan, chat,
+    limits: [{ label: "Weekly", used: 34, resetsAt: null }],
+    models: [{ id, name, efforts: ["low", "medium"], problem: null }],
+    problem: signedOut.includes(provider) ? "Sign in first." : null,
+  })),
+  ai_sign_out: ({ provider }) => {
+    signedOut.push(provider);
+    return null;
+  },
+  grammar_prepare: ({ choice }) => ({
+    id: "sample", choice, instructions: "Sample instructions.", input: '[{"id":0,"text":"Sample text."}]',
     estimatedTokens: 12, withheld: 0,
   }),
   result_links: () => [{
@@ -262,8 +273,8 @@ const handlers = {
   save_result_link: () => ({ value: 2 }),
   remove_result_link: () => null,
   result_figure_current: () => null,
-  verify_prepare: ({ model }) => ({
-    id: "numbers", model, instructions: "Sample instructions.", input: "Manuscript:\nSample text.",
+  verify_prepare: ({ choice }) => ({
+    id: "numbers", choice, instructions: "Sample instructions.", input: "Manuscript:\nSample text.",
     estimatedTokens: 12, withheld: 1,
   }),
   verify_apply: () => {
@@ -299,8 +310,8 @@ const handlers = {
   },
   ai_cancel: () => null,
   chat_folders: () => [],
-  chat_prepare: ({ question, model }) => ({
-    id: "question", model, instructions: "Sample instructions.", input: `Question:\n${question}`,
+  chat_prepare: ({ question, choice }) => ({
+    id: "question", choice, instructions: "Sample instructions.", input: `Question:\n${question}`,
     sections: [{ id: "s1", title: "Introduction" }], folders: [], estimatedTokens: 12, withheld: 0, plain: false,
   }),
   chat_reset: () => null,
@@ -368,7 +379,7 @@ await page.addInitScript(() => {
       if (cmd === "cached_review") return window.__cached ?? null;
       // The answer arrives on the channel, which cannot cross into the test process.
       if (cmd === "chat_send") {
-        if (args.id !== "question") throw new Error("sent something that was not previewed");
+        if (args.id !== "question" || !args.choice) throw new Error("sent something that was not previewed");
         const send = (event) => args.onEvent.onmessage(event);
         send({ type: "text", text: "Reading. ", model: null });
         send({ type: "read", label: "Read section Introduction", refused: false, target: null });
@@ -500,7 +511,7 @@ async function checkWritingTools() {
   await dialog.getByTitle("figures/leaf.png").click();
   await dialog.getByLabel("Caption").fill("Another leaf.");
   await dialog.getByRole("button", { name: "Insert figure" }).click();
-  await page.locator(".cm-line", { hasText: "\\label{fig:leaf-2}" }).waitFor();
+  await page.locator(".cm-line", { hasText: "fig:leaf-2" }).waitFor();
   await page.keyboard.press("Meta+z");
   if (await firstLine.innerText() !== before) throw new Error("Undo did not remove the figure");
 
@@ -1365,6 +1376,40 @@ if (!process.env.DOCS) {
   if (await numbers.getByRole("button", { name: /Apply/ }).count()) throw new Error("research can apply numbers");
   await research.getByRole("button", { name: "Close research" }).click();
   console.log("ok  research previews, then shows reads and checks citations");
+}
+
+// AI providers: only the author switches, and signing out asks first.
+if (!process.env.DOCS) {
+  await page.getByTitle("Research", { exact: true }).click();
+  const research = page.getByRole("complementary", { name: "Research" });
+  const picker = research.getByTitle("Provider, model and effort");
+  await picker.click();
+  const choices = page.getByRole("menu");
+  await choices.getByText("Grammar and Verify only").waitFor();
+  if (!(await choices.getByRole("menuitem", { name: "Sample Flash" }).isDisabled())) {
+    throw new Error("research offered a provider without chat");
+  }
+  await shot("ai-picker");
+  await choices.getByRole("menuitem", { name: "GPT Sample" }).click();
+  const confirm = page.getByRole("dialog", { name: "Start a new conversation?" });
+  await confirm.getByRole("button", { name: "Start new conversation" }).click();
+  await picker.filter({ hasText: "Codex · GPT Sample" }).waitFor();
+  if (await research.getByText("Read section Introduction").count()) throw new Error("conversation survived a new model");
+  await research.getByRole("button", { name: "Close research" }).click();
+
+  await menu("app.settings");
+  await page.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: "AI providers" }).click();
+  const settingsDialog = page.getByRole("dialog", { name: "AI providers" });
+  const codex = settingsDialog.getByRole("region", { name: "Codex" });
+  await codex.getByText("Signed in").click();
+  if (await page.getByRole("dialog", { name: "Sign out of Codex?" }).count()) throw new Error("a row's text signs out");
+  await codex.getByRole("button", { name: "Sign out" }).click();
+  if (signedOut.length) throw new Error("signed out without a warning");
+  await page.getByRole("dialog", { name: "Sign out of Codex?" }).getByRole("button", { name: "Sign out" }).click();
+  await codex.getByRole("button", { name: "Sign in" }).waitFor();
+  await shot("ai-providers");
+  await settingsDialog.getByRole("button", { name: "Close", exact: true }).click();
+  console.log("ok  ai providers are chosen explicitly and sign-out warns first");
 }
 
 // Back to the project dashboard and open a project's ⋮ menu.
