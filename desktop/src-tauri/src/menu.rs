@@ -168,6 +168,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
             "Sync with Overleaf…",
             Some("CmdOrCtrl+Shift+S"),
         )?)
+        .item(&b.item("file.incognito", "Edit Incognito…", None)?)
         .item(&b.item(
             "file.download_pdf",
             "Download PDF…",
@@ -382,8 +383,10 @@ pub fn update_menu_state(menu: tauri::State<'_, MenuState>, sync: MenuSync) -> C
         };
 
     if prev.is_none_or(|p| p.linked != sync.linked) {
-        if let Some(item) = handles.items.get("file.sync") {
-            let _ = item.set_enabled(sync.linked);
+        for id in ["file.sync", "file.incognito"] {
+            if let Some(item) = handles.items.get(id) {
+                let _ = item.set_enabled(sync.linked);
+            }
         }
     }
     if prev.is_none_or(|p| p.project_open != sync.project_open) {

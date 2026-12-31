@@ -7,6 +7,7 @@ import { useWordCount, wordCountSummary } from "../lib/wordCount";
 import { syncFromPdfView } from "../lib/pdfSync";
 import { readStored, writeStored } from "../lib/storage";
 import { revealProject } from "../lib/actions";
+import { incognitoLabel } from "../lib/incognito";
 import Dropdown from "./Dropdown.vue";
 import MenuItem from "./MenuItem.vue";
 import PromptModal from "./PromptModal.vue";
@@ -210,6 +211,7 @@ onBeforeUnmount(() => {
           <MenuItem icon="folder_open" @select="revealProject()">Show in Finder</MenuItem>
           <MenuItem icon="history" @select="historyOpen = true">Version history</MenuItem>
           <MenuItem v-if="state.info?.overleafName" icon="sync" @select="state.ui.syncOpen = true">Sync with Overleaf</MenuItem>
+          <MenuItem v-if="state.info?.overleafName" icon="visibility_off" @select="state.ui.incognitoOpen = true">Edit incognito…</MenuItem>
           <div class="my-1 border-t border-surface-border" />
           <MenuItem icon="build" @select="state.ui.settingsTab = 'compiler'; state.ui.settingsOpen = true">Compiler settings</MenuItem>
           <MenuItem icon="settings" @select="state.ui.settingsTab = 'index'; state.ui.settingsOpen = true">Settings</MenuItem>
@@ -217,6 +219,8 @@ onBeforeUnmount(() => {
         </Dropdown>
         <PromptModal v-if="renaming" title="Rename project" label="Project name" :initial="state.displayName"
           confirm-label="Rename" @close="renaming = false" @confirm="renaming = false; renameProject($event)" />
+        <button v-if="state.incognito" class="shrink-0 rounded-full bg-toolbar px-3 py-1 text-[12px] font-semibold"
+          title="Edit incognito" @click="state.ui.incognitoOpen = true">{{ incognitoLabel(state.incognito) }}</button>
         <span class="flex-1" />
         <span v-if="state.saveState !== 'saved'" role="status" :class="{ 'text-danger': state.saveState === 'error' }">{{ status }}</span>
         <div v-if="state.openPath?.endsWith('.tex')" class="flex rounded-xl bg-toolbar p-0.5">

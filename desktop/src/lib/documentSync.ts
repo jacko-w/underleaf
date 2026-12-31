@@ -67,9 +67,10 @@ export function sameInputs(a: SyncFile, b: SyncFile) {
 
 export const documentSync = {
   compare: () => invoke<{ projectId: string; files: SyncFile[] }>("compare_overleaf"),
-  apply: (projectId: string, resolutions: { file: SyncFile; text: string }[]) =>
-    invoke<void>("sync_overleaf", { projectId, resolutions }),
-  saveDraft: (draft: Draft | null) => invoke("sync_draft", { draft: draft ? JSON.stringify(draft) : "" }),
-  loadDraft: () => invoke<string | null>("sync_draft", { draft: null }),
+  apply: (projectId: string, resolutions: { file: SyncFile; text: string }[], release = false) =>
+    invoke<void>("sync_overleaf", { projectId, resolutions, release }),
+  saveDraft: (draft: Draft | null) =>
+    invoke("sync_draft", { kind: "sync", draft: draft ? JSON.stringify(draft) : "" }),
+  loadDraft: () => invoke<string | null>("sync_draft", { kind: "sync", draft: null }),
   copy: (projectId: string, path: string, parent: string) => invoke("copy_remote_file", { projectId, path, parent }),
 };

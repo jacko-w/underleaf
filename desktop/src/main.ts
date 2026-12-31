@@ -11,6 +11,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import { flushBeforeExit, flushSave, openProject, quit } from "./lib/store";
 import { installMenuBar } from "./lib/menu";
+import { installIncognito } from "./lib/incognito";
 
 function report(level: "error" | "warn" | "info", message: string) {
   void invoke("frontend_log", { level, message }).catch(() => undefined);
@@ -20,6 +21,7 @@ window.addEventListener("unhandledrejection", (e) => report("error", `Unhandled 
 
 applyUiTheme();
 void installMenuBar();
+installIncognito();
 const app = createApp(App);
 app.config.errorHandler = (err, _instance, info) => {
   report("error", `${err instanceof Error ? err.stack ?? err.message : String(err)} [${info}]`);

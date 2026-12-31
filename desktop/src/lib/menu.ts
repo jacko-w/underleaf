@@ -136,6 +136,9 @@ async function handle(id: string) {
     case "file.sync":
       if (state.info?.overleafName && !document.querySelector('[role="dialog"]')) state.ui.syncOpen = true;
       return;
+    case "file.incognito":
+      if (state.info?.overleafName && !document.querySelector('[role="dialog"]')) state.ui.incognitoOpen = true;
+      return;
     case "file.download_pdf":
       return downloadPdf();
     case "file.reveal":

@@ -22,6 +22,7 @@ function showError(reason: OverleafError) {
   signedOut.value = reason.kind === "signInRequired";
   if (signedOut.value) error.value = "Sign in to Overleaf to see your projects.";
   else if ("message" in reason) error.value = reason.message;
+  else if (reason.kind === "incognito") error.value = "This project is local only. Turn off incognito editing first.";
   else if (reason.kind === "timeout") error.value = "Overleaf took too long to respond. Try again.";
   else error.value = "Couldn’t open the Overleaf project. Check your connection and try again.";
 }

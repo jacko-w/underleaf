@@ -19,8 +19,11 @@ const missing = ref(new Set<string>());
 const error = ref<OverleafError>();
 const active = ref("");
 const pending = ref<{ action: ReviewAction; quote: string; change?: "insert" | "delete" }>();
+// While local only, the saved review is shown and nothing is fetched or posted.
+const paused = computed(() => !!state.incognito);
 // Keep actions responsive during background refreshes when we already hold a live review.
-const canAct = computed(() => !error.value && !cached.value && !!review.value);
+const canAct = computed(() => !paused.value && !error.value && !cached.value && !!review.value);
+const canDraft = computed(() => !!review.value && (paused.value || canAct.value));
 const tabs = ["Open", "Resolved", "Changes"] as const;
 const tab = ref<(typeof tabs)[number]>("Open");
 const groups = computed(() => ({
@@ -116,6 +119,15 @@ function saveSnapshot(value: Review, isCached: boolean) {
   state.reviewSnapshot = { root, review: value, fetchedAt: lastFetchedAt, cached: isCached };
 }
 
+function showSaved() {
+  cached.value = !!review.value;
+  error.value = undefined;
+}
+watch(paused, on => {
+  if (on) showSaved();
+  else void refresh();
+});
+
 async function refresh(signIn = false) {
   if (busy.value) return;
   busy.value = true;
@@ -127,6 +139,10 @@ async function refresh(signIn = false) {
         cached.value = true;
       }
     }
+    if (paused.value) {
+      showSaved();
+      return;
+    }
     if (signIn) await overleaf.signIn();
     if (closed) return;
     const fresh = await overleaf.review();
@@ -137,6 +153,10 @@ async function refresh(signIn = false) {
     error.value = undefined;
     saveSnapshot(fresh, false);
   } catch (reason) {
+    if ((reason as OverleafError).kind === "incognito") {
+      showSaved();
+      return;
+    }
     cached.value = !!review.value;
     error.value = reason as OverleafError;
     if (review.value) saveSnapshot(review.value, true);
@@ -146,7 +166,7 @@ async function refresh(signIn = false) {
 }
 
 function onFocus() {
-  if (pending.value || error.value?.kind === "signInRequired") return;
+  if (paused.value || pending.value || error.value?.kind === "signInRequired") return;
   if (!cached.value && Date.now() - lastFetchedAt < FOCUS_REFRESH_COOLDOWN_MS) return;
   void refresh();
 }
@@ -165,13 +185,13 @@ onBeforeUnmount(() => {
   window.removeEventListener("focus", onFocus);
 });
 
-watch([canAct, () => state.ui.commentSelection, error], () => {
+watch([canDraft, () => state.ui.commentSelection, error], () => {
   if (!props.compact || !state.ui.commentSelection) return;
-  if (!canAct.value && !error.value) return;
+  if (!canDraft.value && !error.value) return;
   const { path, text, position } = state.ui.commentSelection;
   state.ui.commentSelection = null;
   const selection = editorBridge.selection?.();
-  if (canAct.value && path === state.openPath && position === selection?.position && text === selection.text) newComment();
+  if (canDraft.value && path === state.openPath && position === selection?.position && text === selection.text) newComment();
 }, { immediate: true });
 
 function newComment() {
@@ -294,7 +314,7 @@ async function jump(item: ReviewItem) {
       </template>
       <span v-if="list || tab !== 'Open' || !items.length" class="pl-2 text-xs">{{ tab }}</span>
       <span class="flex-1" />
-      <button class="tool" title="Comment on selection" :disabled="!canAct" @click="newComment"><Icon name="add_comment" :size="17" /></button>
+      <button class="tool" title="Comment on selection" :disabled="!canDraft" @click="newComment"><Icon name="add_comment" :size="17" /></button>
       <Dropdown align="right" width="12rem">
         <template #trigger="{ toggle }">
           <button class="tool" title="Review actions" @click="toggle"><Icon name="more_horiz" :size="18" /></button>
@@ -303,13 +323,13 @@ async function jump(item: ReviewItem) {
         <MenuItem v-for="name in tabs" :key="name" :checked="name === tab" @select="selectGroup(name)">
           {{ name }} · {{ groups[name].length }}
         </MenuItem>
-        <MenuItem icon="refresh" :disabled="busy" @select="refresh()">Refresh reviews</MenuItem>
+        <MenuItem icon="refresh" :disabled="busy || paused" @select="refresh()">Refresh reviews</MenuItem>
       </Dropdown>
       <slot />
     </header>
     <header v-else class="flex h-9 shrink-0 items-center gap-1 border-b border-divider px-3">
       <h2 class="flex-1 font-semibold">Overleaf review</h2>
-      <button class="tool" title="Refresh reviews" aria-label="Refresh reviews" :disabled="busy" @click="refresh()">
+      <button class="tool" title="Refresh reviews" aria-label="Refresh reviews" :disabled="busy || paused" @click="refresh()">
         <Icon name="refresh" :size="18" :class="{ 'animate-spin': busy }" />
       </button>
       <button class="tool" title="Close review" aria-label="Close review" @click="$emit('close')">
@@ -322,10 +342,10 @@ async function jump(item: ReviewItem) {
       <button v-if="error.kind === 'invalidResponse'" class="block font-semibold underline" @click="copyReport">Copy diagnostic report</button>
     </div>
     <p v-if="review && cached" role="status" class="border-b border-divider p-3 text-surface-muted">
-      Read-only · Last refreshed {{ new Date(review.refreshed).toLocaleString() }}
+      {{ paused ? "Local only" : "Read-only" }} · Last refreshed {{ new Date(review.refreshed).toLocaleString() }}
     </p>
     <p v-if="review?.cacheFailed" role="alert" class="p-3 text-danger">Couldn’t save this review for offline use.</p>
-    <button v-if="review && !compact" class="mx-3 my-2 flex items-center justify-center gap-2 rounded-full bg-accent py-1.5 font-semibold text-white hover:bg-accent-hover disabled:opacity-50" :disabled="!canAct" @click="newComment">
+    <button v-if="review && !compact" class="mx-3 my-2 flex items-center justify-center gap-2 rounded-full bg-accent py-1.5 font-semibold text-white hover:bg-accent-hover disabled:opacity-50" :disabled="!canDraft" @click="newComment">
       <Icon name="add_comment" :size="16" /> Comment on selection
     </button>
     <div v-if="review && !compact" class="flex shrink-0 border-b border-divider bg-surface">
@@ -383,7 +403,7 @@ async function jump(item: ReviewItem) {
         </details>
         <div class="mt-3 flex gap-2 pt-2" :class="compact ? 'justify-between text-accent' : 'border-t border-surface-border'">
           <template v-if="'threadId' in item">
-            <button v-if="!item.resolved" class="action" :disabled="!canAct" @click="respond(item, 'reply')">{{ state.reviewDrafts.has(draftKey(review.projectId, { kind: 'reply', id: item.threadId, body: '' })) ? 'Resume reply' : 'Reply' }}</button>
+            <button v-if="!item.resolved" class="action" :disabled="!canDraft" @click="respond(item, 'reply')">{{ state.reviewDrafts.has(draftKey(review.projectId, { kind: 'reply', id: item.threadId, body: '' })) ? 'Resume reply' : 'Reply' }}</button>
             <button class="action" :disabled="!canAct" @click="respond(item, item.resolved ? 'reopen' : 'resolve')">
               {{ item.resolved ? "Reopen" : "Resolve" }}
             </button>
@@ -396,6 +416,7 @@ async function jump(item: ReviewItem) {
       </article>
     </div>
     <p v-else-if="busy" role="status" class="p-5 text-center text-surface-muted">Loading review…</p>
+    <p v-else-if="paused" role="status" class="p-5 text-center text-surface-muted">No saved review. Reviews load after incognito editing ends.</p>
     <ReviewDialog
       v-if="pending && review"
       :key="draftKey(review.projectId, pending.action)"

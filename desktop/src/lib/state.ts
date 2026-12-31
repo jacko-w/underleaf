@@ -1,5 +1,6 @@
 // Shared application state: the local-first equivalent of Overleaf's editor context.
 // Actions live in projects.ts, files.ts, compile.ts and sync.ts (all re-exported by store.ts).
+import type { IncognitoStatus } from "./incognito";
 import type { Review } from "./overleaf";
 import type { ReviewItem } from "./review";
 import { reactive } from "vue";
@@ -85,6 +86,8 @@ export const state = reactive({
   reviewCached: false,
   reviewSnapshot: null as { root: string; review: Review; fetchedAt: number; cached: boolean } | null,
   selectedReview: "",
+  /** Set while the open project is local only. */
+  incognito: null as IncognitoStatus | null,
 
   mainDocument: null as string | null,
   engines: [] as EngineInfo[],
@@ -124,6 +127,7 @@ export const state = reactive({
     showReview: false,
     commentSelection: null as { path: string; position: number; text: string } | null,
     syncOpen: false,
+    incognitoOpen: false,
     sidebarCollapsed: false,
     /** "New file"/"New folder" prompts, opened from the file tree or the menu bar. */
     fileModal: null as null | "file" | "folder",

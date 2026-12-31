@@ -61,6 +61,7 @@ function failure(reason: unknown): string {
   if (problem.kind === "invalidResponse") report.value = diagnostic(problem);
   if (expired.value) return "Sign in to Overleaf and compare again.";
   if (problem.kind === "folder" || problem.kind === "setup") return problem.message;
+  if (problem.kind === "incognito") return "This project is local only until incognito editing ends.";
   if (problem.kind === "failed" && problem.code === 5) return "The remote document changed. Compare again.";
   if (problem instanceof Error) return problem.message;
   return "Couldn’t verify the Overleaf files. Check the connection and compare again.";

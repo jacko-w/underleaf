@@ -57,6 +57,8 @@ const errors = [];
 
 let restored = false;
 let syncDraft;
+let reviewDraft;
+let paused = null;
 let syncCount = 0;
 let comparisons = 0;
 const handlers = {
@@ -83,7 +85,25 @@ const handlers = {
     tree: tree(),
     mcpCommand: ["/Applications/Underleaf.app/Contents/MacOS/underleaf", "--mcp", "--root", displayRoot],
   }),
-  sync_draft: ({ draft }) => {
+  incognito_status: () => paused,
+  set_incognito: ({ releaseAt }) => {
+    paused = { since: Date.now(), releaseAt, state: releaseAt ? "scheduled" : "private", reason: null, elsewhere: false };
+    return null;
+  },
+  release_now: () => {
+    paused = { ...paused, releaseAt: Date.now(), state: "overdue" };
+    return null;
+  },
+  end_incognito: () => {
+    paused = null;
+    return null;
+  },
+  sync_draft: ({ kind, draft }) => {
+    if (kind === "review") {
+      if (draft === null) return reviewDraft ?? null;
+      reviewDraft = draft;
+      return null;
+    }
     if (draft === null) return syncDraft ?? null;
     syncDraft = draft;
     return null;
@@ -862,6 +882,18 @@ await confirm("Confirm sync");
 await dialog.waitFor({ state: "hidden" });
 if (syncCount !== 1 || syncDraft) throw new Error("sync not confirmed exactly once");
 console.log("ok  manual conflict resolution, offline draft and explicit sync");
+
+const compared = comparisons;
+await menu("file.incognito");
+await dialog.getByRole("button", { name: "Turn on", exact: true }).click();
+await dialog.waitFor({ state: "hidden" });
+await page.getByRole("button", { name: "Local only until turned off" }).waitFor();
+await menu("file.sync");
+await dialog.getByRole("heading", { name: "Incognito editing" }).waitFor();
+await dialog.getByRole("button", { name: "Turn off", exact: true }).click();
+await dialog.waitFor({ state: "hidden" });
+if (paused || comparisons !== compared || syncCount !== 1) throw new Error("incognito reached Overleaf");
+console.log("ok  incognito editing replaces Sync and turning it off sends nothing");
 
 // Our own autosave echoed by the file watcher must not look like an external edit.
 await newLine("autosaved text");

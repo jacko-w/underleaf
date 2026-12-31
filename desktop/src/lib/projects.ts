@@ -1,5 +1,7 @@
 // Project lifecycle: recent projects, per-project settings, opening and closing projects.
 import { overleaf } from "./overleaf";
+import { flushReviewDrafts, loadReviewDrafts, moveReviewDrafts, resetReviewDrafts } from "./drafts";
+import { refreshIncognito } from "./incognito";
 import { nextTick, watch } from "vue";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -118,6 +120,7 @@ async function settleProject() {
   if (!(await settleEdits())) return false;
   await nextTick(); // settings changed in this very tick reach `savePrefs` through a watcher
   await flushPrefs();
+  await flushReviewDrafts();
   return true;
 }
 
@@ -193,6 +196,7 @@ async function loadProject(info: ProjectInfo) {
     }).catch(() => null);
   }
 
+  void loadReviewDrafts();
   loadingProject = true;
   // Settings live in the project; older versions kept them in the WebView's storage.
   const legacy = info.settings ? null : loadLegacyPrefs(info.root);
@@ -210,6 +214,7 @@ async function loadProject(info: ProjectInfo) {
     null;
 
   const gen = session.generation;
+  void refreshIncognito();
   const mainDoc = state.mainDocument;
   const [engines, synctexAvailable, , mainText] = await Promise.all([
     guarded(() => ipc.listEngines()),
@@ -263,6 +268,7 @@ function resetProjectState() {
   pendingPrefs = null;
   clearFileCaches();
   cancelAutoCompile();
+  resetReviewDrafts();
   Object.assign(state, {
     info: null,
     tree: [],
@@ -283,6 +289,7 @@ function resetProjectState() {
     indexed: false,
     compileQueued: false,
     conflict: null,
+    incognito: null,
   });
   state.ui.showLogs = false;
   state.ui.showReview = false;
@@ -294,6 +301,7 @@ function resetProjectState() {
   state.reviewSnapshot = null;
   state.selectedReview = "";
   state.ui.syncOpen = false;
+  state.ui.incognitoOpen = false;
 }
 
 /** Returns to the dashboard; false if unsaved edits keep the project open. */
@@ -333,6 +341,8 @@ export async function renameProject(name: string) {
   }
   relocateRecent(oldRoot, info.root, trimmed);
   savePrefs();
+  moveReviewDrafts();
+  void refreshIncognito();
   notify(`Renamed to “${trimmed}”`, "success");
 }
 
