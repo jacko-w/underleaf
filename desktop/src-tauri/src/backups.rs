@@ -94,7 +94,7 @@ impl History {
         Ok(())
     }
 
-    fn review(&self) -> Result<Option<Review>> {
+    pub(crate) fn review(&self) -> Result<Option<Review>> {
         let path = self.dir.join("review.json");
         if !path.try_exists()? {
             return Ok(None);
@@ -236,6 +236,25 @@ fn contents(root: &Path) -> Result<(Vec<PathBuf>, String)> {
     Ok((snap.files, snap.digest))
 }
 
+/// Files and folders that are never copied: hidden ones, build output and common key files.
+pub(crate) fn private_name(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name.starts_with('.')
+        || matches!(
+            name.as_str(),
+            "node_modules"
+                | "target"
+                | "build"
+                | "id_rsa"
+                | "id_ed25519"
+                | "credentials.json"
+                | "cookies.txt"
+                | "cookies.json"
+        )
+        || name.ends_with(".pem")
+        || name.ends_with(".key")
+}
+
 pub(super) fn contents_with_hashes(root: &Path) -> Result<TreeSnapshot> {
     let mut files = Vec::new();
     let mut hashes = HashMap::new();
@@ -245,23 +264,7 @@ pub(super) fn contents_with_hashes(root: &Path) -> Result<TreeSnapshot> {
         .min_depth(1)
         .sort_by_file_name()
         .into_iter()
-        .filter_entry(|e| {
-            let name = e.file_name().to_string_lossy().to_ascii_lowercase();
-            !name.starts_with('.')
-                && !matches!(
-                    name.as_str(),
-                    "node_modules"
-                        | "target"
-                        | "build"
-                        | "id_rsa"
-                        | "id_ed25519"
-                        | "credentials.json"
-                        | "cookies.txt"
-                        | "cookies.json"
-                )
-                && !name.ends_with(".pem")
-                && !name.ends_with(".key")
-        });
+        .filter_entry(|e| !private_name(&e.file_name().to_string_lossy()));
     for entry in entries {
         let entry = entry?;
         if !entry.file_type().is_file() {

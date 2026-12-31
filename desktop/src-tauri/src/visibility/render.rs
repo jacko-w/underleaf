@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 use std::ops::Range;
 
-use super::Visible;
+use super::{Passage, Visible};
 
 const NOTICE: &str = "Parts of this manuscript have been redacted by the author. Assess only \
     visible material. Do not infer withheld content or treat it as missing from the paper.";
@@ -99,51 +99,144 @@ fn redact_title(title: &str, hidden: &HashSet<&str>) -> String {
         .collect()
 }
 
+/// `text`, found at `at` in a passage, with the hidden keys in it blanked. A key that is only
+/// partly inside is blanked too.
+fn blank(text: &str, at: usize, keys: &[(Range<usize>, bool)], hidden: &[bool]) -> String {
+    let mut out = text.to_owned();
+    for ((key, _), hidden) in keys.iter().zip(hidden).rev() {
+        let start = key.start.max(at) - at;
+        let end = key.end.min(at + text.len()).saturating_sub(at);
+        if *hidden && start < end {
+            out.replace_range(start..end, WITHHELD);
+        }
+    }
+    out
+}
+
+/// The keys of every passage, and which of them refer to something that is not visible.
+struct Keys<'a> {
+    found: Vec<Vec<(Range<usize>, bool)>>,
+    hidden: HashSet<&'a str>,
+}
+
 impl Visible {
-    /// The passages in order, under their section titles.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn render(&self) -> String {
+    fn keys(&self) -> Keys<'_> {
         let found: Vec<_> = self.passages.iter().map(|p| keys(&p.text)).collect();
         let pairs = || self.passages.iter().zip(&found);
         let labels: HashSet<&str> = pairs()
             .flat_map(|(p, keys)| keys.iter().filter(|k| k.1).map(|k| &p.text[k.0.clone()]))
             .collect();
-        let hidden: HashSet<&str> = pairs()
+        let hidden = pairs()
             .flat_map(|(p, keys)| keys.iter().filter(|k| !k.1).map(|k| &p.text[k.0.clone()]))
             .filter(|key| !labels.contains(key))
             .collect();
+        Keys { found, hidden }
+    }
 
+    /// The passages `wanted`, in order under their section titles, and whether anything about
+    /// them was left out.
+    fn render_where(&self, wanted: impl Fn(&Passage) -> bool) -> (String, bool) {
+        let Keys { found, hidden } = self.keys();
         let mut out: Vec<String> = Vec::new();
         let mut section = None;
-        for (i, (passage, keys)) in pairs().enumerate() {
+        let mut redacted = false;
+        let pairs = self.passages.iter().zip(&found).enumerate();
+        for (i, (passage, keys)) in pairs.filter(|(_, (p, _))| wanted(p)) {
             if self.gaps[i] {
                 out.push(REDACTED.into());
+                redacted = true;
             }
             if section != Some(&passage.section) {
                 section = Some(&passage.section);
                 let title = self.titles.get(&passage.section).map_or("", String::as_str);
                 out.push(format!("[Section: {}]", redact_title(title, &hidden)));
             }
-            let mut text = passage.text.clone();
-            for (key, label) in keys.iter().rev() {
-                if !label && hidden.contains(&passage.text[key.clone()]) {
-                    text.replace_range(key.clone(), WITHHELD);
-                }
-            }
-            out.push(text.trim().to_owned());
+            let blanked: Vec<bool> = keys
+                .iter()
+                .map(|(key, label)| !label && hidden.contains(&passage.text[key.clone()]))
+                .collect();
+            redacted |= blanked.contains(&true);
+            out.push(blank(&passage.text, 0, keys, &blanked).trim().to_owned());
         }
+        (out.join("\n"), redacted)
+    }
+
+    /// The passages in order, under their section titles.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn render(&self) -> String {
+        let (mut body, _) = self.render_where(|_| true);
         if self.trailing_gap {
-            out.push(REDACTED.into());
+            body = if body.is_empty() {
+                REDACTED.into()
+            } else {
+                format!("{body}\n{REDACTED}")
+            };
         }
-        let redacted = self.withheld > 0
-            || !hidden.is_empty()
-            || self.trailing_gap
-            || self.gaps.contains(&true);
-        let body = out.join("\n");
-        if redacted {
+        if self.redacted() {
             format!("{NOTICE}\n\n{body}")
         } else {
             body
         }
+    }
+
+    /// One section as `render` shows it, or `None` if it is not visible.
+    pub(crate) fn render_section(&self, id: &str) -> Option<String> {
+        if !self.passages.iter().any(|p| p.section == id) {
+            return None;
+        }
+        let (body, redacted) = self.render_where(|p| p.section == id);
+        Some(if redacted {
+            format!("{NOTICE}\n\n{body}")
+        } else {
+            body
+        })
+    }
+
+    /// Whether anything of the manuscript is left out.
+    pub(crate) fn redacted(&self) -> bool {
+        self.withheld > 0
+            || !self.keys().hidden.is_empty()
+            || self.trailing_gap
+            || self.gaps.contains(&true)
+    }
+
+    /// The visible sections in order: id, title as it may be shown, file and first line.
+    pub(crate) fn sections(&self) -> Vec<(String, String, String, usize)> {
+        let hidden = self.keys().hidden;
+        let mut seen = HashSet::new();
+        self.passages
+            .iter()
+            .filter(|p| seen.insert(p.section.as_str()))
+            .map(|p| {
+                let title = self.titles.get(&p.section).map_or("", String::as_str);
+                (
+                    p.section.clone(),
+                    redact_title(title, &hidden),
+                    p.path.clone(),
+                    p.line,
+                )
+            })
+            .collect()
+    }
+
+    /// The bytes `range` of one passage as they may be shown.
+    pub(crate) fn excerpt(&self, passage: usize, range: Range<usize>) -> Option<String> {
+        let Keys { found, hidden } = self.keys();
+        let text = &self.passages.get(passage)?.text;
+        let keys = &found[passage];
+        let blanked: Vec<bool> = keys
+            .iter()
+            .map(|(key, label)| !label && hidden.contains(&text[key.clone()]))
+            .collect();
+        Some(blank(text.get(range.clone())?, range.start, keys, &blanked))
+    }
+
+    /// Text from elsewhere, such as a reviewer's comment, without the keys that are hidden here.
+    pub(crate) fn redact(&self, text: &str) -> String {
+        let hidden = self.keys().hidden;
+        hidden
+            .iter()
+            .filter(|key| !key.is_empty())
+            .fold(text.to_owned(), |text, key| text.replace(key, WITHHELD))
     }
 }

@@ -264,6 +264,12 @@ const handlers = {
     };
   },
   ai_cancel: () => null,
+  chat_folders: () => [],
+  chat_prepare: ({ question, model }) => ({
+    id: "question", model, instructions: "Sample instructions.", input: `Question:\n${question}`,
+    sections: [{ id: "s1", title: "Introduction" }], folders: [], estimatedTokens: 12, withheld: 0, plain: false,
+  }),
+  chat_reset: () => null,
   frontend_log: ({ level, message }) => {
     if (level === "error") errors.push(message);
     console.log(`[frontend:${level}] ${message}`);
@@ -326,6 +332,20 @@ await page.addInitScript(() => {
         return window.__nativeGlass && args.frames.length > 0;
       }
       if (cmd === "cached_review") return window.__cached ?? null;
+      // The answer arrives on the channel, which cannot cross into the test process.
+      if (cmd === "chat_send") {
+        if (args.id !== "question") throw new Error("sent something that was not previewed");
+        const send = (event) => args.onEvent.onmessage(event);
+        send({ type: "text", text: "Reading. ", model: null });
+        send({ type: "read", label: "Read section Introduction", refused: false, target: null });
+        send({ type: "text", text: "\n\nSee [section: Missing].", model: null });
+        send({ type: "done", model: "claude-sample", inputTokens: 20, outputTokens: 5, segments: [
+          { text: "Reading. \n\nSee ", cite: null },
+          { text: "[section: Missing]", cite: { verified: false, target: null } },
+          { text: ".", cite: null },
+        ] });
+        return;
+      }
       if (cmd === "overleaf_review") {
         if (window.__offline) throw { kind: "timeout" };
         const thread = { threadId: "thread", path: "main.tex", line: 13, column: 7, selectedText: "world", resolved: false, messages: [] };
@@ -1263,6 +1283,21 @@ if (!process.env.DOCS) {
   if (!written.get("main.tex")?.includes("\\section{Overview}")) throw new Error("grammar correction was not applied");
   await grammar.getByRole("button", { name: "Close" }).click();
   console.log("ok  grammar check previews, sends and applies one correction");
+}
+
+// Research: a check only fills the question, and nothing is sent before Send.
+if (!process.env.DOCS) {
+  await page.getByTitle("Research", { exact: true }).click();
+  const research = page.getByRole("complementary", { name: "Research" });
+  await research.getByRole("button", { name: "Alternative explanations" }).click();
+  await research.getByRole("button", { name: "Preview" }).click();
+  await research.getByRole("group", { name: "Preview" }).waitFor();
+  if (await research.getByText("Read section Introduction").count()) throw new Error("research sent before Send");
+  await research.getByRole("button", { name: "Send to Claude" }).click();
+  await research.getByText("Read section Introduction").waitFor();
+  await research.getByText("(not verified)").waitFor();
+  await research.getByRole("button", { name: "Close research" }).click();
+  console.log("ok  research previews, then shows reads and checks citations");
 }
 
 // Back to the project dashboard and open a project's ⋮ menu.

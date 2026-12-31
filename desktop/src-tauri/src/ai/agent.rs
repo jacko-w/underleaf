@@ -1,9 +1,11 @@
 //! Runs the author's own signed-in Claude Code, locked down to text in and text out.
 //!
 //! The process gets a cleared environment (no API keys or other providers), an empty working
-//! directory and no tools. Before any text is written to it, it must show a subscription, extra
-//! usage turned off, quota left and nothing extra loaded. Whenever that is unclear, nothing is
-//! sent. Errors are fixed text: nothing the process printed, and no manuscript text, reaches them.
+//! directory and no tools, except that a research conversation gets exactly the four read-only
+//! tools of `tools.rs`, answered over the same pipes. Before any text is written to it, it must
+//! show a subscription, extra usage turned off, quota left and nothing extra loaded; before a
+//! later message of a conversation, a new process must. Whenever that is unclear, nothing is sent. Errors are fixed text: nothing the process printed, and no
+//! manuscript text, reaches them.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -19,7 +21,9 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::watch;
-use tokio::time::{sleep, timeout, Instant};
+use tokio::time::{sleep, sleep_until, timeout, Instant};
+
+use super::tools::{self, Tools};
 
 /// Older versions lack the options that lock the process down.
 const MINIMUM: (u32, u32, u32) = (2, 1, 358);
@@ -29,8 +33,12 @@ const MAX_REPLY: usize = 200_000;
 const GRACE: Duration = Duration::from_secs(1);
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(20);
 const TURN_TIMEOUT: Duration = Duration::from_secs(180);
-/// Built-in and MCP tools the process may offer: none.
+/// Built-in and MCP tools the process may offer without a tool set: none.
 const TOOLS: [&str; 0] = [];
+/// How long an interrupted turn gets to end before the process is killed.
+const INTERRUPT_GRACE: Duration = Duration::from_secs(2);
+/// Claude Code may list the tools a moment after it connects to them.
+const TOOL_CHECKS: usize = 50;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -59,6 +67,10 @@ pub(crate) enum Error {
     /// When the limit resets, in seconds since 1970.
     Quota(Option<i64>),
     Tools,
+    /// What the conversation may read became less.
+    Narrowed,
+    /// Tools were called far more often than one question allows.
+    Limit,
     Stopped,
     Failed,
 }
@@ -79,6 +91,10 @@ impl fmt::Display for Error {
                 }
             }
             Self::Tools => "Claude Code offered tools Underleaf does not allow. Nothing was used.",
+            Self::Narrowed => "What Claude may read changed, so this conversation was closed.",
+            Self::Limit => {
+                "Claude kept calling tools past the limit, so this conversation was closed."
+            }
             Self::Stopped => "Stopped.",
             Self::Failed => "Claude Code could not complete the request.",
         })
@@ -151,7 +167,7 @@ fn timestamp(text: &str) -> Option<i64> {
 pub(crate) struct Setup {
     candidates: Vec<PathBuf>,
     home: PathBuf,
-    turn_timeout: Duration,
+    pub(crate) turn_timeout: Duration,
 }
 
 impl Setup {
@@ -442,6 +458,14 @@ pub(crate) struct Reply {
     pub(crate) output_tokens: u64,
     /// The model Claude Code reported.
     pub(crate) model: String,
+    /// The author stopped it and Claude Code ended the turn cleanly.
+    pub(crate) interrupted: bool,
+}
+
+/// What a turn shows while it runs.
+pub(crate) enum Progress<'a> {
+    Model(&'a str),
+    Text(&'a str),
 }
 
 pub(crate) struct Session {
@@ -451,10 +475,20 @@ pub(crate) struct Session {
     id: String,
     home: PathBuf,
     requests: u32,
+    /// Whether this process was given the research tools.
+    tooled: bool,
+    /// The line being read, kept so that reading can be interrupted without losing any of it.
+    line: Vec<u8>,
 }
 
 impl Session {
-    fn spawn(setup: &Setup, binary: &Path, model: Model, instructions: &str) -> io::Result<Self> {
+    fn spawn(
+        setup: &Setup,
+        binary: &Path,
+        model: Model,
+        instructions: &str,
+        tooled: bool,
+    ) -> io::Result<Self> {
         let dir = Scratch::new()?;
         let id = uuid()?;
         let mut command = command(setup, binary);
@@ -479,7 +513,11 @@ impl Session {
                 "",
                 "--strict-mcp-config",
                 "--mcp-config",
-                r#"{"mcpServers":{}}"#,
+                if tooled {
+                    tools::CONFIG
+                } else {
+                    r#"{"mcpServers":{}}"#
+                },
                 "--disable-slash-commands",
                 "--no-chrome",
                 "--permission-mode",
@@ -491,6 +529,9 @@ impl Session {
             ])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped());
+        if tooled {
+            command.args(["--allowedTools", &tools::ALLOWED.join(",")]);
+        }
         let mut group = Group::spawn(&mut command, dir)?;
         let missing = || io::Error::from(io::ErrorKind::BrokenPipe);
         let stdin = group.child.stdin.take().ok_or_else(missing)?;
@@ -502,6 +543,8 @@ impl Session {
             id,
             home: setup.home.clone(),
             requests: 0,
+            tooled,
+            line: Vec::new(),
         })
     }
 
@@ -522,7 +565,6 @@ impl Session {
 
     /// The next message. The end of the output is a failure: something was still expected.
     async fn read(&mut self) -> Result<Value, Error> {
-        let mut line = Vec::new();
         loop {
             let buffer = self.stdout.fill_buf().await.map_err(|_| Error::Failed)?;
             if buffer.is_empty() {
@@ -530,26 +572,55 @@ impl Session {
             }
             let end = buffer.iter().position(|&b| b == b'\n');
             let take = end.map_or(buffer.len(), |i| i + 1);
-            if line.len() + take > MAX_LINE {
+            if self.line.len() + take > MAX_LINE {
                 return Err(Error::Failed);
             }
-            line.extend_from_slice(&buffer[..take]);
+            self.line.extend_from_slice(&buffer[..take]);
             self.stdout.consume(take);
             if end.is_some() {
+                let line = std::mem::take(&mut self.line);
                 if !line.trim_ascii().is_empty() {
                     return serde_json::from_slice(&line).map_err(|_| Error::Failed);
                 }
-                line.clear();
             }
         }
     }
 
-    async fn control(&mut self, request: Value) -> Result<Value, Error> {
+    /// Answers a request from Claude Code. Only messages for the one tool server, in a process
+    /// that was given it, are accepted.
+    async fn serve(&mut self, message: &Value, tools: &mut dyn Tools) -> Result<(), Error> {
+        let request = &message["request"];
+        if !self.tooled
+            || request["subtype"] != "mcp_message"
+            || request["server_name"] != tools::SERVER
+        {
+            return Err(Error::Tools);
+        }
+        let id = message["request_id"].as_str().ok_or(Error::Failed)?;
+        let reply = tools::answer(&request["message"], tools).await?;
+        self.write(&json!({
+            "type": "control_response",
+            "response": {
+                "subtype": "success",
+                "request_id": id,
+                "response": { "mcp_response": reply },
+            },
+        }))
+        .await
+    }
+
+    /// Writes a control request and returns its id.
+    async fn request(&mut self, request: Value) -> Result<String, Error> {
         self.requests += 1;
         let id = self.requests.to_string();
         let message = json!({ "type": "control_request", "request_id": id, "request": request });
+        self.write(&message).await?;
+        Ok(id)
+    }
+
+    async fn control(&mut self, request: Value, tools: &mut dyn Tools) -> Result<Value, Error> {
         let exchange = async {
-            self.write(&message).await?;
+            let id = self.request(request).await?;
             loop {
                 let mut message = self.read().await?;
                 match message["type"].as_str() {
@@ -561,7 +632,10 @@ impl Session {
                         }
                         return Ok(response["response"].take());
                     }
-                    // Nothing may ask Underleaf for anything.
+                    // Nothing may ask Underleaf for anything but its own tools.
+                    Some("control_request") if self.tooled => {
+                        self.serve(&message, tools).await?;
+                    }
                     Some("control_request") => return Err(Error::Failed),
                     _ => {}
                 }
@@ -573,33 +647,93 @@ impl Session {
     }
 
     /// Checks the account, the limits and what is loaded. No text has been sent yet.
-    async fn handshake(&mut self, status: &mut Status) -> Result<(), Error> {
+    async fn handshake(&mut self, status: &mut Status, tools: &mut dyn Tools) -> Result<(), Error> {
         // The reply names the account; only the plan is kept.
         let plan = plan(
             &self
-                .control(json!({ "subtype": "initialize", "hooks": null }))
+                .control(json!({ "subtype": "initialize", "hooks": null }), tools)
                 .await?["account"],
         )?;
         status.signed_in = true;
         status.plan = Some(plan);
-        let usage = self.control(json!({ "subtype": "get_usage" })).await?;
-        check_usage(&usage, status)?;
-        let context = self
-            .control(json!({ "subtype": "get_context_usage" }))
+        let usage = self
+            .control(json!({ "subtype": "get_usage" }), tools)
             .await?;
-        let no_memory = context["memoryFiles"].as_array().is_some_and(Vec::is_empty);
-        let tools = context["mcpTools"].as_array().ok_or(Error::Failed)?;
-        if !no_memory {
-            return Err(Error::Failed);
+        check_usage(&usage, status)?;
+        if self.tooled {
+            return self.check_tools(tools).await;
         }
-        if !same_names(tools.iter().map(|t| t["name"].as_str()), &TOOLS) {
+        let context = self.context(tools).await?;
+        let found = context["mcpTools"].as_array().ok_or(Error::Failed)?;
+        if !same_names(found.iter().map(|t| t["name"].as_str()), &TOOLS) {
             return Err(Error::Tools);
         }
         Ok(())
     }
 
+    /// What is loaded into the conversation. No instruction files may be.
+    async fn context(&mut self, tools: &mut dyn Tools) -> Result<Value, Error> {
+        let context = self
+            .control(json!({ "subtype": "get_context_usage" }), tools)
+            .await?;
+        let no_memory = context["memoryFiles"].as_array().is_some_and(Vec::is_empty);
+        no_memory.then_some(context).ok_or(Error::Failed)
+    }
+
+    /// Exactly the four research tools, from exactly one server, which is Underleaf itself.
+    async fn check_tools(&mut self, tools: &mut dyn Tools) -> Result<(), Error> {
+        for attempt in 1.. {
+            let context = self.context(tools).await?;
+            let found = context["mcpTools"].as_array().ok_or(Error::Failed)?;
+            let expected = found.iter().all(|tool| {
+                tool["serverName"] == tools::SERVER
+                    && tool["name"]
+                        .as_str()
+                        .is_some_and(|name| tools::ALLOWED.contains(&name))
+            });
+            if !expected {
+                return Err(Error::Tools);
+            }
+            if found.len() == tools::ALLOWED.len()
+                && same_names(found.iter().map(|t| t["name"].as_str()), &tools::ALLOWED)
+            {
+                break;
+            }
+            // Not all listed yet.
+            if attempt == TOOL_CHECKS {
+                return Err(Error::Tools);
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+        let status = self
+            .control(json!({ "subtype": "mcp_status" }), tools)
+            .await?;
+        let servers = status["mcpServers"].as_array().ok_or(Error::Tools)?;
+        let [server] = servers.as_slice() else {
+            return Err(Error::Tools);
+        };
+        let listed = server["tools"].as_array().ok_or(Error::Tools)?;
+        (only_server(server)
+            && listed.len() == tools::NAMES.len()
+            && same_names(listed.iter().map(|t| t["name"].as_str()), &tools::NAMES))
+        .then_some(())
+        .ok_or(Error::Tools)
+    }
+
     /// Sends one message and collects the reply. Stop the session after any error.
-    pub(crate) async fn turn(&mut self, content: &str) -> Result<Reply, Error> {
+    ///
+    /// Setting `interrupt` asks Claude Code to end the turn. If it does in time the session can
+    /// still be used.
+    pub(crate) async fn turn(
+        &mut self,
+        content: &str,
+        tools: &mut dyn Tools,
+        progress: &mut (dyn FnMut(Progress) + Send),
+        interrupt: &mut watch::Receiver<bool>,
+    ) -> Result<Reply, Error> {
+        if *interrupt.borrow() {
+            return Err(Error::Stopped);
+        }
         self.write(&json!({
             "type": "user",
             "message": { "role": "user", "content": content },
@@ -611,28 +745,63 @@ impl Session {
         let mut text = String::new();
         let mut length = 0;
         let mut rejected = None;
+        // Once interrupted: when to give up, the request to be answered and the reply so far.
+        let mut deadline = None;
+        let mut request = None;
+        let mut acknowledged = false;
+        let mut finished = None;
         loop {
-            let message = self.read().await?;
+            if acknowledged {
+                if let Some(reply) = finished.take() {
+                    return Ok(reply);
+                }
+            }
+            let message = tokio::select! {
+                biased;
+                () = cancelled(interrupt), if deadline.is_none() => {
+                    deadline = Some(Instant::now() + INTERRUPT_GRACE);
+                    request = Some(self.request(json!({ "subtype": "interrupt" })).await?);
+                    continue;
+                }
+                () = sleep_until(deadline.unwrap_or_else(Instant::now)), if deadline.is_some() => {
+                    return Err(Error::Failed);
+                }
+                message = self.read() => message?,
+            };
             match message["type"].as_str() {
                 Some("system") if message["subtype"] == "init" => {
-                    check_init(&message)?;
-                    model = Some(message["model"].as_str().unwrap_or_default().to_owned());
+                    check_init(&message, self.tooled)?;
+                    let name = message["model"].as_str().unwrap_or_default().to_owned();
+                    progress(Progress::Model(&name));
+                    model = Some(name);
                 }
                 Some("stream_event") => {
                     if model.is_none() {
                         return Err(Error::Failed);
                     }
                     let event = &message["event"];
-                    check_block(&event["content_block"])?;
-                    if event["type"] == "content_block_delta"
+                    check_block(&event["content_block"], self.tooled)?;
+                    // With tools, one reply can come in several pieces of text.
+                    let starts = self.tooled
+                        && event["type"] == "content_block_start"
+                        && event["content_block"]["type"] == "text"
+                        && !text.is_empty();
+                    let delta = if starts {
+                        Some("\n\n")
+                    } else if event["type"] == "content_block_delta"
                         && event["delta"]["type"] == "text_delta"
                     {
-                        let delta = event["delta"]["text"].as_str().ok_or(Error::Failed)?;
+                        Some(event["delta"]["text"].as_str().ok_or(Error::Failed)?)
+                    } else {
+                        None
+                    };
+                    if let Some(delta) = delta {
                         length += delta.chars().count();
                         if length > MAX_REPLY {
                             return Err(Error::Failed);
                         }
                         text.push_str(delta);
+                        progress(Progress::Text(delta));
                     }
                 }
                 Some("assistant") => {
@@ -641,10 +810,21 @@ impl Session {
                         .into_iter()
                         .flatten()
                     {
-                        check_block(block)?;
+                        check_block(block, self.tooled)?;
+                    }
+                }
+                Some("control_request") if self.tooled => {
+                    if deadline.is_some() {
+                        self.serve(&message, &mut tools::Stopped).await?;
+                    } else {
+                        self.serve(&message, tools).await?;
                     }
                 }
                 Some("control_request") => return Err(Error::Tools),
+                Some("control_response") => {
+                    acknowledged |= request.is_some()
+                        && message["response"]["request_id"].as_str() == request.as_deref();
+                }
                 Some("rate_limit_event") => {
                     let info = &message["rate_limit_info"];
                     if !matches!(info["isUsingOverage"], Value::Null | Value::Bool(false)) {
@@ -655,21 +835,27 @@ impl Session {
                     }
                 }
                 Some("result") => {
+                    let interrupted = deadline.is_some();
                     let completed =
                         message["is_error"] == false && message["terminal_reason"] == "completed";
-                    let (Some(model), true) = (model, completed) else {
+                    if !interrupted && (!completed || model.is_none()) {
                         return Err(rejected.map_or(Error::Failed, Error::Quota));
-                    };
+                    }
                     let usage = &message["usage"];
                     let count = |name: &str| usage[name].as_u64().unwrap_or(0);
-                    return Ok(Reply {
-                        text,
+                    let reply = Reply {
+                        text: std::mem::take(&mut text),
                         input_tokens: count("input_tokens")
                             + count("cache_creation_input_tokens")
                             + count("cache_read_input_tokens"),
                         output_tokens: count("output_tokens"),
-                        model,
-                    });
+                        model: model.clone().unwrap_or_default(),
+                        interrupted,
+                    };
+                    if !interrupted {
+                        return Ok(reply);
+                    }
+                    finished = Some(reply);
                 }
                 _ => {}
             }
@@ -750,12 +936,25 @@ fn same_names<'a>(found: impl Iterator<Item = Option<&'a str>>, expected: &[&str
     found.is_some_and(|found| found == expected.iter().copied().collect())
 }
 
+/// The one tool server a research conversation may have: Underleaf, over the same pipes.
+fn only_server(server: &Value) -> bool {
+    server["name"] == tools::SERVER && server["source"] == "sdk" && server["status"] == "connected"
+}
+
 /// What a turn starts with. Agents and built-in plugins are unusable without tools.
-fn check_init(init: &Value) -> Result<(), Error> {
+fn check_init(init: &Value, tooled: bool) -> Result<(), Error> {
     let list = |name: &str| init[name].as_array().ok_or(Error::Tools);
     let strings = |name: &str| Ok::<_, Error>(list(name)?.iter().map(Value::as_str));
-    let allowed = same_names(strings("tools")?, &TOOLS)
-        && list("mcp_servers")?.is_empty()
+    let expected: &[&str] = if tooled { &tools::ALLOWED } else { &TOOLS };
+    let servers = list("mcp_servers")?;
+    let servers = if tooled {
+        servers.len() == 1 && only_server(&servers[0])
+    } else {
+        servers.is_empty()
+    };
+    let allowed = same_names(strings("tools")?, expected)
+        && list("tools")?.len() == expected.len()
+        && servers
         && list("skills")?.is_empty()
         && list("slash_commands")?.is_empty()
         && list("plugins")?.iter().all(|plugin| {
@@ -768,9 +967,17 @@ fn check_init(init: &Value) -> Result<(), Error> {
     allowed.then_some(()).ok_or(Error::Tools)
 }
 
-/// Any kind of tool call: none is expected.
-fn check_block(block: &Value) -> Result<(), Error> {
+/// Any kind of tool call is unexpected, except one of the research tools.
+fn check_block(block: &Value, tooled: bool) -> Result<(), Error> {
     match block["type"].as_str() {
+        Some("tool_use")
+            if tooled
+                && block["name"]
+                    .as_str()
+                    .is_some_and(|name| tools::ALLOWED.contains(&name)) =>
+        {
+            Ok(())
+        }
         Some(kind) if kind.contains("tool_use") => Err(Error::Tools),
         _ => Ok(()),
     }
@@ -781,18 +988,20 @@ fn check_block(block: &Value) -> Result<(), Error> {
 // ---------------------------------------------------------------------------
 
 /// Resolves once `cancel` is set.
-async fn cancelled(cancel: &mut watch::Receiver<bool>) {
+pub(crate) async fn cancelled(cancel: &mut watch::Receiver<bool>) {
     if cancel.wait_for(|stop| *stop).await.is_err() {
         std::future::pending::<()>().await;
     }
 }
 
-/// Finds Claude Code, starts it and runs the handshake. Sends no text.
-async fn start(
+/// Finds Claude Code, starts it and runs the handshake. Sends no text. With `tools` the process
+/// is given the research tools.
+pub(crate) async fn start(
     setup: &Setup,
     model: Model,
     instructions: &str,
     status: &mut Status,
+    tools: Option<&mut dyn Tools>,
     cancel: &mut watch::Receiver<bool>,
 ) -> Result<Session, Error> {
     let (binary, version) = tokio::select! {
@@ -804,10 +1013,16 @@ async fn start(
     if *cancel.borrow() {
         return Err(Error::Stopped);
     }
+    let tooled = tools.is_some();
+    let mut none = tools::NoTools;
+    let tools = match tools {
+        Some(tools) => tools,
+        None => &mut none,
+    };
     let mut session =
-        Session::spawn(setup, &binary, model, instructions).map_err(|_| Error::Failed)?;
+        Session::spawn(setup, &binary, model, instructions, tooled).map_err(|_| Error::Failed)?;
     let checked = tokio::select! {
-        checked = session.handshake(status) => checked,
+        checked = session.handshake(status, tools) => checked,
         () = cancelled(cancel) => Err(Error::Stopped),
     };
     match checked {
@@ -828,12 +1043,19 @@ pub(crate) async fn ask(
     mut cancel: watch::Receiver<bool>,
 ) -> Result<Reply, Error> {
     let mut status = Status::default();
-    let mut session = start(setup, model, instructions, &mut status, &mut cancel).await?;
+    let mut session = start(setup, model, instructions, &mut status, None, &mut cancel).await?;
+    // There is nothing to keep, so stopping kills the process rather than interrupting it.
+    let (_keep, mut interrupt) = watch::channel(false);
+    let mut none = tools::NoTools;
+    let mut quiet = |_: Progress| {};
     let reply = tokio::select! {
         // A request cancelled during the handshake is never sent.
         biased;
         () = cancelled(&mut cancel) => Err(Error::Stopped),
-        reply = timeout(setup.turn_timeout, session.turn(input)) => {
+        reply = timeout(
+            setup.turn_timeout,
+            session.turn(input, &mut none, &mut quiet, &mut interrupt),
+        ) => {
             reply.unwrap_or(Err(Error::Failed))
         }
     };
@@ -841,21 +1063,26 @@ pub(crate) async fn ask(
     reply
 }
 
-/// The handshake alone: whether a request could be sent now, and why not.
+/// The handshake alone, in a new process that has no tools, is sent no text and is gone when this
+/// returns. Also how a later message of a conversation is cleared: a process that has had a turn
+/// no longer says whether extra usage is on.
+pub(crate) async fn check(
+    setup: &Setup,
+    model: Model,
+    status: &mut Status,
+    cancel: &mut watch::Receiver<bool>,
+) -> Result<(), Error> {
+    let session = start(setup, model, "Status check.", status, None, cancel).await?;
+    session.stop().await;
+    Ok(())
+}
+
+/// Whether a request could be sent now, and why not.
 pub(crate) async fn status(setup: &Setup) -> Status {
     let mut status = Status::default();
     let (_keep, mut cancel) = watch::channel(false);
-    match start(
-        setup,
-        Model::Sonnet,
-        "Status check.",
-        &mut status,
-        &mut cancel,
-    )
-    .await
-    {
-        Ok(session) => session.stop().await,
-        Err(error) => status.problem = Some(error.to_string()),
+    if let Err(error) = check(setup, Model::Sonnet, &mut status, &mut cancel).await {
+        status.problem = Some(error.to_string());
     }
     status
 }

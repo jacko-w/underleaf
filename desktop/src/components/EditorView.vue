@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { closeProject, compile, importFiles, renameProject, state, syncToPdf } from "../lib/store";
@@ -18,9 +18,14 @@ import EditorPane from "./EditorPane.vue";
 import HeaderBar from "./HeaderBar.vue";
 import Icon from "./Icon.vue";
 import PdfPane from "./PdfPane.vue";
+import ResearchPanel from "./ResearchPanel.vue";
 import ResizeHandle from "./ResizeHandle.vue";
 import ReviewPanel from "./ReviewPanel.vue";
 import Sidebar from "./Sidebar.vue";
+
+// In the classic layout Research and Review share the left slot; the one opened last shows.
+watch(() => state.ui.showReview, open => { if (open && !state.ui.layers) state.ui.researchOpen = false; });
+watch(() => state.ui.researchOpen, open => { if (open && !state.ui.layers) state.ui.showReview = false; });
 
 const renaming = ref(false);
 const historyOpen = ref(false);
@@ -44,6 +49,7 @@ function switchWorkspace() {
   state.ui.layout = state.ui.layers ? "editor" : "split";
   state.ui.sidebarCollapsed = state.ui.layers;
   state.ui.showReview = false;
+  state.ui.researchOpen = false;
   state.ui.showLogs = false;
 }
 if (state.ui.layers) {
@@ -125,8 +131,9 @@ onBeforeUnmount(() => {
     <HeaderBar v-show="!layers" v-model:history-open="historyOpen" @workspace="switchWorkspace" />
 
     <div class="relative flex min-h-0 flex-1" :class="{ 'layers-workspace': layers }">
+      <ResearchPanel v-if="!layers && state.ui.researchOpen" :key="state.info?.root" @close="state.ui.researchOpen = false" />
       <ReviewPanel
-        v-if="!layers && state.ui.showReview && state.info?.overleafName"
+        v-else-if="!layers && state.ui.showReview && state.info?.overleafName"
         :key="state.info.root"
         @close="state.ui.showReview = false"
       />
@@ -212,6 +219,7 @@ onBeforeUnmount(() => {
           <MenuItem icon="history" @select="historyOpen = true">Version history</MenuItem>
           <MenuItem icon="download" @select="state.ui.exportOpen = true">Export to Markdown…</MenuItem>
           <MenuItem icon="spellcheck" @select="state.ui.grammarOpen = true">Check grammar…</MenuItem>
+          <MenuItem icon="neurology" @select="state.ui.researchOpen = true">Research with Claude</MenuItem>
           <MenuItem v-if="state.info?.overleafName" icon="sync" @select="state.ui.syncOpen = true">Sync with Overleaf</MenuItem>
           <MenuItem v-if="state.info?.overleafName" icon="visibility_off" @select="state.ui.incognitoOpen = true">Edit incognito…</MenuItem>
           <div class="my-1 border-t border-surface-border" />

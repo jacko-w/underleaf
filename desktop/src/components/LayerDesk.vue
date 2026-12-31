@@ -13,6 +13,7 @@ import Dropdown from "./Dropdown.vue";
 import MenuItem from "./MenuItem.vue";
 import WordCount from "./WordCount.vue";
 import PdfPane from "./PdfPane.vue";
+import ResearchPanel from "./ResearchPanel.vue";
 import ReviewPanel from "./ReviewPanel.vue";
 import Sidebar from "./Sidebar.vue";
 
@@ -48,6 +49,7 @@ function setOpen(id: Tool, open: boolean) {
   if (id === "words") ui.wordCountOpen = open;
   if (id === "files") ui.sidebarCollapsed = !open;
   if (id === "review") ui.showReview = open;
+  if (id === "research") ui.researchOpen = open;
   if (id === "pdf") {
     ui.layout = open ? "split" : "editor";
     if (!open) ui.showLogs = false;
@@ -76,8 +78,8 @@ function toggle(id: Tool) {
 }
 
 // The native View menu and existing panels also drive these flags.
-watch(() => [!ui.sidebarCollapsed, ui.showReview && linked.value, ui.layout !== "editor", ui.wordCountOpen], flags => {
-  const active = (["files", "review", "pdf", "words"] as Tool[]).filter((_, i) => flags[i]);
+watch(() => [!ui.sidebarCollapsed, ui.showReview && linked.value, ui.layout !== "editor", ui.wordCountOpen, ui.researchOpen], flags => {
+  const active = (["files", "review", "pdf", "words", "research"] as Tool[]).filter((_, i) => flags[i]);
   for (const id of active) present.value.add(id);
   if (active.includes("pdf")) previewLoaded.value = true;
   const previous = order.value;
@@ -256,8 +258,8 @@ const showBin = computed(() => drag.value?.tool && (drag.value.held || drag.valu
         </header>
         <WordCount />
       </div>
-      <component v-else :is="p.id === 'files' ? Sidebar : p.id === 'review' ? ReviewPanel : PdfPane"
-        compact :class="p.id === 'files' ? 'tree' : p.id === 'review' ? 'review' : 'preview'" @close="close(p.id)">
+      <component v-else :is="p.id === 'files' ? Sidebar : p.id === 'review' ? ReviewPanel : p.id === 'research' ? ResearchPanel : PdfPane"
+        compact :class="p.id === 'files' ? 'tree' : p.id === 'review' || p.id === 'research' ? 'review' : 'preview'" @close="close(p.id)">
         <button class="priority" :title="priority === p.id ? 'Restore arrangement' : 'Make room for '+tools[p.id].label"
           :aria-pressed="priority === p.id" @click="arrange(p.id)">
           <Icon :name="priority === p.id ? 'close_fullscreen' : 'open_in_full'" :size="16" />

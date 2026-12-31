@@ -10,6 +10,7 @@ export const tools = {
   references: { label: "Insert reference", icon: "link" },
   table: { label: "Table editor", icon: "table_chart" },
   grammar: { label: "Grammar check", icon: "spellcheck" },
+  research: { label: "Research", icon: "neurology" },
   incognito: { label: "Edit incognito", icon: "visibility_off" },
 };
 

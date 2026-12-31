@@ -128,6 +128,7 @@ export const state = reactive({
     showLogs: false,
     showOutline: true,
     showReview: false,
+    researchOpen: false,
     commentSelection: null as { path: string; position: number; text: string } | null,
     syncOpen: false,
     incognitoOpen: false,
@@ -237,8 +238,11 @@ export function ancestors(path: string): string[] {
   return parts.map((_, i) => parts.slice(0, i + 1).join("/"));
 }
 
+/** Whether Review or Research takes the sidebar's place in the classic layout. */
+export const panelInSidebar = () => state.ui.showReview || state.ui.researchOpen;
+
 export function toggleOutline() {
-  state.ui.showOutline = (state.ui.layers ? state.ui.sidebarCollapsed : state.ui.showReview) || !state.ui.showOutline;
-  if (!state.ui.layers) state.ui.showReview = false;
+  state.ui.showOutline = (state.ui.layers ? state.ui.sidebarCollapsed : panelInSidebar()) || !state.ui.showOutline;
+  if (!state.ui.layers) state.ui.showReview = state.ui.researchOpen = false;
   if (state.ui.showOutline) state.ui.sidebarCollapsed = false;
 }
