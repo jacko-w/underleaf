@@ -191,6 +191,9 @@ async function handle(id: string) {
     case "build.grammar":
       if (state.info && !document.querySelector('[role="dialog"]')) state.ui.grammarOpen = true;
       return;
+    case "build.verify":
+      if (state.info && !document.querySelector('[role="dialog"]')) state.ui.verifyOpen = true;
+      return;
     case "build.word_count":
       state.ui.wordCountOpen = true;
       return;

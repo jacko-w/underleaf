@@ -143,6 +143,7 @@ export const state = reactive({
     exportOpen: false,
     wordCountOpen: false,
     grammarOpen: false,
+    verifyOpen: false,
     projectSearch: false,
     pdfFind: false,
     /** Set by File → New Project; the dashboard opens its "new project" prompt. */

@@ -1,6 +1,7 @@
 // The export and section-selection commands (src-tauri/src/visibility.rs and export.rs).
 import { invoke } from "@tauri-apps/api/core";
 import type { Passage } from "./markdown";
+import { keepVisible } from "./verify";
 
 /** Selections are independent: choosing text to export never shares it with AI features. */
 export type Use = "export" | "ai";
@@ -20,7 +21,10 @@ export interface Outline { sections: SectionRow[]; warnings: string[]; revision:
 
 export const visibility = {
   outline: (use: Use) => invoke<Outline>("visibility_outline", { use }),
-  set: (use: Use, ids: string[], revision: string) => invoke<void>("set_visibility", { use, ids, revision }),
+  set: (use: Use, ids: string[], revision: string) =>
+    invoke<void>("set_visibility", { use, ids, revision }).finally(() => {
+      if (use === "ai") keepVisible(ids);
+    }),
   exportPassages: () => invoke<{ passages: Passage[]; withheld: number }>("export_passages"),
 };
 

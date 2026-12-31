@@ -254,12 +254,12 @@ pub(crate) fn selection_changed(ids: Option<&[String]>) {
 // ---------------------------------------------------------------------------
 
 /// The project a message is built from.
-struct Context {
-    history: PathBuf,
-    project: texcraft_core::project::Project,
-    main: String,
-    guard: Guard,
-    review: Option<Review>,
+pub(super) struct Context {
+    pub(super) history: PathBuf,
+    pub(super) project: texcraft_core::project::Project,
+    pub(super) main: String,
+    pub(super) guard: Guard,
+    pub(super) review: Option<Review>,
 }
 
 #[derive(Debug, Serialize)]
@@ -359,7 +359,7 @@ fn thread(visible: &Visible, review: Option<&Review>, id: &str) -> Option<serde_
 }
 
 /// What is attached, as data, and the lines it puts in front of Claude.
-fn attach(
+pub(super) fn attach(
     context: &Context,
     visible: &Visible,
     folders: &[Folder],
@@ -1107,6 +1107,8 @@ pub(crate) async fn chat_remove_folder(
     let path = folder_path(&history, &id)?;
     let removed = scope::remove(&history, &id);
     DESK.folder_removed(&path);
+    // A preview or a report may rest on a file from that folder.
+    super::forget();
     removed?;
     Ok(approved(&history, &guard))
 }
@@ -1144,6 +1146,24 @@ pub(crate) async fn chat_excerpt(
     scope::read(&guard, &folder, &path, from, to).map_err(|why| why.message().into())
 }
 
+/// What a message is built from. Nothing is asked of Overleaf.
+pub(super) fn context(app: &AppHandle, state: &AppState) -> CmdResult<Context> {
+    let (history, project, main) = visibility::context(app, state)?;
+    let data = app.path().app_local_data_dir().map_err(err)?;
+    // The review saved by the last refresh.
+    let review = History::open(app, project.root())
+        .map_err(err)?
+        .review()
+        .unwrap_or_default();
+    Ok(Context {
+        guard: Guard::new(project.root(), &data),
+        history,
+        project,
+        main,
+        review,
+    })
+}
+
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn chat_prepare(
@@ -1155,20 +1175,7 @@ pub(crate) async fn chat_prepare(
     folders: Vec<String>,
     model: Model,
 ) -> CmdResult<Preview> {
-    let (history, project, main) = visibility::context(&app, &state)?;
-    let data = app.path().app_local_data_dir().map_err(err)?;
-    // The review saved by the last refresh: nothing is asked of Overleaf here.
-    let review = History::open(&app, project.root())
-        .map_err(err)?
-        .review()
-        .unwrap_or_default();
-    let context = Context {
-        guard: Guard::new(project.root(), &data),
-        history,
-        project,
-        main,
-        review,
-    };
+    let context = context(&app, &state)?;
     prepare(
         &DESK,
         context,

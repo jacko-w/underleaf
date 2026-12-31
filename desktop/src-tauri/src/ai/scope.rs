@@ -28,6 +28,9 @@ const EXTENSIONS: [&str; 23] = [
     "py", "r", "jl", "m", "ipynb", "c", "cc", "cpp", "h", "hpp", "f", "f90", "rs", "sh", "sql",
     "yaml", "yml", "toml", "json", "csv", "tsv", "txt", "md",
 ];
+/// Results files, which Underleaf reads itself for linked numbers and never shows to a model.
+/// NetCDF is deliberately not among `EXTENSIONS`.
+const RESULTS: [&str; 6] = ["csv", "tsv", "json", "nc", "nc4", "cdf"];
 /// What Underleaf's own export of the manuscript is called.
 const EXPORTED: &str = "manuscript.md";
 
@@ -68,23 +71,34 @@ fn allowed_part(name: &str) -> bool {
         && !secret_name(name)
 }
 
-fn allowed_file(name: &str) -> bool {
+fn allowed_as(name: &str, extensions: &[&str]) -> bool {
     allowed_part(name)
         && name.to_lowercase() != EXPORTED
         && name.rsplit_once('.').is_some_and(|(stem, extension)| {
-            !stem.is_empty() && EXTENSIONS.contains(&extension.to_ascii_lowercase().as_str())
+            !stem.is_empty() && extensions.contains(&extension.to_ascii_lowercase().as_str())
         })
 }
 
+fn allowed_file(name: &str) -> bool {
+    allowed_as(name, &EXTENSIONS)
+}
+
 /// The names of a relative path that is allowed by its spelling alone.
-fn parts(relative: &str) -> Option<Vec<&str>> {
+fn parts<'a>(relative: &'a str, extensions: &[&str]) -> Option<Vec<&'a str>> {
     if relative.len() > 1024 {
         return None;
     }
     let parts: Vec<&str> = relative.split('/').collect();
     let (file, folders) = parts.split_last()?;
-    (parts.len() <= MAX_DEPTH && folders.iter().all(|p| allowed_part(p)) && allowed_file(file))
-        .then_some(parts)
+    (parts.len() <= MAX_DEPTH
+        && folders.iter().all(|p| allowed_part(p))
+        && allowed_as(file, extensions))
+    .then_some(parts)
+}
+
+/// Whether a relative path may name a results file.
+pub(crate) fn results_name(relative: &str) -> bool {
+    parts(relative, &RESULTS).is_some()
 }
 
 /// Which file or folder this is, however its path is spelt.
@@ -268,6 +282,20 @@ fn single(_: &std::fs::Metadata) -> bool {
 
 /// The files of a folder that may be read. Links are neither listed nor followed.
 pub(crate) fn list(guard: &Guard, folder: &Path) -> Vec<Entry> {
+    listing(guard, folder, allowed_file, |_| MAX_FILE)
+}
+
+/// The results files of a folder. `limit` is the largest size for a name.
+pub(crate) fn list_results(guard: &Guard, folder: &Path, limit: fn(&str) -> u64) -> Vec<Entry> {
+    listing(guard, folder, |name| allowed_as(name, &RESULTS), limit)
+}
+
+fn listing(
+    guard: &Guard,
+    folder: &Path,
+    allowed: fn(&str) -> bool,
+    limit: fn(&str) -> u64,
+) -> Vec<Entry> {
     if !guard.usable(folder) {
         return Vec::new();
     }
@@ -279,11 +307,11 @@ pub(crate) fn list(guard: &Guard, folder: &Path) -> Vec<Entry> {
         .filter_entry(|e| e.depth() == 0 || e.file_name().to_str().is_some_and(allowed_part))
         .take(MAX_VISITED)
         .flatten()
-        .filter(|e| e.file_type().is_file() && e.file_name().to_str().is_some_and(allowed_file))
+        .filter(|e| e.file_type().is_file() && e.file_name().to_str().is_some_and(allowed))
         .filter_map(|e| {
             let metadata = e.metadata().ok()?;
             let path = e.path().strip_prefix(folder).ok()?.to_str()?.to_owned();
-            (metadata.len() <= MAX_FILE && single(&metadata)).then_some(Entry {
+            (metadata.len() <= limit(&path) && single(&metadata)).then_some(Entry {
                 path,
                 size: metadata.len(),
             })
@@ -334,9 +362,8 @@ fn open_folder(_: &Path) -> Option<File> {
 }
 
 /// Opens a file below an approved folder, one name at a time, then checks that what was opened
-/// is still inside it.
-fn open(guard: &Guard, folder: &Path, relative: &str) -> Option<File> {
-    let parts = parts(relative)?;
+/// is still inside it. `relative` has passed `parts`.
+fn open(guard: &Guard, folder: &Path, parts: &[&str], limit: u64) -> Option<File> {
     if !guard.usable(folder) {
         return None;
     }
@@ -362,8 +389,20 @@ fn open(guard: &Guard, folder: &Path, relative: &str) -> Option<File> {
         && guard.usable(folder)
         && metadata.is_file()
         && single(&metadata)
-        && metadata.len() <= MAX_FILE)
+        && metadata.len() <= limit)
         .then_some(opened)
+}
+
+/// Where a results file of an approved folder is, after the checks every read gets.
+pub(crate) fn results_file(
+    guard: &Guard,
+    folder: &Path,
+    relative: &str,
+    limit: u64,
+) -> Option<PathBuf> {
+    let parts = parts(relative, &RESULTS)?;
+    open(guard, folder, &parts, limit)?;
+    Some(folder.join(relative))
 }
 
 /// The cells of a notebook without their outputs, which can hold anything.
@@ -402,7 +441,7 @@ fn key(text: &str, prefix: &str, length: usize, part: fn(u8) -> bool) -> bool {
     })
 }
 
-fn holds_secret(text: &str) -> bool {
+pub(crate) fn holds_secret(text: &str) -> bool {
     let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
     (text.contains("-----BEGIN") && text.contains("PRIVATE KEY"))
         || key(text, "sk-", 16, |b| {
@@ -418,7 +457,9 @@ fn holds_secret(text: &str) -> bool {
 /// The whole of an allowed file. The whole is searched for keys, so an excerpt cannot start
 /// below the line that gives one away.
 pub(crate) fn text(guard: &Guard, folder: &Path, relative: &str) -> Result<String, Refused> {
-    let file = open(guard, folder, relative).ok_or(Refused::Unavailable)?;
+    let file = parts(relative, &EXTENSIONS)
+        .and_then(|parts| open(guard, folder, &parts, MAX_FILE))
+        .ok_or(Refused::Unavailable)?;
     let mut bytes = Vec::new();
     file.take(MAX_FILE + 1)
         .read_to_end(&mut bytes)

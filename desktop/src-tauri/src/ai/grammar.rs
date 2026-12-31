@@ -105,7 +105,7 @@ struct Issue {
 }
 
 /// The reply without the one code fence it may have despite the instructions.
-fn unfence(reply: &str) -> &str {
+pub(super) fn unfence(reply: &str) -> &str {
     let reply = reply.trim();
     reply
         .strip_prefix("```")

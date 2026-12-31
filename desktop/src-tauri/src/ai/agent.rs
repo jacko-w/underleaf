@@ -305,10 +305,10 @@ fn uuid() -> io::Result<String> {
 }
 
 /// A new, empty, private directory, removed again on drop.
-struct Scratch(PathBuf);
+pub(super) struct Scratch(PathBuf);
 
 impl Scratch {
-    fn new() -> io::Result<Self> {
+    pub(super) fn new() -> io::Result<Self> {
         let path = std::env::temp_dir().join(format!("ul-{}", uuid()?));
         let mut builder = std::fs::DirBuilder::new();
         #[cfg(unix)]
@@ -358,15 +358,15 @@ pub(crate) fn kill_all() {
 }
 
 /// A child in its own process group. Dropping it kills whatever is left of the group.
-struct Group {
-    child: Child,
+pub(super) struct Group {
+    pub(super) child: Child,
     /// Zero once the whole group is known to be gone.
     id: u32,
     _dir: Scratch,
 }
 
 impl Group {
-    fn spawn(command: &mut Command, dir: Scratch) -> io::Result<Self> {
+    pub(super) fn spawn(command: &mut Command, dir: Scratch) -> io::Result<Self> {
         let mut live = live();
         let child = command.current_dir(&dir.0).spawn()?;
         let id = child.id().unwrap_or(0);

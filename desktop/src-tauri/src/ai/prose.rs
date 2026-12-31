@@ -224,6 +224,84 @@ fn arguments(text: &str, mut at: usize) -> Option<usize> {
     }
 }
 
+/// Commands whose arguments name keys, files, addresses, counters or lengths, never a result.
+fn holds_no_result(name: &str) -> bool {
+    name.ends_with("ref")
+        || name.ends_with("Ref")
+        || name.ends_with("range")
+        || name.contains("cite")
+        || name.contains("Cite")
+        || matches!(
+            name,
+            "label"
+                | "includegraphics"
+                | "input"
+                | "include"
+                | "subfile"
+                | "begin"
+                | "end"
+                | "url"
+                | "path"
+                | "href"
+                | "numlist"
+                | "setcounter"
+                | "addtocounter"
+                | "numberwithin"
+                | "tag"
+                | "setlength"
+                | "addtolength"
+                | "vspace"
+                | "hspace"
+                | "rule"
+                | "parbox"
+                | "raisebox"
+                | "resizebox"
+                | "scalebox"
+                | "linespread"
+                | "setstretch"
+                | "fontsize"
+                | "geometry"
+                | "usepackage"
+                | "documentclass"
+                | "newcommand"
+                | "renewcommand"
+        )
+}
+
+/// The stretches of `text`, in bytes, taken by such commands and their arguments. An argument
+/// that is never closed takes the rest of the text.
+pub(crate) fn protected(text: &str) -> Vec<Range<usize>> {
+    let b = text.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] != b'\\' {
+            i += 1;
+            continue;
+        }
+        let mut end = i + 1;
+        while b.get(end).is_some_and(u8::is_ascii_alphabetic) {
+            end += 1;
+        }
+        if end == i + 1 {
+            i += 2;
+            continue;
+        }
+        let name = &text[i + 1..end];
+        if holds_no_result(name) {
+            let delimiter = gap(text, end);
+            let after = if matches!(name, "url" | "path") && b.get(delimiter) != Some(&b'{') {
+                delimited(text, delimiter)
+            } else {
+                arguments(text, end)
+            };
+            out.push(i..after.unwrap_or(text.len()));
+        }
+        i = end;
+    }
+    out
+}
+
 /// The offset after `\verb|...|` and the like, on one line.
 fn delimited(text: &str, at: usize) -> Option<usize> {
     let open = text[at..].chars().next()?;
@@ -578,6 +656,24 @@ mod tests {
             ["Then real prose follows here."]
         );
         assert!(texts("Too short.\n\n\\[ a \\]").is_empty());
+    }
+
+    #[test]
+    fn finds_the_arguments_that_hold_no_result() {
+        let source = "In \\ref{fig:2} and \\citep[p.~5]{x2020}, \\textbf{3} rose \\hspace*{2cm} \
+            \\url|a/1| to \\num{4}.";
+        let found: Vec<&str> = protected(source).into_iter().map(|r| &source[r]).collect();
+        assert_eq!(
+            found,
+            [
+                "\\ref{fig:2}",
+                "\\citep[p.~5]{x2020}",
+                "\\hspace*{2cm}",
+                "\\url|a/1|",
+            ]
+        );
+        let open = protected("see \\label{open 12");
+        assert_eq!((open[0].start, open[0].end), (4, 18));
     }
 
     #[test]

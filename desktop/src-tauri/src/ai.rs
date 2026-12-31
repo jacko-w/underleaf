@@ -4,13 +4,16 @@
 mod agent;
 pub(crate) mod chat;
 mod grammar;
+mod netcdf;
 mod prose;
+pub(crate) mod results;
 pub(crate) mod scope;
 mod tools;
+mod verify;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde::Serialize;
 use tauri::{AppHandle, State};
@@ -24,6 +27,7 @@ const STALE: &str = "Build the preview again.";
 
 enum Kind {
     Grammar(grammar::Batch),
+    Verify(Box<verify::Check>),
 }
 
 /// Exactly what one click on Send would pass to Claude Code.
@@ -43,6 +47,8 @@ struct Desk {
     pending: Option<Prepared>,
     /// Stops the request in progress. There is at most one.
     running: Option<watch::Sender<bool>>,
+    /// What the last Verify paper report allows to be applied.
+    checked: Option<Arc<verify::Checked>>,
 }
 
 impl Desk {
@@ -81,6 +87,7 @@ impl Desk {
     fn clear(&mut self) {
         self.epoch += 1;
         self.pending = None;
+        self.checked = None;
         self.cancel();
     }
 }
@@ -89,10 +96,16 @@ static DESK: Mutex<Desk> = Mutex::new(Desk {
     epoch: 0,
     pending: None,
     running: None,
+    checked: None,
 });
 
 fn lock(desk: &Mutex<Desk>) -> MutexGuard<'_, Desk> {
     desk.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Forgets what was prepared and reported, and stops the request in progress.
+pub(crate) fn forget() {
+    lock(&DESK).clear();
 }
 
 /// The project has changed: forget what was prepared, stop and close the conversation.
@@ -136,7 +149,10 @@ pub(crate) struct Preview {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Answer {
+    /// Of a grammar check.
     suggestions: Vec<grammar::Suggestion>,
+    /// Of Verify paper.
+    report: Option<verify::Report>,
     discarded: usize,
     input_tokens: u64,
     output_tokens: u64,
@@ -149,7 +165,11 @@ async fn send(
     root: Option<PathBuf>,
     id: &str,
 ) -> CmdResult<Answer> {
-    let (prepared, stop) = lock(desk).take(id, root.as_deref())?;
+    let (prepared, stop, epoch) = {
+        let mut desk = lock(desk);
+        let (prepared, stop) = desk.take(id, root.as_deref())?;
+        (prepared, stop, desk.epoch)
+    };
     let _running = Running(desk);
     let reply = agent::ask(
         setup,
@@ -160,10 +180,28 @@ async fn send(
     )
     .await
     .map_err(err)?;
-    let Kind::Grammar(batch) = prepared.kind;
-    let (suggestions, discarded) = batch.review(&reply.text)?;
+    let (suggestions, report, discarded) = match prepared.kind {
+        Kind::Grammar(batch) => {
+            let (suggestions, discarded) = batch.review(&reply.text)?;
+            (suggestions, None, discarded)
+        }
+        Kind::Verify(check) => {
+            let (report, checked) = check.review(&reply.text).await?;
+            let mut desk = lock(desk);
+            // Judging reads files, and what may be read can change meanwhile.
+            if desk.epoch != epoch {
+                return Err(STALE.into());
+            }
+            if let Some(checked) = checked {
+                desk.checked = Some(Arc::new(checked));
+            }
+            let discarded = report.discarded;
+            (Vec::new(), Some(report), discarded)
+        }
+    };
     Ok(Answer {
         suggestions,
+        report,
         discarded,
         input_tokens: reply.input_tokens,
         output_tokens: reply.output_tokens,
@@ -194,22 +232,34 @@ fn prepare(
     visible: &Visible,
     model: Model,
 ) -> CmdResult<Preview> {
-    static NEXT: AtomicU64 = AtomicU64::new(1);
     let (batch, input) = grammar::prepare(visible)?;
+    let request = (grammar::INSTRUCTIONS, input, visible.withheld());
+    keep(desk, epoch, root, Kind::Grammar(batch), model, request)
+}
+
+/// Keeps a request until Send and returns what it would send.
+fn keep(
+    desk: &Mutex<Desk>,
+    epoch: u64,
+    root: PathBuf,
+    kind: Kind,
+    model: Model,
+    (instructions, input, withheld): (&'static str, String, usize),
+) -> CmdResult<Preview> {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
     let id = NEXT.fetch_add(1, Ordering::Relaxed).to_string();
-    let instructions = grammar::INSTRUCTIONS;
     let preview = Preview {
         id: id.clone(),
         model,
         instructions,
         input: input.clone(),
         estimated_tokens: (instructions.chars().count() + input.chars().count()) / 4,
-        withheld: visible.withheld(),
+        withheld,
     };
     let prepared = Prepared {
         id,
         root,
-        kind: Kind::Grammar(batch),
+        kind,
         model,
         instructions,
         input,
@@ -233,6 +283,49 @@ pub(crate) async fn grammar_prepare(
         .await
         .map_err(err)?;
     prepare(&DESK, epoch, project.root().to_path_buf(), &visible, model)
+}
+
+#[tauri::command]
+pub(crate) async fn verify_prepare(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    sections: Vec<String>,
+    attachments: Vec<chat::Attachment>,
+    model: Model,
+    apply: bool,
+) -> CmdResult<Preview> {
+    let epoch = lock(&DESK).epoch;
+    let context = chat::context(&app, &state)?;
+    let ncks = netcdf::Ncks::from_env();
+    let check = verify::request(&context, &sections, &attachments, ncks, apply).await?;
+    let request = (
+        verify::INSTRUCTIONS,
+        check.input().to_owned(),
+        check.withheld(),
+    );
+    let root = context.project.root().to_path_buf();
+    keep(
+        &DESK,
+        epoch,
+        root,
+        Kind::Verify(Box::new(check)),
+        model,
+        request,
+    )
+}
+
+/// The changes for the numbers the author ticked. The editor makes them.
+#[tauri::command]
+pub(crate) async fn verify_apply(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    ids: Vec<u64>,
+) -> CmdResult<Vec<verify::Edit>> {
+    let checked = lock(&DESK).checked.clone();
+    let checked = checked
+        .filter(|c| state.open_root().as_ref() == Some(&c.root))
+        .ok_or("Run the check again.")?;
+    checked.edits(&ids, &results::sources(&app, &state)?).await
 }
 
 #[cfg(all(test, unix))]

@@ -1,5 +1,6 @@
 // Project lifecycle: recent projects, per-project settings, opening and closing projects.
 import { resetChat } from "./chat";
+import { resetVerify } from "./verify";
 import { overleaf } from "./overleaf";
 import { flushReviewDrafts, loadReviewDrafts, moveReviewDrafts, resetReviewDrafts } from "./drafts";
 import { refreshIncognito } from "./incognito";
@@ -294,6 +295,8 @@ function resetProjectState() {
     grammar: null,
   });
   state.ui.grammarOpen = false;
+  state.ui.verifyOpen = false;
+  resetVerify();
   state.ui.showLogs = false;
   state.ui.showReview = false;
   state.ui.researchOpen = false;
