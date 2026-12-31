@@ -1,10 +1,10 @@
-// The research conversation (src-tauri/src/ai/chat.rs). Only `send` passes anything to Claude, and
-// only what a preview showed or the author typed. Kept in memory; closing the panel loses nothing.
+// The research conversation (src-tauri/src/ai/chat.rs). Only `send` passes anything to the chosen
+// tool, and only what a preview showed or the author typed. Kept in memory; closing the panel loses nothing.
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { reactive } from "vue";
-import type { Model } from "./ai";
 import { visibility } from "./exporting";
 import { errorMessage } from "./ipc";
+import type { Choice } from "./providers";
 
 export type Target =
   | { kind: "source"; path: string; line: number }
@@ -28,7 +28,7 @@ export interface Attached { label: string; value: Attachment }
 
 export interface Preview {
   id: string;
-  model: Model;
+  choice: Choice;
   instructions: string;
   input: string;
   sections: { id: string; title: string }[];
@@ -155,7 +155,7 @@ export async function visibleSections() {
 }
 
 /** Builds the message. A follow-up that is only the typed question is sent at once. */
-export async function prepare(model: Model, save: () => Promise<unknown>) {
+export async function prepare(choice: Choice, save: () => Promise<unknown>) {
   const question = chat.question.trim();
   if (!question || chat.preparing || chat.running) return;
   discardPreview();
@@ -171,12 +171,12 @@ export async function prepare(model: Model, save: () => Promise<unknown>) {
       sections: [...chat.sections],
       attachments: chat.attachments.map(a => a.value),
       folders: [...chat.folders],
-      model,
+      choice: { ...choice },
     });
     if (built !== revision || current !== conversation || question !== chat.question.trim()) return;
     chat.preview = preview;
     // Only a click or ⌘Enter gets here, and there is nothing to show but what was typed.
-    if (preview.plain && !chat.ended && chat.turns.length && preview.input === question) void send();
+    if (preview.plain && !chat.ended && chat.turns.length && preview.input === question) void send(choice);
   } catch (error) {
     if (current === conversation) chat.error = errorMessage(error);
   } finally {
@@ -184,7 +184,8 @@ export async function prepare(model: Model, save: () => Promise<unknown>) {
   }
 }
 
-export async function send() {
+/** `choice` is the one selected now: a preview made for another is refused. */
+export async function send(choice: Choice) {
   const preview = chat.preview;
   if (!preview || chat.running) return;
   const current = conversation;
@@ -219,7 +220,7 @@ export async function send() {
     if (turn.done) chat.running = false;
   };
   try {
-    await invoke("chat_send", { id: preview.id, onEvent: events });
+    await invoke("chat_send", { id: preview.id, choice: { ...choice }, onEvent: events });
   } catch (error) {
     // Refused before anything was sent: give the question back.
     if (current !== conversation) return;

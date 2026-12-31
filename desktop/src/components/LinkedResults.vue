@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Links between numbers or figures and results files. Underleaf reads the values itself and none
-// is sent to Claude.
+// is sent to the AI.
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { research, type Folder } from "../lib/chat";
 import { errorMessage } from "../lib/ipc";

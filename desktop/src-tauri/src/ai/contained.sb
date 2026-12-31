@@ -1,0 +1,30 @@
+;; What a contained command-line tool may do. Paths are passed with -D, canonical, and are never
+;; written into this text. Do not widen it to make something work.
+(version 1)
+(deny default)
+(import "system.sb")
+(allow process-fork)
+(allow sysctl-read)
+(allow signal (target self))
+(allow process-exec* (literal (param "BIN")))
+(allow file-read-metadata)
+(allow file-read* (literal (param "BIN")) (subpath (param "SCRATCH")) (subpath "/private/etc/ssl")
+  (literal "/private/etc/hosts") (literal "/private/etc/resolv.conf") (literal "/private/var/run/resolv.conf"))
+(allow file-write* (subpath (param "SCRATCH")))
+(allow mach-lookup (global-name "com.apple.SystemConfiguration.configd") (global-name "com.apple.SystemConfiguration.DNSConfiguration")
+  (global-name "com.apple.trustd") (global-name "com.apple.trustd.agent"))
+(allow network-outbound (literal "/private/var/run/mDNSResponder") (remote tcp "*:443"))
+
+; Codex adds only its sign-in file.
+(when (param "AUTH")
+  (allow file-read* (literal (param "AUTH"))))
+
+; Antigravity adds only what reading its sign-in with `security` and talking to itself need.
+(when (param "KEYCHAINS")
+  (allow process-exec* file-read* (literal "/usr/bin/security"))
+  (allow mach-lookup (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd.xpc")
+    (global-name "com.apple.system.opendirectoryd.libinfo"))
+  (allow file-read* (subpath (param "KEYCHAINS")) (subpath "/Library/Keychains")
+    (literal "/Library/Preferences/com.apple.security.plist") (literal (param "SECPREF")))
+  (allow network-bind network-inbound (local tcp "localhost:*"))
+  (allow network-outbound (remote tcp "localhost:*")))

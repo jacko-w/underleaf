@@ -1,6 +1,17 @@
 use super::*;
 
 use std::io::Write;
+use std::process::Stdio;
+
+use crate::ai::providers::Provider;
+
+pub(in crate::ai) fn claude(model: &str) -> Choice {
+    Choice {
+        provider: Provider::Claude,
+        model: model.into(),
+        effort: None,
+    }
+}
 
 pub(in crate::ai) const SECRET: &str = "Synthetic manuscript sentence about @/etc/hosts.";
 
@@ -21,14 +32,9 @@ impl Fake {
         let root = std::env::temp_dir().join(format!("underleaf-claude-{}", uuid().unwrap()));
         std::fs::create_dir_all(root.join("home")).unwrap();
         let program = Self::program(&root, "claude", mode, "2.1.358");
-        Self {
-            setup: Setup {
-                candidates: vec![program],
-                home: root.join("home"),
-                turn_timeout: Duration::from_secs(20),
-            },
-            root,
-        }
+        let mut setup = Setup::fake(&root);
+        setup.claude = vec![program];
+        Self { setup, root }
     }
 
     fn program(root: &Path, name: &str, mode: &str, version: &str) -> PathBuf {
@@ -36,22 +42,7 @@ impl Fake {
             .replace("@MODE@", mode)
             .replace("@RECORD@", root.to_str().unwrap())
             .replace("@VERSION@", version);
-        let path = root.join(name);
-        // Written by another process: a file this one holds open for writing may not be run.
-        let mut writer = std::process::Command::new("/bin/sh")
-            .args(["-c", "cat > \"$0\" && chmod 755 \"$0\""])
-            .arg(&path)
-            .stdin(Stdio::piped())
-            .spawn()
-            .unwrap();
-        writer
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(script.as_bytes())
-            .unwrap();
-        assert!(writer.wait().unwrap().success());
-        path
+        script_at(&root.join(name), &script)
     }
 
     pub(in crate::ai) fn read(&self, name: &str) -> String {
@@ -83,13 +74,32 @@ impl Fake {
         let (_keep, cancel) = watch::channel(false);
         ask(
             &self.setup,
-            Model::Haiku,
+            &claude("haiku"),
             "Fixed instructions.",
             SECRET,
             cancel,
         )
         .await
     }
+}
+
+/// Writes a script that can be run.
+pub(in crate::ai) fn script_at(path: &Path, script: &str) -> PathBuf {
+    // Written by another process: a file this one holds open for writing may not be run.
+    let mut writer = std::process::Command::new("/bin/sh")
+        .args(["-c", "cat > \"$0\" && chmod 755 \"$0\""])
+        .arg(path)
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    writer
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(script.as_bytes())
+        .unwrap();
+    assert!(writer.wait().unwrap().success());
+    path.to_owned()
 }
 
 /// Orphans are reaped by the system, which takes a moment.
@@ -223,12 +233,12 @@ async fn runs_locked_down_with_the_text_only_on_stdin() {
 async fn skips_versions_without_the_locking_options() {
     let mut fake = Fake::new("ok");
     let old = Fake::program(&fake.root, "old", "ok", "2.1.357");
-    let new = fake.setup.candidates[0].clone();
-    fake.setup.candidates = vec![fake.root.join("missing"), old.clone(), new.clone()];
+    let new = fake.setup.claude[0].clone();
+    fake.setup.claude = vec![fake.root.join("missing"), old.clone(), new.clone()];
     let (found, version) = find(&fake.setup).await.unwrap();
     assert_eq!((found, version.as_str()), (new, "2.1.358"));
 
-    fake.setup.candidates = vec![old];
+    fake.setup.claude = vec![old];
     assert_eq!(fake.ask().await.unwrap_err(), Error::Unavailable);
     assert_eq!(fake.read("starts"), "");
     let status = status(&fake.setup).await;
@@ -285,7 +295,10 @@ async fn stops_on_anything_unexpected_during_a_turn() {
             started.elapsed() < Duration::from_secs(15),
             "{mode}: killed"
         );
-        assert!(!error.to_string().contains("manuscript"), "{mode}");
+        assert!(
+            !error.message(Provider::Claude).contains("manuscript"),
+            "{mode}"
+        );
         assert_eq!(fake.read("starts"), "start\n", "{mode}: no retry");
     }
 }
@@ -296,7 +309,9 @@ async fn cancel_and_timeout_kill_grandchildren() {
     let (cancel, cancelled) = watch::channel(false);
     let setup = fake.setup.clone();
     let task =
-        tokio::spawn(async move { ask(&setup, Model::Sonnet, "Fixed.", SECRET, cancelled).await });
+        tokio::spawn(
+            async move { ask(&setup, &claude("sonnet"), "Fixed.", SECRET, cancelled).await },
+        );
     let grandchild = appears(&fake, "grandchild").await;
     cancel.send(true).unwrap();
     assert_eq!(task.await.unwrap().unwrap_err(), Error::Stopped);
@@ -317,25 +332,52 @@ async fn status_reports_the_plan_and_sends_no_prompt() {
     assert_eq!(report.five_hour.unwrap().used, 12.0);
     assert_eq!(report.seven_day.unwrap().used, 34.0);
     assert!(fake.received().iter().all(|m| m["type"] != "user"));
-    assert!(!serde_json::to_string(&status(&fake.setup).await)
+    let infos = crate::ai::providers::infos(&fake.setup).await;
+    assert!(!serde_json::to_string(&infos)
         .unwrap()
         .contains("example.invalid"));
 }
 
 #[test]
-fn reads_versions_and_reset_times() {
+fn reads_versions() {
     assert_eq!(version_number("2.1.358 (Claude Code)\n"), Some((2, 1, 358)));
     assert_eq!(version_number("2.1.358"), None);
     assert_eq!(version_number("2.1.358 (Other)"), None);
     assert!(version_number("10.0.0 (Claude Code)").unwrap() > MINIMUM);
-    assert_eq!(timestamp("1970-01-01T00:00:00Z"), Some(0));
-    assert_eq!(timestamp("2026-03-01T01:00:00+01:00"), Some(1_772_323_200));
-    assert_eq!(
-        timestamp("2024-02-29T23:00:00.123-01:00"),
-        Some(1_709_251_200)
-    );
-    assert_eq!(timestamp("soon"), None);
-    assert!(Error::Quota(Some(0))
-        .to_string()
-        .starts_with("Claude limit reached. Resets at "));
+}
+
+#[tokio::test]
+async fn offers_the_reported_models_and_efforts_and_nothing_else() {
+    let fake = Fake::new("ok");
+    let report = status(&fake.setup).await;
+    let ids: Vec<&str> = report.models.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, ["sonnet", "opus", "haiku"], "no `default`");
+    assert_eq!(report.models[0].efforts.len(), 5);
+    assert!(report.models[2].efforts.is_empty());
+
+    let mut choice = claude("opus");
+    choice.effort = Some(Effort::High);
+    let (_keep, cancel) = watch::channel(false);
+    ask(&fake.setup, &choice, "Fixed.", SECRET, cancel)
+        .await
+        .unwrap();
+    assert_eq!(fake.argument("--model"), "opus");
+    assert_eq!(fake.argument("--effort"), "high");
+
+    for (model, effort) in [
+        ("fable", None),
+        ("default", None),
+        ("haiku", Some(Effort::Low)),
+        ("--dangerously-skip-permissions", None),
+    ] {
+        let fake = Fake::new("ok");
+        let choice = Choice {
+            effort,
+            ..claude(model)
+        };
+        let (_keep, cancel) = watch::channel(false);
+        let refused = ask(&fake.setup, &choice, "Fixed.", SECRET, cancel).await;
+        assert_eq!(refused.unwrap_err(), Error::Choice, "{model}");
+        assert!(!fake.read("stdin").contains("manuscript"), "{model}");
+    }
 }

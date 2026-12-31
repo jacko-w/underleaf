@@ -1,26 +1,32 @@
 <script setup lang="ts">
-// A read-only research conversation with Claude. Nothing is sent without a click, and nothing here
+// A read-only research conversation with the chosen AI tool. Nothing is sent without a click, and nothing here
 // writes to the manuscript.
 import { computed, nextTick, onMounted, ref, watch } from "vue";
-import { ai, MODELS, type AiStatus } from "../lib/ai";
 import {
   attach, chat, checks, detach, discardPreview, newConversation, prepare, research, send, stop, visibleSections,
   type Excerpt, type Folder, type Target,
 } from "../lib/chat";
 import { errorMessage } from "../lib/ipc";
+import { choiceLabel, choiceProblem, PROVIDERS, providers, type Choice } from "../lib/providers";
 import { settings } from "../lib/settings";
 import { flushSave, gotoLocation, state } from "../lib/store";
 import { verify } from "../lib/verify";
 import AttachmentPicker from "./AttachmentPicker.vue";
 import Btn from "./Btn.vue";
+import ConfirmModal from "./ConfirmModal.vue";
 import Icon from "./Icon.vue";
+import ProviderPicker from "./ProviderPicker.vue";
 import SectionPicker from "./SectionPicker.vue";
 import VerifyRun from "./VerifyRun.vue";
 
 defineProps<{ compact?: boolean }>();
 defineEmits<{ close: [] }>();
 
-const status = ref<AiStatus>();
+const choice = computed(() => settings.aiChoice.research);
+const provider = computed(() => PROVIDERS[choice.value.provider]);
+const problem = computed(() => providers.list ? choiceProblem(providers.list, choice.value, "research") : "");
+/** A choice that would end the conversation, waiting to be confirmed. */
+const next = ref<Choice>();
 const scopeOpen = ref(false);
 const foldersOpen = ref(false);
 const folders = ref<Folder[]>([]);
@@ -31,7 +37,7 @@ const attached = computed(() => chat.attachments.map(a => a.value));
 const shown = ref<{ key: string; excerpt: Excerpt }>();
 const scroller = ref<HTMLElement>();
 
-const model = computed(() => chat.model || MODELS[settings.aiModel]);
+const model = computed(() => (!chat.ended && chat.model) || choiceLabel(providers.list, choice.value));
 const goesStraight = computed(() => chat.turns.length > 0 && !chat.ended && !chat.attachments.length);
 const count = (n: number, one: string) => `${n} ${n === 1 ? one : one + "s"}`;
 const summary = computed(() => [
@@ -48,17 +54,24 @@ async function attempt(work: () => Promise<void>) {
   }
 }
 
-async function check() {
-  await attempt(async () => { status.value = await ai.status(); });
-}
-
 async function save() {
   await flushSave();
   if (state.saveState === "error" || state.conflict) throw new Error("Save your changes first.");
 }
 
 function submit() {
-  if (status.value && !status.value.problem) void prepare(settings.aiModel, save);
+  if (providers.list && !problem.value) void prepare(choice.value, save);
+}
+
+function choose(picked: Choice) {
+  if (chat.turns.length && !chat.ended) next.value = picked;
+  else settings.aiChoice.research = picked;
+}
+
+function confirmChoice() {
+  if (next.value) settings.aiChoice.research = next.value;
+  next.value = undefined;
+  reset();
 }
 
 function keys(event: KeyboardEvent) {
@@ -67,7 +80,7 @@ function keys(event: KeyboardEvent) {
   event.preventDefault();
   event.stopPropagation();
   if (event.repeat) return;
-  if (chat.preview) void send();
+  if (chat.preview) void send(choice.value);
   else submit();
 }
 
@@ -138,7 +151,7 @@ function reset() {
 }
 
 function openSettings() {
-  state.ui.settingsTab = "claude";
+  state.ui.settingsTab = "ai";
   state.ui.settingsOpen = true;
 }
 
@@ -150,12 +163,9 @@ watch(() => [chat.turns, chat.preview], async () => {
   await nextTick();
   if (follow || chat.preview) box.scrollTop = box.scrollHeight;
 }, { deep: true });
-watch(() => settings.aiModel, discardPreview);
-// Settings may have been used to fix the problem.
-watch(() => state.ui.settingsOpen, isOpen => { if (!isOpen && status.value?.problem) void check(); });
+watch(choice, discardPreview);
 
 onMounted(() => {
-  void check();
   void attempt(async () => { folders.value = await research.folders(); });
   void attempt(async () => { chat.sections = await visibleSections(); });
 });
@@ -181,7 +191,7 @@ onMounted(() => {
         {{ summary }}
       </button>
       <div v-if="scopeOpen" class="mt-2 flex flex-col gap-2">
-        <p class="text-surface-muted">Claude may read only the sections and folders chosen here.</p>
+        <p class="text-surface-muted">{{ provider.name }} may read only the sections and folders chosen here.</p>
         <SectionPicker use="ai" class="max-h-52 shrink-0" @change="chooseSections" />
 
         <AttachmentPicker ref="picker" :folders="folders" @attach="attach" @folder="useFolder">
@@ -219,7 +229,7 @@ onMounted(() => {
             <template v-if="row.segments">
               <template v-for="(part, s) in row.segments" :key="s">
                 <button v-if="part.cite" class="cite" :disabled="!part.cite.target"
-                  :title="part.cite.verified ? 'Open' : 'Claude did not read this'"
+                  :title="part.cite.verified ? 'Open' : `${provider.name} did not read this`"
                   @click="open(part.cite.target, `${t}:${r}:${s}`)">{{ part.text }}<span v-if="!part.cite.verified" class="text-danger"> (not verified)</span></button>
                 <span v-else>{{ part.text }}</span>
               </template>
@@ -234,7 +244,7 @@ onMounted(() => {
           <pre v-if="shown?.key.startsWith(`${t}:${r}:`)" tabindex="0" aria-label="Excerpt" class="preview mt-1 max-h-52">{{
             `${shown.excerpt.path}:${shown.excerpt.from}-${shown.excerpt.to}\n${shown.excerpt.lines.join("\n")}` }}</pre>
         </template>
-        <p v-if="!turn.done" role="status" class="mt-2 text-surface-muted">Claude is answering…</p>
+        <p v-if="!turn.done" role="status" class="mt-2 text-surface-muted">{{ provider.name }} is answering…</p>
         <p v-if="turn.failed" role="alert" class="mt-2 text-danger">{{ turn.failed }}</p>
         <p v-if="turn.tokens" class="mt-2 text-[11px] text-surface-muted">
           {{ turn.tokens.input.toLocaleString() }} input and {{ turn.tokens.output.toLocaleString() }} output tokens
@@ -259,7 +269,7 @@ onMounted(() => {
         <h3 class="font-semibold">Text to send</h3>
         <pre tabindex="0" aria-label="Text to send" class="preview max-h-44">{{ chat.preview.input }}</pre>
         <p class="font-semibold">
-          Claude may also read: {{ count(chat.preview.sections.length, "section") }}, {{ count(chat.preview.folders.length, "folder") }}
+          {{ provider.name }} may also read: {{ count(chat.preview.sections.length, "section") }}, {{ count(chat.preview.folders.length, "folder") }}
         </p>
         <details v-if="chat.preview.sections.length">
           <summary class="cursor-pointer">Sections</summary>
@@ -270,19 +280,21 @@ onMounted(() => {
           <ul class="max-h-40 overflow-y-auto pl-4 font-mono text-[11px]"><li v-for="file in folder.files" :key="file">{{ file }}</li></ul>
         </details>
         <p v-if="chat.preview.withheld" class="text-surface-muted">Some selected sections changed or are only partly included.</p>
-        <p class="text-surface-muted">About {{ chat.preview.estimatedTokens.toLocaleString() }} tokens, before anything Claude reads · {{ MODELS[chat.preview.model] }}</p>
+        <p class="text-surface-muted">About {{ chat.preview.estimatedTokens.toLocaleString() }} tokens, before anything {{ provider.name }} reads · {{ choiceLabel(providers.list, chat.preview.choice) }}</p>
         <div class="flex gap-2">
-          <Btn variant="primary" @click="send()">Send to Claude</Btn>
+          <Btn variant="primary" @click="send(choice)">Send to {{ provider.name }}</Btn>
           <Btn @click="discardPreview">Cancel</Btn>
         </div>
-        <p class="text-[12px] text-surface-muted">Claude Code also adds the date, your account email and a temporary folder name.</p>
+        <p class="text-[12px] text-surface-muted">{{ provider.adds }}</p>
       </div>
     </div>
 
     <footer class="flex shrink-0 flex-col gap-2 border-t border-divider p-3">
       <p v-if="chat.error" role="alert" class="text-danger">{{ chat.error }}</p>
-      <template v-if="status?.problem">
-        <p role="alert" class="text-danger">{{ status.problem }}</p>
+      <div><ProviderPicker :choice="choice" place="research" :disabled="chat.running" @choose="choose" /></div>
+      <p v-if="providers.error" role="alert" class="text-danger">{{ providers.error }}</p>
+      <template v-if="problem">
+        <p role="alert" class="text-danger">{{ problem }}</p>
         <div><Btn @click="openSettings">Open Settings</Btn></div>
       </template>
       <template v-else>
@@ -299,13 +311,16 @@ onMounted(() => {
           class="field resize-y" @input="discardPreview" @keydown="keys" />
         <div class="flex items-center gap-2">
           <Btn v-if="chat.running" @click="stop">Stop</Btn>
-          <Btn v-else variant="primary" :disabled="!status || !chat.question.trim() || chat.preparing || !!chat.preview" @click="submit">
+          <Btn v-else variant="primary" :disabled="!providers.list || !chat.question.trim() || chat.preparing || !!chat.preview" @click="submit">
             {{ goesStraight ? "Send" : "Preview" }}
           </Btn>
           <span class="text-[11px] text-surface-muted">Read only. Images are not sent.</span>
         </div>
       </template>
     </footer>
+    <ConfirmModal v-if="next" title="Start a new conversation?" confirm-label="Start new conversation"
+      message="Changing the provider, model or effort ends this conversation."
+      @close="next = undefined" @confirm="confirmChoice" />
   </aside>
 </template>
 

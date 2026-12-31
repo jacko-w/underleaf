@@ -10,8 +10,8 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use texcraft_core::project::Project;
 
-use super::agent::Error;
 use super::chat::{Event, Sink};
+use super::process::Error;
 use super::scope::{self, Guard, Refused};
 use crate::visibility::{Use, Visible};
 
@@ -82,7 +82,7 @@ pub(crate) struct Output {
     pub(crate) is_error: bool,
 }
 
-fn definitions() -> Value {
+pub(crate) fn definitions() -> Value {
     let string = |description: &str| json!({ "type": "string", "description": description });
     let line =
         |description: &str| json!({ "type": "integer", "minimum": 1, "description": description });

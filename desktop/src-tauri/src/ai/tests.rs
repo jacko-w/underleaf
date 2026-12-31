@@ -1,6 +1,7 @@
 use super::*;
 
-use super::agent::tests::{appears, gone, Fake, SECRET};
+use super::agent::tests::{appears, claude, gone, Fake, SECRET};
+use super::providers::Effort;
 
 fn prepared(desk: &Mutex<Desk>, root: &str) -> Preview {
     let epoch = lock(desk).epoch;
@@ -9,7 +10,7 @@ fn prepared(desk: &Mutex<Desk>, root: &str) -> Preview {
         epoch,
         root.into(),
         &Visible::of("main.tex", SECRET),
-        Model::Opus,
+        claude("opus"),
     )
     .unwrap()
 }
@@ -30,14 +31,16 @@ async fn sends_exactly_what_was_shown_and_only_once() {
     );
     assert_eq!(fake.read("starts"), "", "preparing runs nothing");
 
-    let answer = send(&desk, &fake.setup, root(), &preview.id).await.unwrap();
+    let answer = send(&desk, &fake.setup, root(), &preview.id, &preview.choice)
+        .await
+        .unwrap();
     assert_eq!((answer.suggestions.len(), answer.discarded), (0, 0));
     assert_eq!(fake.received()[3]["message"]["content"], preview.input);
     let argv = fake.argv();
     assert_eq!(argv.last().unwrap(), preview.instructions);
     assert!(argv.iter().any(|a| a == "opus"));
 
-    let again = send(&desk, &fake.setup, root(), &preview.id).await;
+    let again = send(&desk, &fake.setup, root(), &preview.id, &preview.choice).await;
     assert_eq!(again.unwrap_err(), STALE);
     assert_eq!(fake.read("starts"), "start\n");
 }
@@ -49,12 +52,12 @@ async fn refuses_after_a_change_of_selection_or_project() {
 
     let preview = prepared(&desk, "/paper");
     lock(&desk).clear();
-    let sent = send(&desk, &fake.setup, root(), &preview.id).await;
+    let sent = send(&desk, &fake.setup, root(), &preview.id, &preview.choice).await;
     assert_eq!(sent.unwrap_err(), STALE);
 
     let preview = prepared(&desk, "/paper");
     for other in [Some("/other".into()), None] {
-        let sent = send(&desk, &fake.setup, other, &preview.id).await;
+        let sent = send(&desk, &fake.setup, other, &preview.id, &preview.choice).await;
         assert_eq!(sent.unwrap_err(), STALE);
     }
 
@@ -66,11 +69,28 @@ async fn refuses_after_a_change_of_selection_or_project() {
         epoch,
         "/paper".into(),
         &Visible::of("main.tex", SECRET),
-        Model::Sonnet,
+        claude("sonnet"),
     );
     assert_eq!(late.unwrap_err(), STALE);
     assert!(lock(&desk).pending.is_none());
     assert_eq!(fake.read("starts"), "");
+}
+
+#[tokio::test]
+async fn a_changed_choice_discards_what_was_shown() {
+    let fake = Fake::new("ok");
+    let desk = Mutex::new(Desk::default());
+    let mut other = claude("opus");
+    other.effort = Some(Effort::Low);
+    for choice in [claude("sonnet"), other] {
+        let preview = prepared(&desk, "/paper");
+        let sent = send(&desk, &fake.setup, root(), &preview.id, &choice).await;
+        assert_eq!(sent.unwrap_err(), STALE);
+        assert!(lock(&desk).pending.is_none());
+        let again = send(&desk, &fake.setup, root(), &preview.id, &preview.choice).await;
+        assert_eq!(again.unwrap_err(), STALE);
+    }
+    assert_eq!(fake.read("starts"), "", "nothing ran");
 }
 
 #[tokio::test]
@@ -79,11 +99,14 @@ async fn one_request_runs_at_a_time_and_a_change_stops_it() {
     let desk = std::sync::Arc::new(Mutex::new(Desk::default()));
     let preview = prepared(&desk, "/paper");
     let (shared, setup) = (desk.clone(), fake.setup.clone());
-    let task = tokio::spawn(async move { send(&shared, &setup, root(), &preview.id).await });
+    let task =
+        tokio::spawn(
+            async move { send(&shared, &setup, root(), &preview.id, &preview.choice).await },
+        );
     let grandchild = appears(&fake, "grandchild").await;
 
     let second = prepared(&desk, "/paper");
-    let sent = send(&desk, &fake.setup, root(), &second.id).await;
+    let sent = send(&desk, &fake.setup, root(), &second.id, &second.choice).await;
     assert_eq!(sent.unwrap_err(), "A request is already running.");
 
     lock(&desk).clear();
@@ -98,7 +121,7 @@ async fn errors_hold_no_manuscript_text() {
         let fake = Fake::new(mode);
         let desk = Mutex::new(Desk::default());
         let preview = prepared(&desk, "/paper");
-        let error = send(&desk, &fake.setup, root(), &preview.id)
+        let error = send(&desk, &fake.setup, root(), &preview.id, &preview.choice)
             .await
             .unwrap_err();
         assert!(!error.contains("manuscript"), "{error}");
@@ -112,7 +135,7 @@ async fn errors_hold_no_manuscript_text() {
     .unwrap();
     let desk = Mutex::new(Desk::default());
     let preview = prepared(&desk, "/paper");
-    let error = send(&desk, &fake.setup, root(), &preview.id)
+    let error = send(&desk, &fake.setup, root(), &preview.id, &preview.choice)
         .await
         .unwrap_err();
     assert_eq!(error, "The reply could not be read.");

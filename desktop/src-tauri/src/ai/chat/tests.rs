@@ -1,6 +1,7 @@
 use super::*;
 
-use super::super::agent::tests::{appears, gone, Fake};
+use super::super::agent::tests::{appears, claude, gone, Fake};
+use crate::ai::providers::Effort;
 use crate::visibility::select_titles;
 use serde_json::Value;
 
@@ -110,7 +111,7 @@ impl Paper {
             &sections,
             attachments,
             &folders,
-            Model::Haiku,
+            claude("haiku"),
         )
         .await
     }
@@ -120,9 +121,31 @@ impl Paper {
         Arc::new(move |event| events.lock().unwrap().push(event))
     }
 
+    async fn prepare_as(&self, question: &str, choice: Choice) -> CmdResult<Preview> {
+        let context = self.context();
+        prepare(
+            self.desk,
+            context,
+            question,
+            &[],
+            &[],
+            &["f1".into()],
+            choice,
+        )
+        .await
+    }
+
     async fn send_with(&self, setup: &Setup, preview: &Preview) -> CmdResult<()> {
         let root = Some(self.project.root().to_path_buf());
-        send(self.desk, setup, root, &preview.id, self.sink()).await
+        send(
+            self.desk,
+            setup,
+            root,
+            &preview.id,
+            &preview.choice,
+            self.sink(),
+        )
+        .await
     }
 
     async fn ask(&self, question: &str) -> Preview {
@@ -136,7 +159,9 @@ impl Paper {
         let preview = self.prepare(question, &[]).await.unwrap();
         let (desk, setup, sink) = (self.desk, self.fake.setup.clone(), self.sink());
         let root = Some(self.project.root().to_path_buf());
-        tokio::spawn(async move { send(desk, &setup, root, &preview.id, sink).await })
+        tokio::spawn(
+            async move { send(desk, &setup, root, &preview.id, &preview.choice, sink).await },
+        )
     }
 
     fn calls(&self, calls: &[Value]) {
@@ -377,7 +402,10 @@ async fn a_follow_up_is_sent_only_if_a_new_process_allows_it() {
 
     paper.touch("extra-on");
     paper.ask("And now?").await;
-    assert_eq!(paper.failure(), (Error::ExtraUsage.to_string(), true));
+    assert_eq!(
+        paper.failure(),
+        (Error::ExtraUsage.message(Provider::Claude), true)
+    );
     assert_eq!(paper.sent().len(), 2, "nothing more was written");
     assert!(!paper.open());
     assert!(gone(&conversation).await);
@@ -547,7 +575,10 @@ async fn less_to_read_kills_the_process_and_forgets_the_conversation() {
     task.await.unwrap().unwrap();
     assert!(gone(&grandchild).await);
     assert!(!paper.open());
-    assert_eq!(paper.failure(), (Error::Narrowed.to_string(), true));
+    assert_eq!(
+        paper.failure(),
+        (Error::Narrowed.message(Provider::Claude), true)
+    );
 
     let fresh = Fake::new("ok");
     let preview = paper.prepare("Another question", &[]).await.unwrap();
@@ -563,7 +594,10 @@ async fn less_to_read_kills_the_process_and_forgets_the_conversation() {
     paper.desk.folder_removed(&paper.root.join("analysis"));
     assert!(!paper.open());
     assert!(gone(&fresh.read("pid")).await);
-    assert_eq!(paper.failure(), (Error::Narrowed.to_string(), true));
+    assert_eq!(
+        paper.failure(),
+        (Error::Narrowed.message(Provider::Claude), true)
+    );
 }
 
 #[tokio::test]
@@ -577,7 +611,10 @@ async fn every_call_checks_the_selection_again() {
     paper.select(&["Notes"]).await;
     paper.touch("go");
     task.await.unwrap().unwrap();
-    assert_eq!(paper.failure(), (Error::Narrowed.to_string(), true));
+    assert_eq!(
+        paper.failure(),
+        (Error::Narrowed.message(Provider::Claude), true)
+    );
     assert!(paper.results().is_empty());
     assert!(!paper.fake.read("answers").contains("seasonal"));
     assert!(!paper.open());
@@ -598,7 +635,11 @@ async fn anything_but_the_four_tools_from_underleaf_stops_it() {
     ] {
         let paper = paper(mode).await;
         paper.ask(QUESTION).await;
-        assert_eq!(paper.failure(), (Error::Tools.to_string(), true), "{mode}");
+        assert_eq!(
+            paper.failure(),
+            (Error::Tools.message(Provider::Claude), true),
+            "{mode}"
+        );
         assert_eq!(paper.sent().is_empty(), before_sending, "{mode}");
         assert!(!paper.open(), "{mode}");
         assert!(gone(&paper.fake.read("pid")).await, "{mode}");
@@ -610,7 +651,10 @@ async fn anything_but_the_four_tools_from_underleaf_stops_it() {
         serde_json::json!({ "path": "main.tex" }),
     )]);
     paper.ask(QUESTION).await;
-    assert_eq!(paper.failure(), (Error::Tools.to_string(), true));
+    assert_eq!(
+        paper.failure(),
+        (Error::Tools.message(Provider::Claude), true)
+    );
     assert!(!paper.open());
 }
 
@@ -632,7 +676,10 @@ async fn results_calls_and_questions_are_limited() {
     assert!(results[20..]
         .iter()
         .all(|r| r == "Limit reached; answer with what you have."));
-    assert_eq!(paper.failure(), (Error::Limit.to_string(), true));
+    assert_eq!(
+        paper.failure(),
+        (Error::Limit.message(Provider::Claude), true)
+    );
     assert!(!paper.open());
 
     // The characters of one question's results are limited as well.
@@ -691,7 +738,10 @@ async fn stop_interrupts_and_kills_only_if_ignored() {
     paper.desk.stop();
     let grandchild = appears(&paper.fake, "grandchild").await;
     task.await.unwrap().unwrap();
-    assert_eq!(paper.failure(), (Error::Failed.to_string(), true));
+    assert_eq!(
+        paper.failure(),
+        (Error::Failed.message(Provider::Claude), true)
+    );
     assert!(!paper.open());
     assert!(gone(&grandchild).await);
 }
@@ -716,4 +766,95 @@ async fn no_process_outlives_the_project_a_new_conversation_or_idleness() {
     assert!(gone(&pid).await);
     assert!(!idle.open());
     assert_eq!(idle.failure(), (IDLE_END.into(), true));
+}
+
+#[tokio::test]
+async fn codex_holds_a_conversation_with_the_same_tools_and_checks() {
+    let mut paper = paper("ok").await;
+    crate::ai::codex::tests::install(&mut paper.fake, "ok");
+    std::fs::write(
+        paper.fake.root.join("calls"),
+        "\"tool\":\"read_file\",\"arguments\":{\"folder\":\"f1\",\"path\":\"src/bias.py\",\"from\":1,\"to\":2}\n",
+    )
+    .unwrap();
+    let choice = crate::ai::codex::tests::codex(Some(Effort::Medium));
+    let first = paper.prepare_as(QUESTION, choice.clone()).await.unwrap();
+    assert_eq!(first.choice, choice);
+    paper.send_with(&paper.fake.setup, &first).await.unwrap();
+    assert!(matches!(paper.last(), Event::Done { .. }));
+    let answers = paper.fake.read("answers");
+    assert!(answers.contains("\"success\":true") && answers.contains("import numpy"));
+    let started = paper.fake.read("stdin-contained");
+    let thread = started
+        .lines()
+        .find(|l| l.contains("thread/start"))
+        .unwrap();
+    let thread: Value = serde_json::from_str(thread).unwrap();
+    let names: Vec<_> = thread["params"]["dynamicTools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| (t["type"].as_str().unwrap(), t["name"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        names,
+        crate::ai::tools::NAMES.map(|name| ("function", name))
+    );
+
+    // Another model needs a new conversation.
+    let other = Choice {
+        effort: None,
+        ..choice.clone()
+    };
+    let refused = paper.prepare_as("And?", other).await.unwrap_err();
+    assert_eq!(refused, CHOICE_CHANGED);
+
+    std::fs::remove_file(paper.fake.root.join("calls")).unwrap();
+    let next = paper.prepare_as("And?", choice.clone()).await.unwrap();
+    paper.send_with(&paper.fake.setup, &next).await.unwrap();
+    assert!(matches!(paper.last(), Event::Done { .. }));
+    let turns = paper.fake.read("turns");
+    let turns: Vec<&str> = turns.lines().collect();
+    assert_eq!(turns, [turns[0]; 2], "the same process");
+    let asked = paper.fake.read("stdin-contained");
+    assert_eq!(asked.matches("account/rateLimits/read").count(), 2);
+
+    // The limits are read again before anything more is written.
+    paper.touch("quota");
+    let last = paper.prepare_as("Once more?", choice).await.unwrap();
+    paper.send_with(&paper.fake.setup, &last).await.unwrap();
+    let (message, ended) = paper.failure();
+    assert!(
+        message.starts_with("Codex limit reached.") && ended,
+        "{message}"
+    );
+    assert!(!paper.fake.read("stdin-contained").contains("Once more?"));
+    assert!(gone(turns[0]).await);
+}
+
+#[tokio::test]
+async fn antigravity_has_no_conversation_and_a_changed_choice_sends_nothing() {
+    let paper = paper("ok").await;
+    let choice = Choice {
+        provider: Provider::Antigravity,
+        ..claude("gemini-test")
+    };
+    let refused = paper.prepare_as(QUESTION, choice).await.unwrap_err();
+    assert_eq!(refused, "Antigravity can do Grammar and Verify only.");
+
+    let preview = paper.prepare(QUESTION, &[]).await.unwrap();
+    let root = Some(paper.project.root().to_path_buf());
+    let other = claude("opus");
+    let sent = send(
+        paper.desk,
+        &paper.fake.setup,
+        root,
+        &preview.id,
+        &other,
+        paper.sink(),
+    )
+    .await;
+    assert_eq!(sent.unwrap_err(), STALE);
+    assert!(paper.desk.lock().pending.is_none());
+    assert_eq!(paper.fake.read("starts"), "");
 }

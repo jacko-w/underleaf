@@ -138,7 +138,7 @@ export const state = reactive({
     showRawLog: false,
     layout: "split" as Layout,
     settingsOpen: false,
-    settingsTab: "index" as "index" | "editor" | "compiler" | "appearance" | "shortcuts" | "agent" | "claude",
+    settingsTab: "index" as "index" | "editor" | "compiler" | "appearance" | "shortcuts" | "agent" | "ai",
     writingTool: null as WritingTool | null,
     exportOpen: false,
     wordCountOpen: false,

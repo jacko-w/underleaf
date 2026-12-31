@@ -4,8 +4,7 @@ use std::sync::Mutex;
 
 use serde_json::json;
 
-use crate::ai::agent::tests::Fake;
-use crate::ai::agent::Model;
+use crate::ai::agent::tests::{claude, Fake};
 use crate::ai::results::tests::{cell, link, Paper};
 use crate::ai::scope::Guard;
 use crate::ai::{keep, lock, send, Desk, Kind};
@@ -106,7 +105,7 @@ async fn one_locked_down_turn_then_applies_what_was_ticked() {
     let root = paper.sources.project.root().to_path_buf();
     let epoch = lock(&desk).epoch;
     let kind = Kind::Verify(Box::new(check));
-    let preview = keep(&desk, epoch, root.clone(), kind, Model::Haiku, request).unwrap();
+    let preview = keep(&desk, epoch, root.clone(), kind, claude("haiku"), request).unwrap();
 
     assert!(preview.input.contains("reached 3.2~K"));
     assert!(preview.input.contains("[REDACTED]"));
@@ -115,7 +114,7 @@ async fn one_locked_down_turn_then_applies_what_was_ticked() {
         assert!(!preview.input.contains(hidden), "{hidden}");
     }
 
-    let answer = send(&desk, &fake.setup, Some(root), &preview.id)
+    let answer = send(&desk, &fake.setup, Some(root), &preview.id, &preview.choice)
         .await
         .unwrap();
     assert_eq!(fake.received()[3]["message"]["content"], preview.input);

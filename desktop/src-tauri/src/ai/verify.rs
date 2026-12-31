@@ -1016,9 +1016,7 @@ impl Checked {
             if visible.source(&approved.path).map(fingerprint).as_ref()
                 != Some(&approved.source_hash)
             {
-                return Err(refused(
-                    "the text changed or is no longer visible to Claude.",
-                ));
+                return Err(refused("the text changed or is no longer visible to AI."));
             }
             let place = place(visible.passages(), &approved.quote, &approved.number)
                 .map_err(|why| refused(why.reason()))?;
