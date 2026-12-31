@@ -9,6 +9,8 @@
 
 mod ai;
 mod backups;
+#[cfg(target_os = "macos")]
+mod browser;
 mod export;
 mod glass;
 mod menu;
