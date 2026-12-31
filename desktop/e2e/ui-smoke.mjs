@@ -47,6 +47,10 @@ let renamedTo = null;
 // Answer of the native "Replace files?" dialog, and calls to import_files.
 let askAnswer = false;
 const imports = [];
+// Markdown export: the saved selection and the files written.
+const exportSelection = new Set();
+const exportWrites = [];
+const sampleSection = "\\section{Introduction}\nSample text to export.\n";
 // Files "deleted on disk" during the test.
 const deleted = new Set();
 const pdfRel = fs.existsSync(path.join(root, ".texcraft/build/main.pdf")) ? ".texcraft/build/main.pdf" : "build/main.pdf";
@@ -161,6 +165,30 @@ const handlers = {
     { engine: "lualatex", installed: false, path: null },
   ],
   synctex_available: () => true,
+  visibility_outline: () => ({
+    revision: "sample",
+    warnings: [],
+    sections: [
+      { id: "intro", level: 2, title: "Introduction", path: "main.tex", line: 10, front: false, blocked: false,
+        state: exportSelection.has("intro") ? "visible" : "hidden" },
+      { id: "results", level: 2, title: "Results", path: "main.tex", line: 21, front: false, blocked: false, state: "changed" },
+    ],
+  }),
+  set_visibility: ({ ids }) => {
+    exportSelection.clear();
+    ids.forEach((id) => exportSelection.add(id));
+  },
+  export_passages: () => ({
+    withheld: 0,
+    passages: exportSelection.has("intro")
+      ? [{ section: "intro", path: "main.tex", from: 0, to: sampleSection.length, line: 10, text: sampleSection }]
+      : [],
+  }),
+  export_aux: () => ({ aux: [], problems: [] }),
+  check_export: () => null,
+  write_export: (_, { headers }) => {
+    exportWrites.push(decodeURIComponent(headers.name));
+  },
   read_project_file: ({ path: p }) => {
     if (deleted.has(p)) throw new Error(`cannot access ${p}`);
     return written.get(p) ?? fs.readFileSync(path.join(root, p), "utf8");
@@ -236,7 +264,7 @@ page.on("pageerror", (e) => {
 });
 page.on("console", (m) => m.type() === "error" && console.log("[console.error]", m.text()));
 
-await page.exposeFunction("__bridge", (cmd, args) => {
+await page.exposeFunction("__bridge", (cmd, args, options) => {
   // plugin-dialog's ask() shows a message dialog and compares the pressed button's label.
   if (cmd === "plugin:dialog|message") {
     const [ok, cancel] = args?.buttons?.OkCancelCustom ?? ["Yes", "No"];
@@ -246,7 +274,7 @@ await page.exposeFunction("__bridge", (cmd, args) => {
   if (cmd.startsWith("plugin:")) return null;
   const h = handlers[cmd];
   if (!h) throw new Error(`unmocked command ${cmd}`);
-  return h(args ?? {});
+  return h(args ?? {}, options);
 });
 await page.addInitScript(() => {
   let next = 1;
@@ -264,7 +292,7 @@ await page.addInitScript(() => {
     },
     unregisterCallback: () => undefined,
     convertFileSrc: (p) => p,
-    invoke: async (cmd, args) => {
+    invoke: async (cmd, args, options) => {
       if (cmd === "plugin:event|listen") {
         listeners.push({ event: args.event, handler: args.handler });
         return next++;
@@ -298,7 +326,7 @@ await page.addInitScript(() => {
         return;
       }
       if (cmd === "open_project") window.openStarted = performance.now();
-      const r = await window.__bridge(cmd, args);
+      const r = await window.__bridge(cmd, args, options);
       return r && r.__bytes ? new Uint8Array(r.__bytes).buffer : r;
     },
   };
@@ -416,6 +444,21 @@ async function checkWritingTools() {
   if (await firstLine.innerText() !== before) throw new Error("Undo did not remove the table");
 }
 await checkWritingTools();
+
+// Export: tick a section, check the preview, write into a chosen folder.
+async function checkExport() {
+  await menu("file.export_markdown");
+  const dialog = page.getByRole("dialog", { name: "Export to Markdown" });
+  await dialog.getByText("Outline changed. Select again.").waitFor();
+  await dialog.getByRole("checkbox", { name: "Introduction" }).click();
+  await dialog.getByRole("button", { name: "Preview" }).click();
+  await dialog.getByLabel("Markdown preview").getByText("# Introduction").waitFor();
+  await dialog.getByRole("button", { name: "Choose folder…" }).click();
+  await dialog.waitFor({ state: "detached" });
+  if (exportWrites.join() !== "manuscript.md") throw new Error("unexpected export files: " + exportWrites);
+  console.log("ok  markdown export");
+}
+await checkExport();
 const initial = await source.boundingBox();
 const plus = page.getByTitle("Add shortcut");
 await plus.click();

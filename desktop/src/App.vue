@@ -10,6 +10,7 @@ const WritingTools = defineAsyncComponent(() => import("./components/WritingTool
 const SettingsModal = defineAsyncComponent(() => import("./components/SettingsModal.vue"));
 const ProjectSearch = defineAsyncComponent(() => import("./components/ProjectSearch.vue"));
 const WordCountModal = defineAsyncComponent(() => import("./components/WordCountModal.vue"));
+const ExportModal = defineAsyncComponent(() => import("./components/ExportModal.vue"));
 
 // Mirror workspace palette state on <html> to avoid expensive `:root:has(...)` invalidations in WebKit.
 watchEffect(() => {
@@ -27,6 +28,7 @@ watchEffect(() => {
   <WordCountModal v-if="state.ui.wordCountOpen && state.info && (!state.ui.layers || state.ui.layout === 'pdf')" />
   <WritingTools v-if="state.ui.writingTool && state.info" :tool="state.ui.writingTool" />
   <ProjectSearch v-if="state.ui.projectSearch && state.info" />
+  <ExportModal v-if="state.ui.exportOpen && state.info" />
   <ConflictModal />
   <Toasts />
 </template>

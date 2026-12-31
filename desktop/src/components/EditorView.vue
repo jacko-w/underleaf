@@ -210,6 +210,7 @@ onBeforeUnmount(() => {
           <MenuItem icon="edit" @select="renaming = true">Rename project</MenuItem>
           <MenuItem icon="folder_open" @select="revealProject()">Show in Finder</MenuItem>
           <MenuItem icon="history" @select="historyOpen = true">Version history</MenuItem>
+          <MenuItem icon="download" @select="state.ui.exportOpen = true">Export to Markdown…</MenuItem>
           <MenuItem v-if="state.info?.overleafName" icon="sync" @select="state.ui.syncOpen = true">Sync with Overleaf</MenuItem>
           <MenuItem v-if="state.info?.overleafName" icon="visibility_off" @select="state.ui.incognitoOpen = true">Edit incognito…</MenuItem>
           <div class="my-1 border-t border-surface-border" />

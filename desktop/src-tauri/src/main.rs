@@ -8,10 +8,12 @@
 //! picked up by the file watcher and pushed to the UI as events.
 
 mod backups;
+mod export;
 mod glass;
 mod menu;
 mod overleaf_bridge;
 mod projects;
+mod visibility;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -825,6 +827,12 @@ fn main() {
             reveal_in_file_manager,
             open_external,
             menu::update_menu_state,
+            visibility::visibility_outline,
+            visibility::set_visibility,
+            visibility::export_passages,
+            export::export_aux,
+            export::check_export,
+            export::write_export,
             projects::rename_project_folder,
             projects::move_project_folder,
             projects::trash_project_folder,

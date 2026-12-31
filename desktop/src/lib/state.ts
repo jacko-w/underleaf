@@ -136,6 +136,7 @@ export const state = reactive({
     settingsOpen: false,
     settingsTab: "index" as "index" | "editor" | "compiler" | "appearance" | "shortcuts" | "agent",
     writingTool: null as WritingTool | null,
+    exportOpen: false,
     wordCountOpen: false,
     projectSearch: false,
     pdfFind: false,
