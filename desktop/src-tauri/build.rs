@@ -2,8 +2,13 @@ fn main() {
     #[cfg(target_os = "macos")]
     {
         println!("cargo:rerun-if-changed=src/glass.m");
+        println!("cargo:rerun-if-changed=src/browser.m");
+        println!("cargo:rustc-link-lib=framework=CoreServices");
         let mut build = cc::Build::new();
-        build.file("src/glass.m").flag("-fobjc-arc");
+        build
+            .file("src/glass.m")
+            .file("src/browser.m")
+            .flag("-fobjc-arc");
         build.compile("underleaf_glass");
 
         // Rust links with -nodefaultlibs. Clang's @available check needs its runtime.

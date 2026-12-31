@@ -252,21 +252,12 @@ async fn run(args: &[&str], root: Option<&Path>, _: &Exchange) -> Result<Vec<u8>
     if let Some(root) = root {
         cmd.current_dir(root);
     }
-    // olcli does not auto-detect Helium on macOS.
+    // olcli prefers Chrome whenever it is installed.
     #[cfg(target_os = "macos")]
-    if args == SIGN_IN
-        && env::var_os("OLCLI_BROWSER").is_none()
-        && Path::new("/Applications/Helium.app").is_dir()
-        && ![
-            "Google Chrome",
-            "Chromium",
-            "Microsoft Edge",
-            "Brave Browser",
-        ]
-        .iter()
-        .any(|app| PathBuf::from(format!("/Applications/{app}.app")).is_dir())
-    {
-        cmd.env("OLCLI_BROWSER", "/Applications/Helium.app");
+    if args == SIGN_IN && env::var_os("OLCLI_BROWSER").is_none() {
+        if let Some(app) = crate::browser::for_sign_in() {
+            cmd.env("OLCLI_BROWSER", app);
+        }
     }
     // olcli allows five minutes for interactive browser authentication.
     let limit = if args == SIGN_IN { 330 } else { 60 };
