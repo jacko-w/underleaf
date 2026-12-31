@@ -65,6 +65,7 @@ const PROJECT_ITEMS: &[&str] = &[
     "build.compile_scratch",
     "build.word_count",
     "build.grammar",
+    "build.verify",
     "build.set_main",
     "build.clear_cache",
     "help.mcp",
@@ -315,6 +316,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         .item(&b.item("build.set_main", "Set Current File as Main Document", None)?)
         .item(&b.item("build.word_count", "Word Count", Some("CmdOrCtrl+Shift+C"))?)
         .item(&b.item("build.grammar", "Check Grammar…", None)?)
+        .item(&b.item("build.verify", "Build/Verify Paper…", None)?)
         .item(&b.item("build.clear_cache", "Clear Cached Files", None)?)
         .build()?;
 

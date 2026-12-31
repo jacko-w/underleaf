@@ -5,6 +5,7 @@
 ### Added
 - Grammar check of chosen sections through your own signed-in Claude Code. Text is shown first and sent only when you click Send; corrections are accepted one at a time.
 - Read-only research chat with your own signed-in Claude Code. It can read only the sections and folders you choose, cannot edit anything, and sends nothing until you click.
+- Linked results and *Build/Verify Paper*: link a number or figure to a value in a CSV, TSV, JSON or NetCDF file, then ask Claude Code to match the numbers in chosen sections to those links. Underleaf reads and compares the values itself and changes only the numbers you tick.
 - Find and replace across the project, with a recovery point in Version history first.
 - Folding for LaTeX sections and environments.
 - Find in the PDF preview.

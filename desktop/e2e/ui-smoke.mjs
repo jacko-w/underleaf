@@ -251,7 +251,41 @@ const handlers = {
     id: "sample", model, instructions: "Sample instructions.", input: '[{"id":0,"text":"Sample text."}]',
     estimatedTokens: 12, withheld: 0,
   }),
+  result_links: () => [{
+    id: "1", name: "Line count", figure: "fig:leaf", image: "figures/leaf.png", folder: null, path: "results.csv",
+    select: { kind: "table", filters: [], column: "lines", statistic: "value" }, units: "", scale: 1, run: "sample run",
+    selection: "column lines", value: 2, calculation: "1 row", error: null, stale: true,
+  }],
+  result_files: () => ["results.csv"],
+  result_columns: () => ({ kind: "table", columns: ["lines"], rows: 1 }),
+  read_result_link: () => ({ value: 2, calculation: "1 row", coordinates: [] }),
+  save_result_link: () => ({ value: 2 }),
+  remove_result_link: () => null,
+  result_figure_current: () => null,
+  verify_prepare: ({ model }) => ({
+    id: "numbers", model, instructions: "Sample instructions.", input: "Manuscript:\nSample text.",
+    estimatedTokens: 12, withheld: 1,
+  }),
+  verify_apply: () => {
+    const text = written.get("main.tex") ?? fs.readFileSync(path.join(root, "main.tex"), "utf8");
+    const from = text.indexOf("a line of text");
+    return [{ path: "main.tex", from, to: from + 1, expected: "a", insert: "one" }];
+  },
   ai_send: ({ id }) => {
+    if (id === "numbers") {
+      return {
+        suggestions: [], discarded: 0, inputTokens: 30, outputTokens: 8, model: "claude-sample",
+        report: {
+          claims: [{
+            id: 0, section: "Introduction", path: "main.tex", line: 12, before: "this is ", number: "a",
+            after: " line of text", status: "outdated", reason: null, replacement: "one", current: "one",
+            why: "Sample.", link: { name: "Line count", file: "results.csv", selection: "column lines",
+              calculation: "1 row", figure: "fig:leaf", stale: true },
+          }],
+          findings: [], discarded: 0, outline: ["Introduction", "Results"], checked: 1, total: 2,
+        },
+      };
+    }
     if (id !== "sample") throw new Error("sent something that was not previewed");
     const text = written.get("main.tex") ?? fs.readFileSync(path.join(root, "main.tex"), "utf8");
     const original = "Introduction";
@@ -1285,6 +1319,34 @@ if (!process.env.DOCS) {
   console.log("ok  grammar check previews, sends and applies one correction");
 }
 
+// Verify paper: a build, a preview, then one approved number is changed.
+if (!process.env.DOCS) {
+  await menu("build.verify");
+  const paper = page.getByRole("dialog", { name: "Build/Verify paper" });
+  await paper.getByRole("button", { name: "Select all", exact: true }).click();
+  await paper.getByRole("button", { name: "Build and preview" }).click();
+  await paper.getByRole("button", { name: "Send to Claude" }).click();
+  await paper.getByText("1 of 2 sections checked.").waitFor();
+  await paper.getByRole("button", { name: "Select all outdated" }).click();
+  await paper.getByRole("button", { name: "Apply numerical updates (1)" }).click();
+  await paper.getByText("Results changed: run again").waitFor();
+  await page.waitForTimeout(500);
+  if (!written.get("main.tex")?.includes("one line of text")) throw new Error("number was not updated");
+  await paper.getByRole("tab", { name: "Linked results" }).click();
+  await paper.getByRole("button", { name: "Figure is current" }).waitFor();
+  await paper.getByRole("button", { name: "Add link…" }).click();
+  await paper.getByLabel("Name").fill("Sample count");
+  await paper.getByLabel("Results file").selectOption("results.csv");
+  await paper.getByLabel(/^Column/).selectOption("lines");
+  if (await paper.getByRole("button", { name: "Save link" }).isEnabled()) throw new Error("link saved before its value was shown");
+  await paper.getByRole("button", { name: "Show value" }).click();
+  await paper.getByRole("form", { name: "New link" }).getByRole("status").waitFor();
+  await paper.getByRole("button", { name: "Save link" }).click();
+  await paper.getByRole("button", { name: "Add link…" }).waitFor();
+  await paper.getByRole("button", { name: "Close", exact: true }).click();
+  console.log("ok  verify paper previews, reports coverage and applies an approved number");
+}
+
 // Research: a check only fills the question, and nothing is sent before Send.
 if (!process.env.DOCS) {
   await page.getByTitle("Research", { exact: true }).click();
@@ -1296,6 +1358,11 @@ if (!process.env.DOCS) {
   await research.getByRole("button", { name: "Send to Claude" }).click();
   await research.getByText("Read section Introduction").waitFor();
   await research.getByText("(not verified)").waitFor();
+  await research.getByRole("button", { name: "Numbers against linked results" }).click();
+  const numbers = research.getByRole("group", { name: "Numbers against linked results" });
+  await numbers.getByRole("button", { name: "Send to Claude" }).click();
+  await numbers.getByText("1 of 2 sections checked.").waitFor();
+  if (await numbers.getByRole("button", { name: /Apply/ }).count()) throw new Error("research can apply numbers");
   await research.getByRole("button", { name: "Close research" }).click();
   console.log("ok  research previews, then shows reads and checks citations");
 }

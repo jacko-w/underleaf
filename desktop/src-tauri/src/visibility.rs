@@ -63,6 +63,8 @@ pub(crate) struct Visible {
     /// The files the passages come from.
     sources: HashMap<String, String>,
     withheld: usize,
+    /// How many sections the document has, visible or not.
+    total: usize,
 }
 
 impl Visible {
@@ -131,6 +133,7 @@ impl Visible {
             titles,
             sources,
             withheld: lost + partial,
+            total: document.sections.len(),
         })
     }
 
@@ -151,6 +154,7 @@ impl Visible {
             titles: HashMap::from([("s".into(), "Sample".into())]),
             sources: HashMap::from([(path.into(), text.into())]),
             withheld: 0,
+            total: 1,
         }
     }
 
@@ -167,6 +171,10 @@ impl Visible {
     /// Selected sections that are missing, changed or only partly included.
     pub(crate) fn withheld(&self) -> usize {
         self.withheld
+    }
+
+    pub(crate) fn total(&self) -> usize {
+        self.total
     }
 }
 

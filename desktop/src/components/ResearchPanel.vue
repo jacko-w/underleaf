@@ -8,12 +8,14 @@ import {
   type Excerpt, type Folder, type Target,
 } from "../lib/chat";
 import { errorMessage } from "../lib/ipc";
-import { overleaf, type CommentThread } from "../lib/overleaf";
 import { settings } from "../lib/settings";
-import { editorBridge, flushSave, gotoLocation, notify, state } from "../lib/store";
+import { flushSave, gotoLocation, state } from "../lib/store";
+import { verify } from "../lib/verify";
+import AttachmentPicker from "./AttachmentPicker.vue";
 import Btn from "./Btn.vue";
 import Icon from "./Icon.vue";
 import SectionPicker from "./SectionPicker.vue";
+import VerifyRun from "./VerifyRun.vue";
 
 defineProps<{ compact?: boolean }>();
 defineEmits<{ close: [] }>();
@@ -22,13 +24,14 @@ const status = ref<AiStatus>();
 const scopeOpen = ref(false);
 const foldersOpen = ref(false);
 const folders = ref<Folder[]>([]);
-const adding = ref<{ folder: string; contains: string; files: string[]; path: string; from: number; to: number }>();
-const threads = ref<CommentThread[]>();
+const picker = ref<InstanceType<typeof AttachmentPicker>>();
+const numbers = ref<InstanceType<typeof VerifyRun>>();
+const numbersOpen = ref(!!verify.research);
+const attached = computed(() => chat.attachments.map(a => a.value));
 const shown = ref<{ key: string; excerpt: Excerpt }>();
 const scroller = ref<HTMLElement>();
 
 const model = computed(() => chat.model || MODELS[settings.aiModel]);
-const usable = computed(() => folders.value.filter(f => f.available));
 const goesStraight = computed(() => chat.turns.length > 0 && !chat.ended && !chat.attachments.length);
 const count = (n: number, one: string) => `${n} ${n === 1 ? one : one + "s"}`;
 const summary = computed(() => [
@@ -98,59 +101,25 @@ function removeFolder(id: string) {
     folders.value = await research.removeFolder(id);
     tick(id, false);
     chat.attachments = chat.attachments.filter(a => a.value.kind !== "excerpt" || a.value.folder !== id);
-    adding.value = undefined;
+    picker.value?.close();
   });
 }
 
-function addSelection() {
-  const found = editorBridge.selection?.();
-  const path = state.openPath;
-  if (!path || !found?.text) return notify("Select some text in the editor first");
-  const line = state.content.slice(0, found.position).split("\n").length;
-  const end = line + found.text.replace(/\n$/, "").split("\n").length - 1;
-  attach(`${path}:${line}-${end}`, { kind: "selection", path, from: found.position, to: found.position + found.text.length });
+function useFolder(id: string) {
+  if (!chat.folders.includes(id)) tick(id, true);
 }
 
-function findFiles() {
+/** Its own request, outside the conversation, on the sections in scope. */
+function checkNumbers() {
   return attempt(async () => {
-    const at = adding.value;
-    if (!at) return;
-    const { folder, contains } = at;
-    const files = (await research.files(folder, contains)).map(f => f.path);
-    // A slower, older search must not replace a newer one.
-    if (adding.value?.folder === folder && adding.value.contains === contains) adding.value.files = files;
+    await save();
+    chat.sections = await visibleSections();
+    numbersOpen.value = true;
+    await nextTick();
+    await numbers.value?.preview();
+    await nextTick();
+    scroller.value?.scrollTo({ top: scroller.value.scrollHeight });
   });
-}
-
-function addFile() {
-  threads.value = undefined;
-  const folder = usable.value[0]?.id;
-  if (!folder) return notify("Add a folder first");
-  adding.value = { folder, contains: "", files: [], path: "", from: 1, to: 100 };
-  void findFiles();
-}
-
-function attachExcerpt() {
-  const at = adding.value;
-  const folder = folders.value.find(f => f.id === at?.folder);
-  if (!at || !folder || !at.path) return;
-  if (!(at.from >= 1 && at.to >= at.from && at.to - at.from < 400)) return notify("Choose at most 400 lines");
-  if (!chat.folders.includes(folder.id)) tick(folder.id, true);
-  attach(`${folder.name}/${at.path}:${at.from}-${at.to}`, { kind: "excerpt", folder: folder.id, path: at.path, from: at.from, to: at.to });
-  adding.value = undefined;
-}
-
-function addThread() {
-  adding.value = undefined;
-  return attempt(async () => {
-    // The review saved by the last refresh; Overleaf is not contacted.
-    threads.value = (await overleaf.cachedReview())?.comments.filter(t => !t.resolved) ?? [];
-  });
-}
-
-function attachThread(thread: CommentThread) {
-  attach(`Thread on ${thread.path.replace(/^\//, "")}:${thread.line}`, { kind: "thread", id: thread.threadId });
-  threads.value = undefined;
 }
 
 function open(target: Target | null, key: string) {
@@ -215,12 +184,9 @@ onMounted(() => {
         <p class="text-surface-muted">Claude may read only the sections and folders chosen here.</p>
         <SectionPicker use="ai" class="max-h-52 shrink-0" @change="chooseSections" />
 
-        <div class="flex flex-wrap gap-1.5">
+        <AttachmentPicker ref="picker" :folders="folders" @attach="attach" @folder="useFolder">
           <Btn :aria-expanded="foldersOpen" @click="foldersOpen = !foldersOpen">Folders…</Btn>
-          <Btn @click="addSelection">Add selection</Btn>
-          <Btn @click="addFile">Add file…</Btn>
-          <Btn v-if="state.info?.overleafName" @click="addThread">Add review thread</Btn>
-        </div>
+        </AttachmentPicker>
 
         <div v-if="foldersOpen" class="rounded-xl bg-sidebar-hover p-2.5">
           <p v-if="!folders.length" class="text-surface-muted">No folders yet.</p>
@@ -236,38 +202,6 @@ onMounted(() => {
             </li>
           </ul>
           <Btn class="mt-2" @click="addFolder">Add folder…</Btn>
-        </div>
-
-        <form v-if="adding" class="flex flex-col gap-1.5 rounded-xl bg-sidebar-hover p-2.5" @submit.prevent="attachExcerpt">
-          <select v-model="adding.folder" aria-label="Folder" class="field" @change="adding.path = ''; findFiles()">
-            <option v-for="folder in usable" :key="folder.id" :value="folder.id">{{ folder.name }}</option>
-          </select>
-          <input v-model="adding.contains" aria-label="Find a file" placeholder="Find a file" class="field" @input="findFiles" />
-          <select v-model="adding.path" aria-label="File" class="field" size="5">
-            <option v-for="file in adding.files" :key="file" :value="file">{{ file }}</option>
-          </select>
-          <div class="flex items-center gap-1.5">
-            Lines
-            <input v-model.number="adding.from" type="number" min="1" aria-label="First line" class="field w-20" />
-            to
-            <input v-model.number="adding.to" type="number" min="1" aria-label="Last line" class="field w-20" />
-          </div>
-          <div class="flex gap-1.5">
-            <Btn type="submit" :disabled="!adding.path">Attach</Btn>
-            <Btn @click="adding = undefined">Cancel</Btn>
-          </div>
-        </form>
-
-        <div v-if="threads" class="rounded-xl bg-sidebar-hover p-2.5">
-          <p v-if="!threads.length" class="text-surface-muted">No open threads in the saved review.</p>
-          <ul class="max-h-40 overflow-y-auto">
-            <li v-for="thread in threads" :key="thread.threadId">
-              <button class="block w-full truncate text-left hover:underline" @click="attachThread(thread)">
-                {{ thread.path.replace(/^\//, "") }}:{{ thread.line }} · {{ thread.selectedText }}
-              </button>
-            </li>
-          </ul>
-          <Btn class="mt-2" @click="threads = undefined">Cancel</Btn>
         </div>
 
         <ul v-if="chat.attachments.length" aria-label="Attachments" class="flex flex-col gap-1">
@@ -307,6 +241,16 @@ onMounted(() => {
         </p>
       </section>
 
+      <div v-if="numbersOpen" role="group" aria-label="Numbers against linked results" class="mt-4 flex flex-col gap-2">
+        <div class="flex items-center gap-2">
+          <h3 class="min-w-0 flex-1 font-semibold">Numbers against linked results</h3>
+          <button class="tool" aria-label="Close the numbers check" @click="numbersOpen = false">
+            <Icon name="close" :size="16" />
+          </button>
+        </div>
+        <VerifyRun ref="numbers" place="research" :sections="chat.sections" :attachments="attached" />
+      </div>
+
       <p v-if="chat.ended" role="status" class="mt-3 text-danger">{{ chat.ended }} The next question starts a new conversation.</p>
 
       <div v-if="chat.preview" aria-label="Preview" role="group" class="mt-4 flex flex-col gap-2">
@@ -345,6 +289,10 @@ onMounted(() => {
         <div class="flex flex-wrap gap-1">
           <button v-for="(text, name) in checks" :key="name" class="rounded-full border border-surface-border px-2 py-0.5 text-[11px] hover:bg-surface-hover" @click="fill(text)">
             {{ name }}
+          </button>
+          <button class="rounded-full border border-surface-border px-2 py-0.5 text-[11px] hover:bg-surface-hover"
+            :disabled="numbers?.preparing || numbers?.running" @click="checkNumbers">
+            Numbers against linked results
           </button>
         </div>
         <textarea v-model="chat.question" aria-label="Question" rows="3" maxlength="4000" placeholder="Ask about the chosen text and code"
