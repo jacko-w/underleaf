@@ -43,6 +43,9 @@ const PROJECT_ITEMS: &[&str] = &[
     "insert.enumerate",
     "insert.figure",
     "insert.table",
+    "insert.symbols",
+    "insert.equations",
+    "insert.citations",
     "insert.equation",
     "insert.align",
     "insert.cite",
@@ -211,6 +214,10 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         .item(&b.item("insert.enumerate", "Numbered List", None)?)
         .item(&b.item("insert.figure", "Figure", None)?)
         .item(&b.item("insert.table", "Table", None)?)
+        .separator()
+        .item(&b.item("insert.symbols", "Symbols…", None)?)
+        .item(&b.item("insert.equations", "Equation Builder…", None)?)
+        .item(&b.item("insert.citations", "Citations…", None)?)
         .separator()
         .item(&b.item("insert.equation", "Equation", Some("CmdOrCtrl+Alt+E"))?)
         .item(&b.item("insert.align", "Aligned Equations", None)?)

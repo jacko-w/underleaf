@@ -49,8 +49,8 @@ describe("labels, citations and includes", () => {
   it("extracts BibTeX keys with titles, skipping @string/@comment", () => {
     const bib = "@string{x = {y}}\n@book{knuth, title={The TeXbook}, year=1984}\n@article{lamport94,\n  title = \"LaTeX\"\n}";
     expect(extractBibKeys(bib)).toEqual([
-      { key: "knuth", info: "The TeXbook" },
-      { key: "lamport94", info: "LaTeX" },
+      { key: "knuth", info: "The TeXbook", author: "", year: "1984" },
+      { key: "lamport94", info: "LaTeX", author: "", year: "" },
     ]);
   });
 

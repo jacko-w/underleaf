@@ -30,6 +30,7 @@ Write, compile and recover earlier versions offline. Review comments and compare
 | **Compile options** | Engine choice, auto-compile, fast draft mode, stop-on-first-error, recompile from scratch. The engine a preamble needs is detected on first open. |
 | **Projects** | Dashboard with search; per-project menu to open, rename, move (also across disks), reveal in Finder/Explorer, or move to the Trash. Per-project settings (main document, compiler, options) are stored in the project itself. |
 | **Files** | New file/folder, upload (or drag from Finder), rename, delete, drag-and-drop between folders, file outline of `\section`s. |
+| **Writing tools** | Open **Insert → Symbols**, **Equation Builder** or **Citations** in Code or Visual mode. Search symbols, save favourites, preview LaTeX equations and cite multiple references by author, title, year or key. Pin each tool with **+** in Layers. All three work offline. |
 | **Menu bar** | Native menus with standard shortcuts: File, Edit, **Insert** (sections, lists, figures, tables, equations, citations…), View (layouts, panels, font size, theme), Project (compile, engine, SyncTeX, word count). |
 | **Local-first** | Autosave to disk (also right before quitting), live reload when files change outside the app (another editor, `git pull`, an AI agent), and a prompt instead of a silent overwrite when a file changes on disk while you have unsaved edits. |
 | **Accessibility** | Keyboard-navigable menus and dialogs, light and dark themes, adjustable editor font and size, optional system spell checking. |

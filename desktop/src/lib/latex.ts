@@ -99,7 +99,7 @@ export function parseOutline(text: string): OutlineItem[] {
 
 const LABEL_RE = /\\label\{([^}]+)\}/g;
 const BIB_ENTRY_RE = /@(\w+)\s*\{\s*([^,\s]+)\s*,([\s\S]*?)(?=\n\s*@|$)/g;
-const BIB_TITLE_RE = /title\s*=\s*[{"]([^}"]*)/i;
+const BIB_FIELD_RE = /(?:^|,)\s*(title|author|year|date)\s*=\s*(?:\{((?:[^{}]|\{[^{}]*\})*)\}|"([^"]*)"|(\d+))/gi;
 const INCLUDE_RE = /\\(?:input|include|subfile)\{([^}]+)\}/g;
 const TITLE_LABEL_RE = /\\(label|index)\{[^}]*\}/g;
 const TITLE_CMD_RE = /\\[a-zA-Z]+\*?\s*/g;
@@ -126,16 +126,31 @@ export function extractLabels(text: string): string[] {
   return out;
 }
 
-/** Citation keys from a .bib file. */
-export function extractBibKeys(text: string): { key: string; info: string }[] {
-  const out: { key: string; info: string }[] = [];
+export interface BibEntry {
+  key: string;
+  info: string;
+  author: string;
+  year: string;
+}
+
+export function extractBibKeys(text: string): BibEntry[] {
+  const out: BibEntry[] = [];
   BIB_ENTRY_RE.lastIndex = 0;
   let m: RegExpExecArray | null;
   while ((m = BIB_ENTRY_RE.exec(text))) {
     const type = m[1].toLowerCase();
     if (type === "comment" || type === "string" || type === "preamble") continue;
-    const title = BIB_TITLE_RE.exec(m[3])?.[1] ?? "";
-    out.push({ key: m[2], info: title });
+    const fields: Record<string, string> = {};
+    for (const field of m[3].matchAll(BIB_FIELD_RE)) {
+      const value = field[2] ?? field[3] ?? field[4];
+      fields[field[1].toLowerCase()] = value.replace(/[{}]/g, "").replace(/\s+/g, " ").trim();
+    }
+    out.push({
+      key: m[2],
+      info: fields.title ?? "",
+      author: fields.author ?? "",
+      year: fields.year ?? fields.date?.slice(0, 4) ?? "",
+    });
   }
   return out;
 }

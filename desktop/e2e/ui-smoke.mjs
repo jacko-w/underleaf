@@ -330,6 +330,43 @@ if (await gutter.evaluate(el => getComputedStyle(el).borderRightWidth) !== "0px"
 await shot("forest-files");
 await tool("Files").click();
 await page.locator("[data-layer=files]").waitFor({state:"detached"});
+async function checkWritingTools() {
+  await source.focus();
+  await page.keyboard.press("Meta+ArrowUp");
+  const firstLine = page.locator(".cm-line").first();
+  const before = await firstLine.innerText();
+  async function checkInsertion(tex) {
+    await page.waitForSelector(".cm-content:focus");
+    if (await firstLine.innerText() !== tex + before) throw new Error("Unexpected insertion: " + await firstLine.innerText());
+    await page.keyboard.press("Meta+z");
+    if (await firstLine.innerText() !== before) throw new Error("Undo did not restore the line");
+  }
+
+  await menu("insert.symbols");
+  await page.getByLabel("Search symbols").fill("approximately");
+  await page.getByRole("button", { name: "Favourite \\approx" }).click();
+  await page.getByLabel("Search symbols").focus();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await checkInsertion("$\\approx$");
+
+  await menu("insert.equations");
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Fraction" }).click();
+  await dialog.locator("math").waitFor();
+  await dialog.getByLabel("Equation style").selectOption("inline");
+  await dialog.getByRole("button", { name: "Insert equation" }).click();
+  await checkInsertion("$\\frac{a}{b}$");
+
+  await menu("insert.citations");
+  await dialog.getByLabel("Search citations").fill("Knuth 1984");
+  await dialog.getByRole("checkbox").check();
+  await dialog.getByLabel("Search citations").fill("Taylor 2024");
+  await dialog.getByRole("checkbox").check();
+  await dialog.getByRole("button", { name: "Insert citation" }).click();
+  await checkInsertion("\\cite{knuth,example}");
+}
+await checkWritingTools();
 const initial = await source.boundingBox();
 const plus = page.getByTitle("Add shortcut");
 await plus.click();
@@ -571,6 +608,7 @@ await page.locator(".visual-section").first().waitFor();
 await page.locator(".formula math").first().waitFor();
 await page.waitForFunction(() => document.querySelector(".figure-preview")?.naturalWidth > 0);
 await shot("layers-visual");
+await checkWritingTools();
 await page.locator(".figure-preview").first().click();
 await inspection.getByRole("button", { name: "Close preview" }).click();
 await inspection.waitFor({ state: "detached" });

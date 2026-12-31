@@ -3,6 +3,9 @@ export const tools = {
   review: { label: "Review", icon: "forum" },
   pdf: { label: "PDF", icon: "picture_as_pdf" },
   words: { label: "Word count", icon: "format_list_numbered" },
+  symbols: { label: "Symbols", icon: "special_character" },
+  equations: { label: "Equation builder", icon: "function" },
+  citations: { label: "Citations", icon: "format_quote" },
   table: { label: "Insert table", icon: "table_chart" },
 };
 

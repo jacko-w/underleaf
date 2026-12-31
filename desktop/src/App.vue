@@ -6,6 +6,7 @@ import ProjectsView from "./components/ProjectsView.vue";
 import Toasts from "./components/Toasts.vue";
 import ConflictModal from "./components/ConflictModal.vue";
 
+const WritingTools = defineAsyncComponent(() => import("./components/WritingTools.vue"));
 const SettingsModal = defineAsyncComponent(() => import("./components/SettingsModal.vue"));
 const WordCountModal = defineAsyncComponent(() => import("./components/WordCountModal.vue"));
 
@@ -23,6 +24,7 @@ watchEffect(() => {
   <!-- App-level so the menu bar can open them from the dashboard too. -->
   <SettingsModal v-if="state.ui.settingsOpen" />
   <WordCountModal v-if="state.ui.wordCountOpen && state.info && (!state.ui.layers || state.ui.layout === 'pdf')" />
+  <WritingTools v-if="state.ui.writingTool && state.info" :tool="state.ui.writingTool" />
   <ConflictModal />
   <Toasts />
 </template>
