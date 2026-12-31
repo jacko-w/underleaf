@@ -141,6 +141,9 @@ async function handle(id: string) {
       return;
     case "file.download_pdf":
       return downloadPdf();
+    case "file.export_markdown":
+      if (state.info && !document.querySelector('[role="dialog"]')) state.ui.exportOpen = true;
+      return;
     case "file.reveal":
       return revealProject();
     case "view.file_tree":

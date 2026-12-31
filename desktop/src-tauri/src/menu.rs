@@ -28,6 +28,7 @@ const PROJECT_ITEMS: &[&str] = &[
     "file.new_folder",
     "file.upload",
     "file.save",
+    "file.export_markdown",
     "file.reveal",
     "file.close_project",
     "edit.find",
@@ -174,6 +175,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
             "Download PDF…",
             Some("CmdOrCtrl+Shift+D"),
         )?)
+        .item(&b.item("file.export_markdown", "Export to Markdown…", None)?)
         .item(&b.item(
             "file.reveal",
             "Show Project in Finder",
