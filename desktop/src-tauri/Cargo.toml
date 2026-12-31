@@ -24,5 +24,8 @@ trash = "5"
 sha2 = "0.10"
 walkdir = "2"
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [target.'cfg(target_os = "macos")'.build-dependencies]
 cc = "1"

@@ -187,6 +187,9 @@ async function handle(id: string) {
         notify(`${state.openPath} is now the main document`, "success");
       } else notify("Open a .tex file to make it the main document");
       return;
+    case "build.grammar":
+      if (state.info && !document.querySelector('[role="dialog"]')) state.ui.grammarOpen = true;
+      return;
     case "build.word_count":
       state.ui.wordCountOpen = true;
       return;

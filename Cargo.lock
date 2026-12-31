@@ -3647,6 +3647,7 @@ version = "1.0.1"
 dependencies = [
  "anyhow",
  "cc",
+ "libc",
  "notify",
  "serde",
  "serde_json",

@@ -9,6 +9,7 @@ export const tools = {
   figures: { label: "Insert figure", icon: "image" },
   references: { label: "Insert reference", icon: "link" },
   table: { label: "Table editor", icon: "table_chart" },
+  grammar: { label: "Grammar check", icon: "spellcheck" },
   incognito: { label: "Edit incognito", icon: "visibility_off" },
 };
 

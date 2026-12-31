@@ -1,5 +1,6 @@
 // Editor preferences (Overleaf's Settings modal), persisted per machine.
 import { reactive, ref, watch, watchEffect } from "vue";
+import type { Model } from "./ai";
 import { readStored, writeStored } from "./storage";
 
 export type OverallTheme = "dark" | "light" | "system";
@@ -24,6 +25,8 @@ export interface Settings {
   highlightActiveLine: boolean;
   /** System spell checker in the editor (it also flags LaTeX commands, hence off by default). */
   spellCheck: boolean;
+  /** The Claude model used when something is sent. */
+  aiModel: Model;
 }
 
 const SETTINGS_VERSION = 2;
@@ -42,6 +45,7 @@ const DEFAULTS: Settings = {
   autoCloseBrackets: true,
   highlightActiveLine: true,
   spellCheck: false,
+  aiModel: "sonnet",
 };
 
 export const FONT_FAMILIES: Record<FontFamily, { label: string; css: string }> = {

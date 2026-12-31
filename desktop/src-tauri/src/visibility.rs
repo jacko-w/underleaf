@@ -5,6 +5,7 @@
 //! Files are read through `Project::read_text`, so callers flush pending saves first.
 
 mod latex;
+mod render;
 #[cfg(test)]
 mod tests;
 
@@ -54,6 +55,13 @@ pub(crate) struct Passage {
 
 pub(crate) struct Visible {
     passages: Vec<Passage>,
+    /// Whether something is left out before each passage, and after the last.
+    gaps: Vec<bool>,
+    trailing_gap: bool,
+    /// Titles of the sections shown, by id.
+    titles: HashMap<String, String>,
+    /// The files the passages come from.
+    sources: HashMap<String, String>,
     withheld: usize,
 }
 
@@ -84,25 +92,76 @@ impl Visible {
             .iter()
             .filter(|s| s.partial && visible.contains(s.section.id.as_str()))
             .count();
-        let passages = document
-            .pieces
-            .iter()
-            .filter_map(|(section, passage)| {
-                let id = &document.sections[*section].section.id;
-                visible.contains(id.as_str()).then(|| Passage {
-                    section: id.clone(),
-                    ..passage.clone()
-                })
-            })
-            .collect();
+        // Hidden entirely, or cut short.
+        let unseen = |i: usize| {
+            let found = &document.sections[i];
+            found.partial || !visible.contains(found.section.id.as_str())
+        };
+        let mut passages = Vec::new();
+        let mut gaps = Vec::new();
+        let mut titles = HashMap::new();
+        let mut sources = HashMap::new();
+        let mut gap = false;
+        let mut previous = None;
+        for (section, passage) in &document.pieces {
+            if previous != Some(*section) {
+                gap |= (previous.unwrap_or(0)..*section).any(unseen);
+                previous = Some(*section);
+            }
+            let found = &document.sections[*section].section;
+            if !visible.contains(found.id.as_str()) {
+                gap = true;
+                continue;
+            }
+            titles.insert(found.id.clone(), found.title.clone());
+            if let Some(source) = document.files.get(&passage.path) {
+                sources.insert(passage.path.clone(), source.clone());
+            }
+            gaps.push(std::mem::take(&mut gap));
+            passages.push(Passage {
+                section: found.id.clone(),
+                ..passage.clone()
+            });
+        }
+        gap |= (previous.unwrap_or(0)..document.sections.len()).any(unseen);
         Ok(Self {
             passages,
+            gaps,
+            trailing_gap: gap,
+            titles,
+            sources,
             withheld: lost + partial,
         })
     }
 
+    /// One visible file, for tests of what is done with visible text.
+    #[cfg(test)]
+    pub(crate) fn of(path: &str, text: &str) -> Self {
+        Self {
+            passages: vec![Passage {
+                section: "s".into(),
+                path: path.into(),
+                from: 0,
+                to: text.encode_utf16().count(),
+                line: 1,
+                text: text.into(),
+            }],
+            gaps: vec![false],
+            trailing_gap: false,
+            titles: HashMap::from([("s".into(), "Sample".into())]),
+            sources: HashMap::from([(path.into(), text.into())]),
+            withheld: 0,
+        }
+    }
+
     pub(crate) fn passages(&self) -> &[Passage] {
         &self.passages
+    }
+
+    /// The whole of a file that has a passage here, as the editor shows it. It may hold hidden
+    /// text, so it is only for placing results in the editor and is never sent anywhere.
+    pub(crate) fn source(&self, path: &str) -> Option<&str> {
+        self.sources.get(path).map(String::as_str)
     }
 
     /// Selected sections that are missing, changed or only partly included.
@@ -263,6 +322,8 @@ struct Document {
     sections: Vec<Found>,
     /// Section index and passage (without its id), in document order.
     pieces: Vec<(usize, Passage)>,
+    /// Every file read, by path.
+    files: HashMap<String, String>,
     warnings: Vec<String>,
 }
 
@@ -290,6 +351,7 @@ impl Document {
             pieces: Vec::new(),
             warnings: Vec::new(),
             chain: Vec::new(),
+            sources: HashMap::new(),
             open: Vec::new(),
             files: 0,
             tainted: false,
@@ -394,6 +456,7 @@ struct Walker<'a> {
     pieces: Vec<(usize, Passage)>,
     warnings: Vec<String>,
     chain: Vec<(u8, String)>,
+    sources: HashMap<String, String>,
     /// Files being walked, to stop include cycles.
     open: Vec<String>,
     files: usize,
@@ -439,6 +502,7 @@ impl Walker<'_> {
                 line: 1,
                 ..At::default()
             };
+            self.sources.insert(path.clone(), text.clone());
             self.open.push(path.clone());
             for event in &source.events {
                 if self.ended {
@@ -638,6 +702,7 @@ impl Walker<'_> {
         Document {
             sections: self.sections,
             pieces: self.pieces,
+            files: self.sources,
             warnings: self.warnings,
         }
     }
@@ -648,7 +713,7 @@ impl Walker<'_> {
 // ---------------------------------------------------------------------------
 
 /// The open project, its history folder and its main document.
-fn context(app: &AppHandle, state: &AppState) -> CmdResult<(PathBuf, Project, String)> {
+pub(crate) fn context(app: &AppHandle, state: &AppState) -> CmdResult<(PathBuf, Project, String)> {
     let project = state.project()?;
     let history = crate::backups::History::open(app, project.root()).map_err(err)?;
     let main = project.main_document().ok_or("No main document")?;
@@ -674,9 +739,12 @@ pub(crate) async fn set_visibility(
     revision: String,
 ) -> CmdResult<()> {
     let (dir, project, main) = context(&app, &state)?;
-    select(&dir, &project, &main, r#use, &ids, &revision)
-        .await
-        .map_err(err)
+    let saved = select(&dir, &project, &main, r#use, &ids, &revision).await;
+    // What AI may read has changed: nothing built from the old selection may be sent.
+    if r#use == Use::Ai {
+        crate::ai::clear();
+    }
+    saved.map_err(err)
 }
 
 #[derive(Serialize)]

@@ -8,7 +8,7 @@ import { flushSave, notify } from "../lib/store";
 import Btn from "./Btn.vue";
 
 const props = defineProps<{ use: Use }>();
-const emit = defineEmits<{ change: [selected: number] }>();
+const emit = defineEmits<{ change: [selected: number, ids: string[]] }>();
 
 const outline = ref<Outline>();
 const busy = ref(true);
@@ -16,7 +16,7 @@ const failed = ref("");
 const rows = computed(() => outline.value?.sections ?? []);
 const selected = computed(() => new Set(rows.value.filter(r => r.state === "visible").map(r => r.id)));
 const indent = computed(() => Math.min(...rows.value.filter(r => !r.front).map(r => r.level), 6));
-watch(selected, ids => emit("change", ids.size));
+watch(selected, ids => emit("change", ids.size, [...ids]));
 
 async function load() {
   busy.value = true;
