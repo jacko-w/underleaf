@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, ref } from "vue";
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { compile, state, syncToCode, syncToPdf } from "../lib/store";
 import { syncFromPdfView } from "../lib/pdfSync";
 import { downloadPdf } from "../lib/actions";
@@ -29,6 +29,47 @@ const presets: { label: string; mode: ZoomMode }[] = [
   { label: "400%", mode: 4 },
 ];
 
+const pane = ref<HTMLDivElement>();
+const findField = ref<HTMLInputElement | null>(null);
+const query = ref("");
+const found = ref({ index: 0, total: 0 });
+let searched = "";
+let findTimer: ReturnType<typeof setTimeout> | undefined;
+
+function runFind() {
+  clearTimeout(findTimer);
+  searched = query.value;
+  viewer.value?.find(searched);
+}
+function onQuery() {
+  clearTimeout(findTimer);
+  findTimer = setTimeout(runFind, 150);
+}
+function onEnter(e: KeyboardEvent) {
+  if (query.value !== searched) runFind();
+  else viewer.value?.findNext(e.shiftKey ? -1 : 1);
+}
+function closeFind() {
+  state.ui.pdfFind = false;
+  pane.value?.focus({ preventScroll: true });
+}
+const setFindField = (el: unknown) => (findField.value = el as HTMLInputElement | null);
+watch(
+  () => state.ui.pdfFind,
+  async (open) => {
+    if (open) {
+      await nextTick();
+      findField.value?.select();
+      return;
+    }
+    clearTimeout(findTimer);
+    query.value = searched = "";
+    viewer.value?.clearFind();
+  },
+  { immediate: true },
+);
+onBeforeUnmount(() => clearTimeout(findTimer));
+
 function onState(s: ViewerState) {
   vs.value = s;
   if (document.activeElement?.id !== "pdf-page-input") pageInput.value = String(s.page);
@@ -40,9 +81,20 @@ function submitPage() {
 </script>
 
 <template>
-  <div class="pdf-pane relative flex h-full min-w-0 flex-col bg-pdf">
-    <header v-if="compact" aria-label="PDF controls" class="flex h-9 items-center gap-1 px-1 text-[12px] text-toolbar-fg">
-      <template v-if="state.pdfData">
+  <div ref="pane" tabindex="-1" class="pdf-pane relative flex h-full min-w-0 flex-col bg-pdf outline-none">
+    <header v-if="compact" aria-label="PDF controls" class="flex h-9 items-center gap-1 px-1 text-[12px] text-toolbar-fg"
+      :class="{ finding: state.ui.pdfFind }">
+      <template v-if="state.pdfData && state.ui.pdfFind">
+        <div class="pdf-find flex items-center gap-1">
+          <input :ref="setFindField" v-model="query" data-pdf-find aria-label="Find in PDF" placeholder="Find"
+            class="h-6 w-28 min-w-0 rounded border border-surface-border bg-surface px-1.5 text-surface-fg outline-none focus:border-accent"
+            @input="onQuery" @keydown.enter.prevent="onEnter" @keydown.esc.prevent.stop="closeFind" />
+          <span aria-live="polite">{{ found.index }} of {{ found.total }}</span>
+          <button class="pdf-btn" title="Close find" @click="closeFind"><Icon name="close" :size="16" /></button>
+        </div>
+      </template>
+      <template v-else-if="state.pdfData">
+        <button class="pdf-btn" title="Find in PDF" @click="state.ui.pdfFind = true"><Icon name="search" :size="18" /></button>
         <input id="pdf-page-input" v-model="pageInput" aria-label="PDF page"
           class="w-7 rounded text-center hover:bg-surface focus:bg-surface" @keydown.enter="submitPage" @blur="pageInput = String(vs.page)" />
         <span>/ {{ vs.numPages }}</span>
@@ -64,7 +116,14 @@ function submitPage() {
       <slot />
     </header>
     <div v-else class="flex h-9 shrink-0 items-center gap-1 border-b border-divider bg-toolbar px-2 text-toolbar-fg">
-      <template v-if="state.pdfData">
+      <div v-if="state.pdfData && state.ui.pdfFind" class="pdf-find flex min-w-0 flex-1 items-center gap-1 text-[12px]">
+        <input :ref="setFindField" v-model="query" data-pdf-find aria-label="Find in PDF" placeholder="Find in PDF"
+          class="h-6 min-w-0 flex-1 rounded border border-surface-border bg-surface px-1.5 text-surface-fg outline-none focus:border-accent"
+          @input="onQuery" @keydown.enter.prevent="onEnter" @keydown.esc.prevent.stop="closeFind" />
+        <span class="shrink-0" aria-live="polite">{{ found.index }} of {{ found.total }}</span>
+        <button class="pdf-btn" title="Close find" @click="closeFind"><Icon name="close" :size="16" /></button>
+      </div>
+      <template v-else-if="state.pdfData">
         <button class="pdf-btn" title="Previous page" :disabled="vs.page <= 1" @click="viewer?.gotoPage(vs.page - 1)">
           <Icon name="keyboard_arrow_up" />
         </button>
@@ -82,9 +141,10 @@ function submitPage() {
       </template>
       <span v-else class="pl-1 text-[12.5px] opacity-70">PDF preview</span>
 
-      <div class="flex-1" />
+      <div v-if="!state.ui.pdfFind" class="flex-1" />
 
-      <template v-if="state.pdfData">
+      <template v-if="state.pdfData && !state.ui.pdfFind">
+        <button class="pdf-btn" title="Find in PDF" @click="state.ui.pdfFind = true"><Icon name="search" /></button>
         <button class="pdf-btn" title="Zoom out" @click="viewer?.zoomOut()"><Icon name="remove" /></button>
         <Dropdown align="right" width="10rem">
           <template #trigger="{ toggle }">
@@ -117,6 +177,7 @@ function submitPage() {
         class="absolute inset-0"
         @state="onState"
         @inverse="syncToCode"
+        @found="(index, total) => (found = { index, total })"
       />
       <div v-else class="absolute inset-0 flex flex-col items-center justify-center gap-3 text-center" :class="compact ? 'text-toolbar-fg' : 'text-white/85'">
         <template v-if="state.compiling">
@@ -154,7 +215,7 @@ function submitPage() {
 .pdf-pane header .pdf-btn { border-radius:50%; }
 @media (hover:hover) {
   .pdf-pane header { opacity:0; pointer-events:none; }
-  .pdf-pane:hover header, .pdf-pane header:focus-within { opacity:1; pointer-events:auto; }
+  .pdf-pane:hover header, .pdf-pane header:focus-within, .pdf-pane header.finding { opacity:1; pointer-events:auto; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .pdf-pane header { transition:opacity .14s ease; }

@@ -287,6 +287,8 @@ function resetProjectState() {
   state.ui.showLogs = false;
   state.ui.showReview = false;
   state.ui.commentSelection = null;
+  state.ui.projectSearch = false;
+  state.ui.pdfFind = false;
   state.reviewCached = true;
   state.reviewMarks = [];
   state.reviewSnapshot = null;

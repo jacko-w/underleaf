@@ -40,7 +40,7 @@ const SHORTCUTS: { group: string; items: [string, string][] }[] = [
   },
   {
     group: "Editing",
-    items: [["Open review at cursor", "⌥Enter"], ["Bold / Italic", "⌘B / ⌘I"], ["Toggle comment", "⌘/"], ["Find / Find and replace", "⌘F / ⌥⌘F"], ["Go to line", "⌘L"], ["Autocomplete", "⌃Space"], ["Insert section / subsection", "⌥⌘1 / ⌥⌘2"], ["Insert equation", "⌥⌘E"], ["Insert link", "⌘K"]],
+    items: [["Open review at cursor", "⌥Enter"], ["Bold / Italic", "⌘B / ⌘I"], ["Toggle comment", "⌘/"], ["Find / Find and replace", "⌘F / ⌥⌘F"], ["Find in project / in the PDF", "⇧⌘F / ⌘F in the PDF"], ["Go to line", "⌘L"], ["Autocomplete", "⌃Space"], ["Insert section / subsection", "⌥⌘1 / ⌥⌘2"], ["Insert equation", "⌥⌘E"], ["Insert link", "⌘K"]],
   },
   {
     group: "Files and view",

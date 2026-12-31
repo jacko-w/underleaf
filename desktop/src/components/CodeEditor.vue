@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { Compartment, EditorState, Prec, StateEffect, StateField, type Extension } from "@codemirror/state";
+import { Compartment, EditorState, Prec, StateEffect, StateField, type Extension, type Text } from "@codemirror/state";
 import {
   Decoration,
   WidgetType,
@@ -24,6 +24,7 @@ import {
   completionKeymap,
   startCompletion,
 } from "@codemirror/autocomplete";
+import { codeFolding, foldGutter, foldKeymap, foldService } from "@codemirror/language";
 import { gotoLine, highlightSelectionMatches, openSearchPanel, searchKeymap } from "@codemirror/search";
 import { toggleComment } from "@codemirror/commands";
 import {
@@ -36,12 +37,14 @@ import {
   tabAcceptsCompletion,
   wrapSelection,
 } from "../lib/editor";
+import { checkedChanges, openSession, startSession, useProject } from "../lib/editorSessions";
+import { foldRanges } from "../lib/folding";
 import { reviewPassages } from "../lib/review";
 import { insertTemplate } from "../lib/snippets";
 import { FONT_FAMILIES, LINE_HEIGHTS, effectiveEditorTheme, isDarkUi, settings } from "../lib/settings";
 import { lineColumn, parseReferences } from "../lib/references";
 import {
-  compile, editorBridge, gotoLocation, markContentDirty, notify, projectReferences, recentlyRan, save, state,
+  compile, editorBridge, gotoLocation, markContentDirty, notify, projectReferences, recentlyRan, save, session, state,
   type EditorCommand,
 } from "../lib/store";
 
@@ -161,6 +164,13 @@ function followReference(event: MouseEvent, view: EditorView) {
   return true;
 }
 
+const foldCache = new WeakMap<Text, ReturnType<typeof foldRanges>>();
+const latexFolding = foldService.of(({ doc }, lineStart) => {
+  let ranges = foldCache.get(doc);
+  if (!ranges) foldCache.set(doc, (ranges = foldRanges(doc.toString())));
+  return ranges.get(lineStart) ?? null;
+});
+
 const layoutConf = new Compartment();
 const commentSelectionTooltip = showTooltip.compute(["selection"], ({ selection }) => {
   const range = selection.main;
@@ -185,7 +195,7 @@ const commentSelectionTooltip = showTooltip.compute(["selection"], ({ selection 
 });
 
 function layoutExt(): Extension {
-  const mode = formatted.value ? (cachedVisualExt ?? []) : lineNumbers();
+  const mode = formatted.value ? (cachedVisualExt ?? []) : [lineNumbers(), foldGutter()];
   if (!layered.value || !state.info?.overleafName) return mode;
   return [mode, commentSelectionTooltip];
 }
@@ -264,8 +274,10 @@ const staticExtensions: Extension[] = [
   crosshairCursor(),
   highlightSelectionMatches(),
   latexLanguage,
+  latexFolding,
+  codeFolding(),
   flashField,
-  keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...completionKeymap, indentWithTab]),
+  keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap, ...completionKeymap, indentWithTab]),
 ];
 
 function extensions(): Extension[] {
@@ -307,12 +319,26 @@ function extensions(): Extension[] {
   ];
 }
 
-function setContent(text: string) {
+function setContent(text: string, path: string) {
   if (!view) return;
-  // A fresh state per file gives each file its own undo history, like switching docs in Overleaf.
-  view.setState(EditorState.create({ doc: text, extensions: extensions() }));
-  state.cursor.line = 1;
-  state.cursor.col = 1;
+  useProject(session.generation);
+  clearTimeout(flashTimer);
+  view.dispatch({ effects: flashEffect.of(null) });
+  // Each file keeps its own undo history and folds, like switching docs in Overleaf.
+  const next = openSession(path, text, { state: view.state, scroll: view.scrollSnapshot() }, extensions());
+  view.setState(next.state);
+  if (next.scroll) view.dispatch({ effects: next.scroll });
+  const head = view.state.selection.main.head;
+  const line = view.state.doc.lineAt(head);
+  state.cursor.line = line.number;
+  state.cursor.col = head - line.from + 1;
+  // A resumed state still holds what its compartments had when it was put away.
+  for (const [conf, ext] of [
+    [keybindingsConf, keybindingsExt], [layoutConf, layoutExt], [themeConf, themeExt], [wrapConf, wrapExt],
+    [completeConf, completeExt], [bracketsConf, bracketsExt], [activeLineConf, activeLineExt], [spellConf, spellExt],
+  ] as const) {
+    reconfigure(conf, ext);
+  }
   reconfigure(commentConf, commentsExt);
   reconfigure(refConf, referencesExt);
   if (formatted.value && !cachedVisualExt) void syncLayoutExt();
@@ -367,6 +393,8 @@ function insertSnippet(template: string, complete = false) {
 }
 
 onMounted(() => {
+  useProject(session.generation);
+  startSession(state.openKind === "text" ? state.openPath : null);
   view = new EditorView({
     parent: host.value!,
     state: EditorState.create({ doc: state.content, extensions: extensions() }),
@@ -382,6 +410,11 @@ onMounted(() => {
   };
   editorBridge.getContent = () => view?.state.doc.toString() ?? null;
   editorBridge.setContent = setContent;
+  editorBridge.applyChanges = (changes) => {
+    const spec = view && checkedChanges(view.state, changes);
+    if (spec) view!.dispatch(spec);
+    return !!spec;
+  };
   editorBridge.goto = goto;
   editorBridge.focus = () => view?.focus();
   editorBridge.command = runCommand;
@@ -396,6 +429,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   clearTimeout(flashTimer);
   editorBridge.getContent = editorBridge.setContent = editorBridge.goto = editorBridge.focus = undefined;
+  editorBridge.applyChanges = undefined;
   editorBridge.selection = editorBridge.command = editorBridge.insert = editorBridge.replaceSelection = undefined;
   view?.destroy();
   view = null;
@@ -485,7 +519,10 @@ watch(() => settings.spellCheck, () => reconfigure(spellConf, spellExt));
 }
 .layered :deep(.cm-content) { padding:16px 20px 30vh 0; }
 .layered :deep(.cm-gutters.cm-gutters-before) { border:none; padding-right:1px; }
-.layered :deep(.cm-lineNumbers .cm-gutterElement) { font-size:11px; padding-right:17px; }
+/* The fold gutter takes its width out of the line number padding, so the text stays put. */
+.layered :deep(.cm-lineNumbers .cm-gutterElement) { font-size:11px; min-width:24px; padding-right:5px; }
+.layered :deep(.cm-foldGutter) { width:12px; }
+.layered :deep(.cm-foldGutter .cm-gutterElement) { padding:0; text-align:center; }
 .formatted :deep(.cm-content) { padding-left:24px; letter-spacing:-.02em; }
 .formatted :deep(.cm-line span) { color:inherit; }
 .formatted :deep(.visual-title), .formatted :deep(.visual-chapter), .formatted :deep(.visual-section) {

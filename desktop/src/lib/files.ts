@@ -6,6 +6,8 @@ import { type BibEntry, basename, dirname, duplicateNames, extractBibKeys, walkI
 import { loadsPackage, parseReferences } from "./references";
 import { allFiles, editorBridge, fileKind, findNode, guarded, notify, session, state } from "./state";
 import { scheduleAutoCompile } from "./compile";
+import { dropSession, renameSession } from "./editorSessions";
+import { type Match, replaceMatches } from "./projectSearch";
 
 // ---------------------------------------------------------------------------
 // File tree
@@ -115,6 +117,7 @@ function joinTarget(name: string) {
 export async function renamePath(from: string, to: string) {
   if (from === to || !(await settleEdits())) return;
   if ((await guarded(() => ipc.rename(from, to))) === undefined) return;
+  renameSession(from, to);
   const remap = (p: string | null) =>
     p && (p === from || p.startsWith(from + "/")) ? to + p.slice(from.length) : p;
   state.openPath = remap(state.openPath);
@@ -135,6 +138,7 @@ export async function deletePath(path: string) {
   // An autosave due during the deletion waits, then finds the file closed instead of recreating it.
   const removed = await betweenSaves(async () => {
     if ((await guarded(() => ipc.remove(path))) === undefined) return false;
+    dropSession(path);
     if (gone(state.openPath)) {
       state.openPath = null;
       state.openKind = null;
@@ -227,7 +231,8 @@ export async function openFile(path: string, preloadedText?: string) {
   state.selectedPath = path;
   state.binaryData = null;
   if (kind === "text") {
-    const text = preloadedText !== undefined ? preloadedText : await guarded(() => ipc.readFile(path));
+    // Read in the save queue, so a project-wide replace can't change the file behind the read.
+    const text = preloadedText !== undefined ? preloadedText : await betweenSaves(() => guarded(() => ipc.readFile(path)));
     if (text === undefined || gen !== session.generation) return;
     clearTimeout(contentSyncTimer);
     state.openPath = path;
@@ -236,7 +241,7 @@ export async function openFile(path: string, preloadedText?: string) {
     state.saveState = "saved";
     if (/\.(tex|bib)$/.test(path)) state.texts[path] = text;
     await nextTick();
-    editorBridge.setContent?.(text);
+    editorBridge.setContent?.(text, path);
   } else {
     clearTimeout(contentSyncTimer);
     state.openPath = path;
@@ -374,7 +379,7 @@ export async function resolveConflict(keep: "mine" | "disk") {
     }
     state.content = state.savedContent = c.diskText;
     state.saveState = "saved";
-    editorBridge.setContent?.(c.diskText);
+    editorBridge.setContent?.(c.diskText, c.path);
   } else {
     syncContentFromEditor();
     state.savedContent = c.diskText ?? "";
@@ -424,7 +429,7 @@ export async function onExternalChange(paths: string[]) {
       if (state.content === state.savedContent && state.saveState !== "saving") {
         clearTimeout(contentSyncTimer);
         state.content = state.savedContent = text;
-        editorBridge.setContent?.(text);
+        editorBridge.setContent?.(text, p);
         notify(`${basename(p)} was updated on disk`);
       } else {
         // Unsaved edits on both sides: ask instead of overwriting either version.
@@ -450,4 +455,76 @@ function resolveDeletedOpenFile(path: string) {
 export async function reloadSyncedFiles(paths: string[]) {
   for (const path of paths) ownWrites.delete(path);
   await onExternalChange(paths);
+}
+
+// ---------------------------------------------------------------------------
+// Project-wide replace
+// ---------------------------------------------------------------------------
+
+export interface ProjectEdit {
+  path: string;
+  /** The text that was searched: the editor's for the open file, the file on disk otherwise. */
+  text: string;
+  matches: Match[];
+}
+
+/**
+ * Replaces the chosen matches. Nothing changes unless every file still holds the searched
+ * text; a failed write stops the run and says which files were already changed.
+ */
+export async function replaceInProject(edits: ProjectEdit[], replacement: string): Promise<void> {
+  if (!(await settleEdits())) return;
+  const gen = session.generation;
+  if ((await guarded(() => ipc.backups(true))) === undefined) return;
+
+  const changed: string[] = [];
+  let inEditor = false;
+  const done = await betweenSaves(async () => {
+    if (gen !== session.generation) return false;
+    const open = state.openKind === "text" ? state.openPath : null;
+    const mine = edits.find((e) => e.path === open);
+    const others = edits.filter((e) => e !== mine);
+    let stale = false;
+    for (const { path, text } of others) {
+      const disk = await ipc.readFile(path).catch(() => null);
+      if (disk === text) continue;
+      stale = true;
+      if (disk !== null && state.texts[path] !== undefined) state.texts[path] = disk;
+    }
+    if (gen !== session.generation) return false;
+    // Checked and applied without yielding, before anything is written.
+    if (!stale && mine) {
+      inEditor =
+        state.openPath === mine.path && !state.conflict && editorBridge.getContent?.() === mine.text &&
+        !!editorBridge.applyChanges?.(
+          mine.matches.map(({ from, to }) => ({ from, to, expected: mine.text.slice(from, to), insert: replacement })),
+        );
+      stale = !inEditor;
+      if (inEditor) changed.push(mine.path);
+    }
+    if (stale) {
+      notify("Nothing was replaced: a file changed since the search. Search again.", "error");
+      return false;
+    }
+    for (const { path, text, matches } of others) {
+      const next = replaceMatches(text, matches, replacement);
+      rememberOwnWrite(path, next);
+      try {
+        await ipc.writeFile(path, next);
+      } catch (e) {
+        const list = changed.length ? `Changed: ${changed.join(", ")}.` : "No files were changed.";
+        notify(`Replace stopped: could not write ${path}: ${errorMessage(e)}. ${list}`, "error");
+        return false;
+      }
+      changed.push(path);
+      if (state.texts[path] !== undefined || /\.(tex|bib)$/.test(path)) state.texts[path] = next;
+    }
+    return true;
+  });
+  if (inEditor) await save();
+  if (changed.length && state.autoCompile) scheduleAutoCompile();
+  if (!done) return;
+  if (inEditor && state.saveState === "error") return; // `save` has said why
+  const count = edits.reduce((sum, e) => sum + e.matches.length, 0);
+  notify(`Replaced ${count} ${count === 1 ? "match" : "matches"}. Earlier text is in Version history.`, "success");
 }

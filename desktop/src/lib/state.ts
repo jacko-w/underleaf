@@ -3,6 +3,7 @@
 import type { Review } from "./overleaf";
 import type { ReviewItem } from "./review";
 import { reactive } from "vue";
+import type { CheckedChange } from "./editorSessions";
 import {
   errorMessage,
   type CompileResult,
@@ -132,6 +133,8 @@ export const state = reactive({
     settingsTab: "index" as "index" | "editor" | "compiler" | "appearance" | "shortcuts" | "agent",
     writingTool: null as WritingTool | null,
     wordCountOpen: false,
+    projectSearch: false,
+    pdfFind: false,
     /** Set by File → New Project; the dashboard opens its "new project" prompt. */
     newProjectRequested: false,
   },
@@ -148,7 +151,9 @@ export type EditorCommand = "find" | "replace" | "gotoLine" | "comment" | "bold"
 export const editorBridge: {
   selection?: () => { position: number; text: string } | null;
   getContent?: () => string | null;
-  setContent?: (text: string) => void;
+  setContent?: (text: string, path: string) => void;
+  /** Applies every change as one undo step, or none if any range no longer holds `expected`. */
+  applyChanges?: (changes: CheckedChange[]) => boolean;
   goto?: (line: number, column?: number, length?: number) => void;
   focus?: () => void;
   /** Runs an editor command (menu bar). */

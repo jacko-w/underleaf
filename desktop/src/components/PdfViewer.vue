@@ -6,6 +6,7 @@ import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
 import workerUrl from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from "pdfjs-dist/legacy/build/pdf.mjs";
 import type { PdfLocation } from "../lib/ipc";
+import { findInPage, indexPage, type PageIndex, type PageMatch } from "../lib/pdfFind";
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -24,7 +25,11 @@ const props = defineProps<{
   highlights?: PdfLocation[];
   highlightVersion?: number;
 }>();
-const emit = defineEmits<{ state: [s: ViewerState]; inverse: [page: number, x: number, y: number] }>();
+const emit = defineEmits<{
+  state: [s: ViewerState];
+  inverse: [page: number, x: number, y: number];
+  found: [index: number, total: number];
+}>();
 
 const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5];
 const PAGE_GAP = 12;
@@ -39,6 +44,7 @@ interface PageSlot {
   renderedScale: number | null;
   task: RenderTask | null;
   textLayer: pdfjs.TextLayer | null;
+  textDivs: HTMLElement[] | null; // set once the text layer on screen is complete
 }
 
 const scroller = ref<HTMLDivElement>();
@@ -108,6 +114,7 @@ async function load(data: Uint8Array) {
     }
     scheduleRender();
     void oldTask?.destroy();
+    if (findQuery) void runFind(false);
   } catch (e) {
     if (token === loadToken) loadError.value = e instanceof Error ? e.message : String(e);
   } finally {
@@ -152,7 +159,7 @@ function buildSlots(sizes: Size[]) {
       el.dataset.page = String(i + 1);
       host.appendChild(el);
     }
-    return { el, ...size, top: 0, heightPx: 0, renderedScale: null, task: null, textLayer: null };
+    return { el, ...size, top: 0, heightPx: 0, renderedScale: null, task: null, textLayer: null, textDivs: null };
   });
   oldEls.slice(sizes.length).forEach((el) => el.remove());
   pageCount.value = slots.length;
@@ -248,8 +255,9 @@ function releasePage(slot: PageSlot) {
   slot.textLayer?.cancel();
   slot.task = null;
   slot.textLayer = null;
+  slot.textDivs = null;
   slot.renderedScale = null;
-  slot.el.querySelectorAll(".pdf-canvas, .textLayer").forEach((n) => {
+  slot.el.querySelectorAll(".pdf-canvas, .textLayer, .pdf-find-highlight").forEach((n) => {
     if (n instanceof HTMLCanvasElement) n.width = n.height = 0; // free the bitmap now
     n.remove();
   });
@@ -334,9 +342,14 @@ async function renderPage(index: number) {
     if (n instanceof HTMLCanvasElement) n.width = n.height = 0;
     n.remove();
   });
+  slot.textDivs = null;
   slot.el.prepend(canvas);
   slot.el.appendChild(textDiv);
-  textLayer.render().catch(() => undefined);
+  textLayer.render().then(() => {
+    if (slots[index] !== slot || slot.textLayer !== textLayer) return;
+    slot.textDivs = textLayer.textDivs;
+    drawMatches(index);
+  }).catch(() => undefined);
 }
 
 function setScale(next: number, nextMode: ZoomMode, debounceRender = false) {
@@ -387,7 +400,138 @@ function gotoPage(page: number) {
   scroller.value?.scrollTo({ top: pageTop(p) });
 }
 
-defineExpose({ zoomIn, zoomOut, setZoom, gotoPage });
+// ---------------------------------------------------------------------------
+// Find
+// ---------------------------------------------------------------------------
+
+const pageTexts = new WeakMap<PDFDocumentProxy, Map<number, PageIndex>>();
+let findQuery = "";
+let findToken = 0;
+let matches: (PageMatch & { page: number })[] = [];
+let active = -1;
+let pendingReveal = false;
+
+async function pageText(from: PDFDocumentProxy, page: number): Promise<PageIndex> {
+  let pages = pageTexts.get(from);
+  if (!pages) pageTexts.set(from, (pages = new Map()));
+  let index = pages.get(page);
+  if (!index) {
+    const content = await (await from.getPage(page)).getTextContent();
+    index = indexPage(content.items.flatMap((item) => ("str" in item ? [item] : [])));
+    pages.set(page, index);
+  }
+  return index;
+}
+
+/** A new query starts at the current page; after a recompile the reader stays where they are. */
+async function runFind(reveal: boolean) {
+  const token = ++findToken;
+  const load = loadToken;
+  const from = doc;
+  const previous = active;
+  matches = [];
+  active = -1;
+  drawAllMatches();
+  if (!from || !findQuery) return emit("found", 0, 0);
+  const found: typeof matches = [];
+  try {
+    for (let page = 1; page <= from.numPages; page++) {
+      const index = await pageText(from, page);
+      if (token !== findToken || load !== loadToken) return;
+      for (const match of findInPage(index, findQuery)) found.push({ page, ...match });
+    }
+  } catch {
+    if (token === findToken && load === loadToken) emit("found", 0, 0);
+    return;
+  }
+  matches = found;
+  if (found.length) {
+    active = reveal
+      ? Math.max(0, found.findIndex((m) => m.page >= currentPage))
+      : Math.min(Math.max(0, previous), found.length - 1);
+  }
+  emit("found", active + 1, found.length);
+  drawAllMatches();
+  if (reveal) revealActive();
+}
+
+function find(query: string) {
+  findQuery = query;
+  active = -1;
+  void runFind(true);
+}
+
+function findNext(step: number) {
+  if (!matches.length) return;
+  active = (active + step + matches.length) % matches.length;
+  emit("found", active + 1, matches.length);
+  drawAllMatches();
+  revealActive();
+}
+
+function clearFind() {
+  find("");
+}
+
+function drawAllMatches() {
+  slots.forEach((_, i) => drawMatches(i));
+}
+
+function drawMatches(index: number) {
+  const slot = slots[index];
+  slot.el.querySelectorAll(".pdf-find-highlight").forEach((n) => n.remove());
+  const divs = slot.textDivs;
+  if (!divs) return;
+  const bounds = slot.el.getBoundingClientRect();
+  if (!bounds.width) return;
+  const range = document.createRange();
+  matches.forEach((match, i) => {
+    if (match.page !== index + 1) return;
+    // One range per text item: a range across items would also cover whole element boxes.
+    for (let item = match.start.item; item <= match.end.item; item++) {
+      const node = divs[item]?.firstChild;
+      if (!node) continue;
+      const length = node.textContent?.length ?? 0;
+      range.setStart(node, item === match.start.item ? Math.min(match.start.offset, length) : 0);
+      range.setEnd(node, item === match.end.item ? Math.min(match.end.offset, length) : length);
+      for (const rect of range.getClientRects()) {
+        const el = document.createElement("div");
+        el.className = i === active ? "pdf-find-highlight active" : "pdf-find-highlight";
+        el.style.left = `${(100 * (rect.left - bounds.left)) / bounds.width}%`;
+        el.style.top = `${(100 * (rect.top - bounds.top)) / bounds.height}%`;
+        el.style.width = `${(100 * rect.width) / bounds.width}%`;
+        el.style.height = `${(100 * rect.height) / bounds.height}%`;
+        slot.el.appendChild(el);
+      }
+    }
+  });
+  if (pendingReveal && matches[active]?.page === index + 1) scrollToActive();
+}
+
+function scrollToActive() {
+  const sc = scroller.value;
+  const el = pagesHost.value?.querySelector<HTMLElement>(".pdf-find-highlight.active");
+  if (!sc || !el) return;
+  pendingReveal = false;
+  const page = el.parentElement as HTMLElement;
+  const left = page.offsetLeft + el.offsetLeft;
+  const visible = left >= sc.scrollLeft && left + el.offsetWidth <= sc.scrollLeft + sc.clientWidth;
+  sc.scrollTo({
+    top: page.offsetTop + el.offsetTop - sc.clientHeight / 3,
+    left: visible ? sc.scrollLeft : left - sc.clientWidth / 2,
+  });
+}
+
+/** Scrolls to the active match, first bringing its page into view if it isn't drawn yet. */
+function revealActive() {
+  const match = matches[active];
+  if (!match) return;
+  pendingReveal = true;
+  if (slots[match.page - 1]?.textDivs) scrollToActive();
+  else scroller.value?.scrollTo({ top: pageTop(match.page) });
+}
+
+defineExpose({ zoomIn, zoomOut, setZoom, gotoPage, find, findNext, clearFind });
 
 // ---------------------------------------------------------------------------
 // SyncTeX
@@ -515,6 +659,16 @@ watch(
   width: 100% !important;
   height: 100% !important;
   display: block;
+}
+:deep(.pdf-find-highlight) {
+  position: absolute;
+  z-index: 2;
+  pointer-events: none;
+  background: rgb(255 210 0 / 0.35);
+  mix-blend-mode: multiply;
+}
+:deep(.pdf-find-highlight.active) {
+  background: rgb(255 130 0 / 0.55);
 }
 :deep(.textLayer) {
   user-select: text;
