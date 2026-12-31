@@ -39,7 +39,11 @@ import {
 import { reviewPassages } from "../lib/review";
 import { insertTemplate } from "../lib/snippets";
 import { FONT_FAMILIES, LINE_HEIGHTS, effectiveEditorTheme, isDarkUi, settings } from "../lib/settings";
-import { compile, editorBridge, markContentDirty, recentlyRan, save, state, type EditorCommand } from "../lib/store";
+import { lineColumn, parseReferences } from "../lib/references";
+import {
+  compile, editorBridge, gotoLocation, markContentDirty, notify, projectReferences, recentlyRan, save, state,
+  type EditorCommand,
+} from "../lib/store";
 
 let cachedVisualExt: Extension | null = null;
 let cachedVimExt: Extension | null = null;
@@ -114,6 +118,47 @@ function commentsExt() {
       return openReview(passages.filter(p => p.from <= pos && p.to >= pos).map(p => p.key));
     } }]),
   ];
+}
+
+const refConf = new Compartment();
+/** Underlines references without a label and labels defined more than once. */
+function referencesExt(): Extension {
+  const doc = view?.state.doc;
+  const path = state.openPath;
+  if (!doc || !path?.endsWith(".tex")) return [];
+  const { labels, checkMissing } = projectReferences({ sync: false });
+  const counts = new Map<string, number>();
+  for (const { key } of labels) counts.set(key, (counts.get(key) ?? 0) + 1);
+  const own = parseReferences(path, doc.toString());
+  const mark = (from: number, to: number, name: string, title: string) =>
+    Decoration.mark({ class: name, attributes: { title } }).range(from, to);
+  const decorations = Decoration.set([
+    ...own.uses.filter(use => checkMissing && !counts.has(use.key))
+      .map(use => mark(use.from, use.to, "ref-missing", "No label matches this reference")),
+    ...own.labels.filter(label => counts.get(label.key)! > 1)
+      .map(label => mark(label.from, label.to, "label-duplicate", "This label is defined more than once")),
+  ], true);
+  return EditorView.decorations.compute(["doc"], state => state.doc === doc ? decorations : Decoration.none);
+}
+
+/** ⌘-click (Ctrl-click off macOS) on a reference goes to its label. */
+function followReference(event: MouseEvent, view: EditorView) {
+  const modifier = navigator.platform.startsWith("Mac") ? event.metaKey : event.ctrlKey;
+  const path = state.openPath;
+  if (!modifier || event.button !== 0 || !path?.endsWith(".tex")) return false;
+  const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+  if (pos === null) return false;
+  const use = parseReferences(path, view.state.doc.toString()).uses.find(u => u.from <= pos && pos <= u.to);
+  if (!use) return false;
+  event.preventDefault();
+  const found = projectReferences().labels.filter(label => label.key === use.key);
+  if (!found.length) notify("No label matches this reference");
+  else {
+    if (found.length > 1) notify("This label is defined more than once: showing the first");
+    const { line, column } = lineColumn(state.texts[found[0].path], found[0].from);
+    void gotoLocation(found[0].path, line, column);
+  }
+  return true;
 }
 
 const layoutConf = new Compartment();
@@ -230,6 +275,8 @@ function extensions(): Extension[] {
     ...staticExtensions,
     layoutConf.of(layoutExt()),
     commentConf.of([]),
+    refConf.of([]),
+    Prec.highest(EditorView.domEventHandlers({ mousedown: followReference })),
     EditorView.domEventHandlers({
       click(event) {
         if (!view?.state.selection.main.empty) return false;
@@ -267,6 +314,7 @@ function setContent(text: string) {
   state.cursor.line = 1;
   state.cursor.col = 1;
   reconfigure(commentConf, commentsExt);
+  reconfigure(refConf, referencesExt);
   if (formatted.value && !cachedVisualExt) void syncLayoutExt();
   if (settings.keybindings !== "default") void syncKeybindingsExt();
 }
@@ -324,6 +372,7 @@ onMounted(() => {
     state: EditorState.create({ doc: state.content, extensions: extensions() }),
   });
   reconfigure(commentConf, commentsExt);
+  reconfigure(refConf, referencesExt);
   if (formatted.value && !cachedVisualExt) void syncLayoutExt();
   if (settings.keybindings !== "default") void syncKeybindingsExt();
   editorBridge.selection = () => {
@@ -365,6 +414,13 @@ watch(() => state.content, (_, __, cleanup) => {
   const timer = setTimeout(() => reconfigure(commentConf, commentsExt), 180);
   cleanup(() => clearTimeout(timer));
 });
+watch(
+  [() => state.openPath, () => state.content, () => Object.values(state.texts), () => state.indexed, () => state.mainDocument],
+  (_, __, cleanup) => {
+    const timer = setTimeout(() => reconfigure(refConf, referencesExt), 300);
+    cleanup(() => clearTimeout(timer));
+  },
+);
 watch([formatted, layered, () => state.info?.overleafName], () => void syncLayoutExt());
 watch(() => settings.keybindings, () => void syncKeybindingsExt());
 watch(() => settings.lineWrapping, () => reconfigure(wrapConf, wrapExt));
@@ -381,6 +437,9 @@ watch(() => settings.spellCheck, () => reconfigure(spellConf, spellExt));
 <style scoped>
 :deep(.cm-editor) {
   height: 100%;
+}
+:deep(.ref-missing), :deep(.label-duplicate) {
+  text-decoration: underline wavy var(--ol-red);
 }
 :deep(.cm-editor.cm-focused) {
   outline: none;

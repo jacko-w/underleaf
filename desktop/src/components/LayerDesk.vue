@@ -4,6 +4,7 @@ import { defaults, loadShortcuts, moveTool, panelPosition, pitch, sides, toolIds
 import { readStored, writeStored } from "../lib/storage";
 import { editorBridge, state } from "../lib/store";
 import { insertTable } from "../lib/menu";
+import { writingTools, type WritingTool } from "../lib/writing";
 import { mountGlass } from "../lib/nativeGlass";
 import { isDarkUi, settings } from "../lib/settings";
 import { imagePreview } from "../lib/imagePreview";
@@ -67,7 +68,7 @@ function close(id: Tool) {
 }
 
 function toggle(id: Tool) {
-  if (id === "symbols" || id === "equations" || id === "citations") ui.writingTool = id;
+  if (id in writingTools) ui.writingTool = id as WritingTool;
   else if (id === "table") insertTable();
   else if (order.value.includes(id)) close(id);
   else setOpen(id, true);
@@ -234,7 +235,7 @@ const showBin = computed(() => drag.value?.tool && (drag.value.held || drag.valu
         :class="{ target: drag?.moving && drag.tool === id, joined: present.has(id) }"
         :style="{ left: col.x+'px', top: col.y+i*pitch+'px' }"
         :title="tools[id].label" :aria-label="tools[id].label" :aria-expanded="order.includes(id)"
-        :disabled="['table', 'symbols', 'equations', 'citations'].includes(id) && state.openKind !== 'text'"
+        :disabled="(id === 'table' || id in writingTools) && state.openKind !== 'text'"
         @pointerdown="start($event, col.side, id)" @click="!$event.detail && toggle(id)">
         <Icon :name="tools[id].icon" :fill="order.includes(id)" />
       </button>

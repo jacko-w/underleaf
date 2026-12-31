@@ -6,6 +6,8 @@ export const tools = {
   symbols: { label: "Symbols", icon: "special_character" },
   equations: { label: "Equation builder", icon: "function" },
   citations: { label: "Citations", icon: "format_quote" },
+  figures: { label: "Insert figure", icon: "image" },
+  references: { label: "Insert reference", icon: "link" },
   table: { label: "Insert table", icon: "table_chart" },
 };
 

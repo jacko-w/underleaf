@@ -15,6 +15,7 @@ import {
 } from "./ipc";
 import { basename } from "./latex";
 import { readStored } from "./storage";
+import type { WritingTool } from "./writing";
 
 export type FileKind = "text" | "image" | "pdf" | "binary";
 export type SaveState = "saved" | "saving" | "unsaved" | "error";
@@ -111,6 +112,8 @@ export const state = reactive({
 
   /** Text of every .tex/.bib file, for autocomplete, word count and outline of other files. */
   texts: {} as Record<string, string>,
+  /** Every source has been read into `texts`. */
+  indexed: false,
 
   ui: {
     visual: false,
@@ -127,7 +130,7 @@ export const state = reactive({
     layout: "split" as Layout,
     settingsOpen: false,
     settingsTab: "index" as "index" | "editor" | "compiler" | "appearance" | "shortcuts" | "agent",
-    writingTool: null as "symbols" | "equations" | "citations" | null,
+    writingTool: null as WritingTool | null,
     wordCountOpen: false,
     /** Set by File → New Project; the dashboard opens its "new project" prompt. */
     newProjectRequested: false,

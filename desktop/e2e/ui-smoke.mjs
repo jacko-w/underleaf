@@ -365,6 +365,20 @@ async function checkWritingTools() {
   await dialog.getByRole("checkbox").check();
   await dialog.getByRole("button", { name: "Insert citation" }).click();
   await checkInsertion("\\cite{knuth,example}");
+
+  await menu("insert.references");
+  await dialog.getByLabel("Search references").fill("eq:gauss");
+  await dialog.getByRole("radio").check();
+  await dialog.getByRole("button", { name: "Insert reference" }).click();
+  await checkInsertion("\\eqref{eq:gauss}");
+
+  await menu("insert.figures");
+  await dialog.getByTitle("figures/leaf.png").click();
+  await dialog.getByLabel("Caption").fill("Another leaf.");
+  await dialog.getByRole("button", { name: "Insert figure" }).click();
+  await page.locator(".cm-line", { hasText: "\\label{fig:leaf-2}" }).waitFor();
+  await page.keyboard.press("Meta+z");
+  if (await firstLine.innerText() !== before) throw new Error("Undo did not remove the figure");
 }
 await checkWritingTools();
 const initial = await source.boundingBox();
