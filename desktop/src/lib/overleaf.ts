@@ -65,7 +65,7 @@ export type ReviewAction =
 export type OverleafError =
   | { kind: "syncInterrupted"; completed: number; reason: OverleafError }
   | { kind: "setup" | "folder"; message: string }
-  | { kind: "signInRequired" | "noProject" | "unlinked" | "timeout" | "selectionMismatch" }
+  | { kind: "signInRequired" | "noProject" | "unlinked" | "incognito" | "timeout" | "selectionMismatch" }
   | { kind: "failed"; command: string; code: number | null }
   | { kind: "invalidResponse"; command: string; version: string | null; code: number; line: number; column: number };
 

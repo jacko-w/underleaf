@@ -1,8 +1,12 @@
 //! Fixed olcli commands. Authentication and session storage belong to olcli.
 pub(crate) mod actions;
 pub(crate) mod checkout;
+pub(crate) mod pause;
 pub(crate) mod sync;
+#[cfg(test)]
+mod testing;
 use crate::AppState;
+use pause::Exchange;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::env;
 use std::path::{Path, PathBuf};
@@ -23,6 +27,8 @@ pub(crate) enum BridgeError {
     SignInRequired,
     NoProject,
     Unlinked,
+    /// The project is local only, so nothing may be exchanged with Overleaf.
+    Incognito,
     SelectionMismatch,
     SyncInterrupted {
         completed: usize,
@@ -166,12 +172,17 @@ fn command() -> Result<Command> {
         }
         bins.push(dir);
     }
-    bins.extend([
-        PathBuf::from("/opt/homebrew/bin"),
-        PathBuf::from("/usr/local/bin"),
-    ]);
-    if let Some(path) = env::var_os("PATH") {
-        bins.extend(env::split_paths(&path).filter(|p| p.is_absolute()));
+    // Tests may only ever reach their own mock, never an installed olcli.
+    if cfg!(test) {
+        bins.extend([PathBuf::from("/bin"), PathBuf::from("/usr/bin")]);
+    } else {
+        bins.extend([
+            PathBuf::from("/opt/homebrew/bin"),
+            PathBuf::from("/usr/local/bin"),
+        ]);
+        if let Some(path) = env::var_os("PATH") {
+            bins.extend(env::split_paths(&path).filter(|p| p.is_absolute()));
+        }
     }
     let path = env::join_paths(bins).map_err(|_| BridgeError::Setup {
         message: "Invalid olcli search path.",
@@ -218,7 +229,7 @@ fn check_exit(args: &[&str], code: Option<i32>) -> Result<()> {
     }
 }
 
-async fn run(args: &[&str], root: Option<&Path>) -> Result<Vec<u8>> {
+async fn run(args: &[&str], root: Option<&Path>, _: &Exchange) -> Result<Vec<u8>> {
     let mut cmd = command()?;
     if let Some(root) = root {
         cmd.current_dir(root);
@@ -256,13 +267,17 @@ async fn run(args: &[&str], root: Option<&Path>) -> Result<Vec<u8>> {
     Ok(output.stdout)
 }
 
-async fn read_json<T: DeserializeOwned>(args: &[&str], root: Option<&Path>) -> Result<T> {
-    let stdout = run(args, root).await?;
+async fn read_json<T: DeserializeOwned>(
+    args: &[&str],
+    root: Option<&Path>,
+    exchange: &Exchange,
+) -> Result<T> {
+    let stdout = run(args, root, exchange).await?;
     match serde_json::from_slice(&stdout) {
         Ok(value) => Ok(value),
         Err(error) => {
             // Raw output and even serde's error text can contain account or manuscript data.
-            let version = run(&["--version"], None)
+            let version = run(&["--version"], None, exchange)
                 .await
                 .ok()
                 .and_then(|v| String::from_utf8(v).ok())
@@ -286,20 +301,75 @@ fn invalid_response(
     }
 }
 
-#[tauri::command]
-pub(crate) async fn overleaf_status() -> Result<AuthStatus> {
-    read_json(STATUS, None).await
+async fn status(records: &Path, open_root: Option<&Path>, now: u64) -> Result<AuthStatus> {
+    let exchange = Exchange::account(records, open_root, now).await?;
+    read_json(STATUS, None, &exchange).await
+}
+
+async fn sign_in(records: &Path, open_root: Option<&Path>, now: u64) -> Result<AuthStatus> {
+    let exchange = Exchange::account(records, open_root, now).await?;
+    run(SIGN_IN, None, &exchange).await?;
+    read_json(STATUS, None, &exchange).await
+}
+
+async fn projects(records: &Path, open_root: Option<&Path>, now: u64) -> Result<Vec<Project>> {
+    let exchange = Exchange::account(records, open_root, now).await?;
+    read_json(PROJECTS, None, &exchange).await
 }
 
 #[tauri::command]
-pub(crate) async fn overleaf_sign_in() -> Result<AuthStatus> {
-    run(SIGN_IN, None).await?;
-    overleaf_status().await
+pub(crate) async fn overleaf_status(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<AuthStatus> {
+    let records = pause::records_dir(&app)?;
+    status(
+        &records,
+        state.open_root().as_deref(),
+        crate::backups::now(),
+    )
+    .await
 }
 
 #[tauri::command]
-pub(crate) async fn overleaf_projects() -> Result<Vec<Project>> {
-    read_json(PROJECTS, None).await
+pub(crate) async fn overleaf_sign_in(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<AuthStatus> {
+    let records = pause::records_dir(&app)?;
+    sign_in(
+        &records,
+        state.open_root().as_deref(),
+        crate::backups::now(),
+    )
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn overleaf_projects(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<Project>> {
+    let records = pause::records_dir(&app)?;
+    projects(
+        &records,
+        state.open_root().as_deref(),
+        crate::backups::now(),
+    )
+    .await
+}
+
+/// The returned exchange is held until the caller has finished with the review.
+async fn fetch_review(records: &Path, root: &Path) -> Result<(Review, Exchange)> {
+    let exchange = Exchange::project(records, root).await?;
+    let project_id = checkout::linked_id(root)?;
+    let mut review: Review = read_json(REVIEW, Some(root), &exchange).await?;
+    if checkout::linked_id(root)? != project_id {
+        return Err(BridgeError::Unlinked);
+    }
+    review.project_id = project_id;
+    review.refreshed = crate::backups::now();
+    Ok((review, exchange))
 }
 
 #[tauri::command]
@@ -308,13 +378,7 @@ pub(crate) async fn overleaf_review(
     state: tauri::State<'_, AppState>,
 ) -> Result<Review> {
     let root = state.open_root().ok_or(BridgeError::NoProject)?;
-    let project_id = checkout::linked_id(&root)?;
-    let mut review: Review = read_json(REVIEW, Some(&root)).await?;
-    if checkout::linked_id(&root)? != project_id {
-        return Err(BridgeError::Unlinked);
-    }
-    review.project_id = project_id;
-    review.refreshed = crate::backups::now();
+    let (mut review, _exchange) = fetch_review(&pause::records_dir(&app)?, &root).await?;
     let cache_root = root.clone();
     let cache_data = serde_json::to_vec_pretty(&review).ok();
     review.cache_failed = match cache_data {

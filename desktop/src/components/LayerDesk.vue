@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { defaults, loadShortcuts, moveTool, panelPosition, pitch, sides, toolIds, tools, workspace, type Side, type Tool } from "../lib/layers";
+import { defaults, loadShortcuts, moveTool, needsOverleaf, panelPosition, pitch, sides, toolIds, tools, workspace, type Side, type Tool } from "../lib/layers";
 import { readStored, writeStored } from "../lib/storage";
 import { editorBridge, state } from "../lib/store";
 import { writingTools, type WritingTool } from "../lib/writing";
@@ -69,6 +69,7 @@ function close(id: Tool) {
 function toggle(id: Tool) {
   if (id in writingTools) ui.writingTool = id as WritingTool;
   else if (id === "table") ui.writingTool = "tables";
+  else if (id === "incognito") ui.incognitoOpen = true;
   else if (order.value.includes(id)) close(id);
   else setOpen(id, true);
 }
@@ -269,7 +270,7 @@ const showBin = computed(() => drag.value?.tool && (drag.value.held || drag.valu
           <Icon name="add" />
         </button>
       </template>
-      <MenuItem v-for="id in toolIds.filter(t => linked || t !== 'review')" :key="id"
+      <MenuItem v-for="id in toolIds.filter(t => linked || !needsOverleaf(t))" :key="id"
         :icon="tools[id].icon" :checked="pinned(id)"
         @select="choose(id, pinned(id) ? 'hidden' : 'left')">
         {{ tools[id].label }}

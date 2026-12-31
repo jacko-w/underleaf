@@ -9,10 +9,12 @@ export const tools = {
   figures: { label: "Insert figure", icon: "image" },
   references: { label: "Insert reference", icon: "link" },
   table: { label: "Table editor", icon: "table_chart" },
+  incognito: { label: "Edit incognito", icon: "visibility_off" },
 };
 
 export type Tool = keyof typeof tools;
 export type Side = "left" | "right";
+export const needsOverleaf = (id: Tool) => id === "review" || id === "incognito";
 export const sides: Side[] = ["left", "right"];
 export const toolIds = Object.keys(tools) as Tool[];
 
@@ -55,10 +57,8 @@ const margin = 76;
 const minimumPdf = 260;
 
 export function workspace(width: number, height: number, prefs: Shortcuts, open: Tool[], linked: boolean, priority?: Tool) {
-  const columns = {
-    left: prefs.left.filter(id => id !== "review" || linked),
-    right: prefs.right.filter(id => id !== "review" || linked),
-  };
+  const available = (id: Tool) => linked || !needsOverleaf(id);
+  const columns = { left: prefs.left.filter(available), right: prefs.right.filter(available) };
   // Native menu commands can reveal a tool without pinning its shortcut.
   for (const id of open) {
     if (!columns.left.includes(id) && !columns.right.includes(id)) columns[id === "pdf" ? "right" : "left"].push(id);

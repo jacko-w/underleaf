@@ -3,12 +3,14 @@ import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, r
 import { ipc } from "../lib/ipc";
 import { notify, closeProject, diagnostics, renameProject, state, toggleOutline } from "../lib/store";
 import { revealProject } from "../lib/actions";
+import { incognitoLabel } from "../lib/incognito";
 import Icon from "./Icon.vue";
 import Logo from "./Logo.vue";
 import RecompileButton from "./RecompileButton.vue";
 import ToolbarButton from "./ToolbarButton.vue";
 
 const SyncDialog = defineAsyncComponent(() => import("./SyncDialog.vue"));
+const IncognitoDialog = defineAsyncComponent(() => import("./IncognitoDialog.vue"));
 const VersionHistory = defineAsyncComponent(() => import("./VersionHistory.vue"));
 
 defineEmits<{ workspace: [] }>();
@@ -125,6 +127,11 @@ function toggleLogs() {
         {{ saveStatus.text }}
         <span v-if="state.info?.overleafName" class="ml-2" :title="state.info.overleafName">Linked to Overleaf</span>
       </span>
+      <button v-if="state.incognito" class="flex shrink-0 items-center gap-1 rounded px-2 py-1 text-[12px] font-semibold hover:bg-header-hover"
+        title="Edit incognito" @click="state.ui.incognitoOpen = true">
+        <Icon name="visibility_off" :size="15" />
+        {{ incognitoLabel(state.incognito, now) }}
+      </button>
     </div>
 
     <div class="flex-1" />
@@ -150,7 +157,13 @@ function toggleLogs() {
       @click="state.ui.showReview = !state.ui.showReview"
     />
     <ToolbarButton v-if="state.info?.overleafName" icon="sync" label="Sync" @click="state.ui.syncOpen = true" />
-    <SyncDialog v-if="state.ui.syncOpen && state.info" :key="state.info.root" @close="state.ui.syncOpen = false" />
+    <SyncDialog v-if="state.ui.syncOpen && state.info && !state.incognito" :key="state.info.root" @close="state.ui.syncOpen = false" />
+    <ToolbarButton v-if="state.info?.overleafName" icon="visibility_off" label="Incognito" :active="!!state.incognito" @click="state.ui.incognitoOpen = true" />
+    <!-- While paused, everything that opens Sync lands here instead. -->
+    <IncognitoDialog
+      v-if="state.info && (state.ui.incognitoOpen || (state.ui.syncOpen && state.incognito))"
+      :key="state.info.root"
+    />
     <ToolbarButton icon="history" label="Version history" @click="historyOpen = true" />
     <VersionHistory v-if="historyOpen" @close="historyOpen = false" />
     <ToolbarButton icon="toc" label="Outline" :active="(state.ui.layers || !state.ui.showReview) && state.ui.showOutline" @click="toggleOutline" />

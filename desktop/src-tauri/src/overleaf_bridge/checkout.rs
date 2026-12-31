@@ -1,4 +1,4 @@
-use super::{run, BridgeError, Result};
+use super::{pause, run, BridgeError, Exchange, Result};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Write};
@@ -100,7 +100,7 @@ fn link_existing(root: &Path, link: &Link) -> Result<()> {
     Ok(())
 }
 
-async fn pull(root: &Path, id: &str) -> Result<()> {
+async fn pull(root: &Path, id: &str, exchange: &Exchange) -> Result<()> {
     if fs::read_dir(root)
         .map_err(|_| FOLDER_ERROR)?
         .next()
@@ -111,13 +111,18 @@ async fn pull(root: &Path, id: &str) -> Result<()> {
         });
     }
     let dir = root.to_str().ok_or(FOLDER_ERROR)?;
-    run(&["pull", "--", id, dir], None).await?;
+    run(&["pull", "--", id, dir], None, exchange).await?;
     if !matches!(read_link(root)?, Some(link) if link.project_id == id) {
         return Err(BridgeError::Folder {
             message: "Could not verify the downloaded project's link.",
         });
     }
     ensure_ignores(root)
+}
+
+pub(super) async fn download_project(records: &Path, root: &Path, id: &str) -> Result<()> {
+    let exchange = Exchange::checkout(records, root, id).await?;
+    pull(root, id, &exchange).await
 }
 
 #[tauri::command]
@@ -133,7 +138,7 @@ pub(crate) async fn overleaf_checkout(
     })?;
     match action {
         Action::Pull => {
-            pull(&root, &link.project_id).await?;
+            download_project(&pause::records_dir(&app)?, &root, &link.project_id).await?;
             tokio::task::spawn_blocking(move || crate::backups::History::open(&app, &root)?.capture(true))
                 .await.map_err(|_| FOLDER_ERROR)?.map_err(|_| BridgeError::Folder {
                     message: "Project downloaded, but the initial backup failed. Open the local folder and retry in Version history.",
@@ -213,7 +218,7 @@ mod tests {
         let root = folder("occupied");
         fs::write(root.join(".hidden"), "keep").unwrap();
         assert!(matches!(
-            pull(&root, "sample-project").await,
+            pull(&root, "sample-project", &Exchange::test()).await,
             Err(BridgeError::Folder { .. })
         ));
         fs::remove_dir_all(root).unwrap();

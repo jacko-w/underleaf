@@ -1,4 +1,4 @@
-use super::{checkout::linked_id, run, AppState, BridgeError, Result};
+use super::{checkout::linked_id, pause, run, AppState, BridgeError, Exchange, Result};
 use serde::Deserialize;
 use std::path::Path;
 
@@ -47,7 +47,12 @@ fn occurrence(source: &str, text: &str, position: usize) -> Result<usize> {
     Err(BridgeError::SelectionMismatch)
 }
 
-async fn apply(root: &Path, project_id: &str, action: ReviewAction) -> Result<()> {
+async fn apply(
+    root: &Path,
+    project_id: &str,
+    action: ReviewAction,
+    exchange: &Exchange,
+) -> Result<()> {
     if linked_id(root)? != project_id {
         return Err(BridgeError::Unlinked);
     }
@@ -59,7 +64,8 @@ async fn apply(root: &Path, project_id: &str, action: ReviewAction) -> Result<()
             position,
             body,
         } => {
-            let bytes = run(&["download", "--output", "-", "--", path], Some(root)).await?;
+            let args = ["download", "--output", "-", "--", path];
+            let bytes = run(&args, Some(root), exchange).await?;
             let source = String::from_utf8(bytes).map_err(|_| BridgeError::SelectionMismatch)?;
             let n = occurrence(&source.replace("\r\n", "\n"), text, *position)?;
             if linked_id(root)? != project_id {
@@ -85,18 +91,29 @@ async fn apply(root: &Path, project_id: &str, action: ReviewAction) -> Result<()
         ReviewAction::Accept { id } => &["changes", "accept", "--json", "--", id],
         ReviewAction::Reject { id } => &["changes", "reject", "--json", "--yes", "--", id],
     };
-    run(args, Some(root)).await?;
+    run(args, Some(root), exchange).await?;
     Ok(())
+}
+
+pub(super) async fn review_action(
+    records: &Path,
+    root: &Path,
+    project_id: &str,
+    action: ReviewAction,
+) -> Result<()> {
+    let exchange = Exchange::project(records, root).await?;
+    apply(root, project_id, action, &exchange).await
 }
 
 #[tauri::command]
 pub(crate) async fn overleaf_review_action(
+    app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     project_id: String,
     action: ReviewAction,
 ) -> Result<()> {
     let root = state.open_root().ok_or(BridgeError::NoProject)?;
-    apply(&root, &project_id, action).await
+    review_action(&pause::records_dir(&app)?, &root, &project_id, action).await
 }
 
 #[cfg(test)]

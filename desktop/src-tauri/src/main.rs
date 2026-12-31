@@ -774,6 +774,7 @@ fn main() {
                     .set_background_color(Some(tauri::window::Color(255, 255, 255, 255)))?;
             }
             menu::install(app.handle())?;
+            overleaf_bridge::pause::watch(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -793,6 +794,10 @@ fn main() {
             overleaf_bridge::checkout::overleaf_checkout,
             overleaf_bridge::overleaf_review,
             overleaf_bridge::actions::overleaf_review_action,
+            overleaf_bridge::pause::incognito_status,
+            overleaf_bridge::pause::set_incognito,
+            overleaf_bridge::pause::release_now,
+            overleaf_bridge::pause::end_incognito,
             open_project,
             create_project,
             close_project,

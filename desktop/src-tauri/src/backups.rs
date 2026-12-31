@@ -50,7 +50,7 @@ impl History {
         Self::at(&app.path().app_local_data_dir()?, root)
     }
 
-    fn at(data: &Path, root: &Path) -> Result<Self> {
+    pub(crate) fn at(data: &Path, root: &Path) -> Result<Self> {
         let root = root.canonicalize()?;
         let current = data.join("backups");
         let previous = data.with_file_name("me.aliperti.texcraft").join("backups");

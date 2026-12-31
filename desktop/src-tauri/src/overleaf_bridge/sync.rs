@@ -1,11 +1,11 @@
 //! Explicit, version-checked text sync. Bulk olcli sync may replace a document
 //! with an upload, and even its dry run can write to the working directory.
-use super::{checkout::linked_id, read_json, run, AppState, BridgeError, Result};
+use super::{checkout::linked_id, pause, read_json, run, AppState, BridgeError, Exchange, Result};
 use crate::backups::History;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, State};
 use texcraft_core::project::{Project, MAX_TEXT_FILE_BYTES};
 use tokio::sync::Mutex;
 
@@ -17,6 +17,8 @@ const CHANGED: BridgeError = BridgeError::Folder {
 const IO: BridgeError = BridgeError::Folder {
     message: "Could not safely read or save the project. Check file access and free space.",
 };
+const REVIEW_NEEDED: &str = "A new file, figure or conflict needs your review.";
+const UNVERIFIED: &str = "The sync could not be verified. Compare before retrying.";
 const FORMAT: BridgeError = BridgeError::Folder {
     message: "Unexpected olcli diff output. Check the installed olcli version.",
 };
@@ -40,7 +42,7 @@ pub(crate) struct File {
     has_remote: bool,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, PartialEq, Debug)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Comparison {
     project_id: String,
@@ -103,11 +105,16 @@ fn differences(output: &str) -> Result<Vec<(char, String)>> {
     Ok(files)
 }
 
-async fn diff(root: &Path, id: &str) -> Result<Vec<(char, String)>> {
+pub(super) async fn forget_comparison() {
+    *LAST_COMPARISON.lock().await = None;
+}
+
+async fn diff(root: &Path, id: &str, exchange: &Exchange) -> Result<Vec<(char, String)>> {
     if linked_id(root)? != id {
         return Err(CHANGED);
     }
-    let bytes = run(&["diff", "--name-only", "--", id, "."], Some(root)).await?;
+    let args = ["diff", "--name-only", "--", id, "."];
+    let bytes = run(&args, Some(root), exchange).await?;
     differences(std::str::from_utf8(&bytes).map_err(|_| FORMAT)?)
 }
 
@@ -152,8 +159,9 @@ fn local(root: &Path, path: &str) -> Result<Option<String>> {
     local_bytes(root, path)?.map(text).transpose()
 }
 
-async fn download(root: &Path, id: &str, path: &str) -> Result<Vec<u8>> {
-    run(&["download", "--output", "-", "--", path, id], Some(root)).await
+async fn download(root: &Path, id: &str, path: &str, exchange: &Exchange) -> Result<Vec<u8>> {
+    let args = ["download", "--output", "-", "--", path, id];
+    run(&args, Some(root), exchange).await
 }
 
 fn scratch(dir: &Path, name: &str, value: &str) -> Result<String> {
@@ -169,6 +177,7 @@ async fn inspect(
     meta: &Metadata,
     kind: char,
     path: String,
+    exchange: &Exchange,
 ) -> Result<File> {
     let mut file = File {
         path,
@@ -207,7 +216,7 @@ async fn inspect(
         return Ok(file);
     }
     if kind != 'A' {
-        file.remote = Some(text(download(root, id, path).await?)?);
+        file.remote = Some(text(download(root, id, path, exchange).await?)?);
     }
     // A no-op edit preview confirms the downloaded text matches the live OT version.
     let from = scratch(dir, "remote.txt", file.remote.as_deref().unwrap_or(""))?;
@@ -224,6 +233,7 @@ async fn inspect(
             id,
         ],
         Some(root),
+        exchange,
     )
     .await;
     let _ = fs::remove_file(from);
@@ -249,15 +259,16 @@ async fn inspect(
     Ok(file)
 }
 
-async fn compare(root: &Path, dir: &Path, id: &str) -> Result<Comparison> {
-    let differences = diff(root, id).await?;
+async fn compare(root: &Path, dir: &Path, id: &str, exchange: &Exchange) -> Result<Comparison> {
+    let differences = diff(root, id, exchange).await?;
     // A timed-out edit may already have landed. Only advance its base if
     // a fresh read confirms equality. Never replay a write during comparison.
     let pending = dir.join("unconfirmed");
     if let Ok(path) = fs::read_to_string(&pending) {
         if safe_path(&path) && source(&path) && !differences.iter().any(|(_, p)| p == &path) {
             if let Some(value) = local(root, &path)? {
-                if text(download(root, id, &path).await?)? == value && linked_id(root)? == id {
+                let remote = text(download(root, id, &path, exchange).await?)?;
+                if remote == value && linked_id(root)? == id {
                     save_base(&Project::open(root).map_err(|_| IO)?, &path, &value).await?;
                     fs::remove_file(pending).map_err(|_| IO)?;
                 }
@@ -269,7 +280,7 @@ async fn compare(root: &Path, dir: &Path, id: &str) -> Result<Comparison> {
             .map_err(|_| IO)?;
     let mut files = Vec::new();
     for (kind, path) in differences {
-        files.push(inspect(root, dir, id, &meta, kind, path).await?);
+        files.push(inspect(root, dir, id, &meta, kind, path, exchange).await?);
     }
     Ok(Comparison {
         project_id: id.into(),
@@ -284,7 +295,13 @@ fn unchanged(root: &Path, id: &str, file: &File) -> Result<()> {
     Ok(())
 }
 
-async fn apply(project: &Project, dir: &Path, id: &str, resolution: &Resolution) -> Result<()> {
+async fn apply(
+    project: &Project,
+    dir: &Path,
+    id: &str,
+    resolution: &Resolution,
+    exchange: &Exchange,
+) -> Result<()> {
     let root = project.root();
     let Resolution { file, text: result } = resolution;
     let path = file.path.as_str();
@@ -301,12 +318,12 @@ async fn apply(project: &Project, dir: &Path, id: &str, resolution: &Resolution)
             args.push("--create");
         }
         args.extend(["--", path, id]);
-        let sent = run(&args, Some(root)).await;
+        let sent = run(&args, Some(root), exchange).await;
         let _ = fs::remove_file(from);
         let _ = fs::remove_file(base);
         sent?;
         // Confirm the pushed text landed intact on Overleaf (skip for pull-only files).
-        if text(download(root, id, path).await?)? != *result {
+        if text(download(root, id, path, exchange).await?)? != *result {
             return Err(CHANGED);
         }
     }
@@ -337,49 +354,83 @@ fn history(app: &AppHandle, root: &Path) -> Result<History> {
     History::open(app, root).map_err(|_| IO)
 }
 
+/// Reads both copies. While paused this is only allowed to prepare a release that is due.
+async fn compare_project(records: &Path, dir: &Path, root: &Path, now: u64) -> Result<Comparison> {
+    let exchange = match Exchange::project(records, root).await {
+        Err(BridgeError::Incognito) => Exchange::due(records, root, now).await?,
+        other => other?,
+    };
+    let _guard = SYNC.lock().await;
+    let id = linked_id(root)?;
+    let comparison = compare(root, dir, &id, &exchange).await?;
+    *LAST_COMPARISON.lock().await = Some((root.to_owned(), comparison.clone()));
+    Ok(comparison)
+}
+
 #[tauri::command]
 pub(crate) async fn compare_overleaf(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Comparison> {
-    let _guard = SYNC.lock().await;
     let root = state.open_root().ok_or(BridgeError::NoProject)?;
-    let id = linked_id(&root)?;
+    let records = pause::records_dir(&app)?;
     let storage = history(&app, &root)?;
-    let comparison = compare(&root, &storage.dir, &id).await?;
-    *LAST_COMPARISON.lock().await = Some((root, comparison.clone()));
-    Ok(comparison)
+    compare_project(&records, &storage.dir, &root, crate::backups::now()).await
+}
+
+fn unfinished(text: &str) -> bool {
+    text.contains('\0')
+        || text.len() as u64 > MAX_TEXT_FILE_BYTES
+        || text
+            .lines()
+            .any(|s| s.starts_with("<<<<<<<") || s.starts_with(">>>>>>>") || s == "=======")
 }
 
 fn validate(current: &Comparison, resolutions: &[Resolution]) -> Result<()> {
-    if resolutions.is_empty()
-        || resolutions.iter().any(|r| {
-            r.file.blocked.is_some()
-                || !current.files.contains(&r.file)
-                || r.text.contains('\0')
-                || r.text.len() as u64 > MAX_TEXT_FILE_BYTES
-                || r.text
-                    .lines()
-                    .any(|s| s.starts_with("<<<<<<<") || s.starts_with(">>>>>>>") || s == "=======")
-        })
-    {
+    if resolutions.iter().any(|r| {
+        r.file.blocked.is_some() || !current.files.contains(&r.file) || unfinished(&r.text)
+    }) {
         return Err(CHANGED);
     }
     Ok(())
 }
 
-#[tauri::command]
-pub(crate) async fn sync_overleaf(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    project_id: String,
+/// An unattended release sends every pending edit or nothing. Files that only exist on
+/// Overleaf aren't pending edits.
+fn needs_review(root: &Path, current: &Comparison, resolutions: &[Resolution]) -> bool {
+    current.files.iter().any(|file| {
+        // Blocked files are reported without their contents, so ask the disk.
+        let pending = file.local.is_some()
+            || (file.blocked.is_some() && root.join(&file.path).symlink_metadata().is_ok());
+        pending
+            && (file.blocked.is_some()
+                || file.remote.is_none()
+                || !resolutions
+                    .iter()
+                    .any(|r| r.file.path == file.path && !unfinished(&r.text)))
+    })
+}
+
+/// The whole of a sync. `release` is set only for the scheduled release of a paused
+/// project, which must still be authorised when it gets here.
+async fn sync_project(
+    state: &AppState,
+    (project, storage): (Project, History),
+    records: &Path,
+    now: u64,
+    project_id: &str,
     resolutions: Vec<Resolution>,
+    release: bool,
 ) -> Result<()> {
+    let root = project.root();
+    // The gate always comes before the sync mutex.
+    let exchange = if release {
+        Exchange::release(records, root, now).await?
+    } else {
+        Exchange::project(records, root).await?
+    };
     let _guard = SYNC.lock().await;
     let _compile = state.compile_lock.lock().await;
-    let project = state.project().map_err(|_| BridgeError::NoProject)?;
-    let root = project.root();
-    let storage = history(&app, root)?;
     // Reuse the just-completed comparison instead of re-downloading and re-probing every file;
     // local files are verified against disk below and Overleaf enforces `--expected-version`.
     let cached = LAST_COMPARISON
@@ -389,21 +440,74 @@ pub(crate) async fn sync_overleaf(
         .filter(|(cached_root, c)| cached_root == root && c.project_id == project_id)
         .map(|(_, c)| c);
     let current = match cached {
-        Some(c) => c,
-        None => compare(root, &storage.dir, &project_id).await?,
+        Some(c) if !release => c,
+        seen => {
+            let fresh = compare(root, &storage.dir, project_id, &exchange).await?;
+            // Nobody is watching a release: it must act on exactly what was just resolved.
+            if release && seen.is_some_and(|seen| seen != fresh) {
+                return Err(CHANGED);
+            }
+            fresh
+        }
     };
+    if release && needs_review(root, &current, &resolutions) {
+        exchange.block(REVIEW_NEEDED)?;
+        return Err(BridgeError::Folder {
+            message: REVIEW_NEEDED,
+        });
+    }
+    // A release may have nothing to send; a manual sync always selects something.
+    if !release && resolutions.is_empty() {
+        return Err(CHANGED);
+    }
     validate(&current, &resolutions)?;
-    for resolution in &resolutions {
-        unchanged(root, &project_id, &resolution.file)?;
+    for (index, resolution) in resolutions.iter().enumerate() {
+        let path = &resolution.file.path;
+        if release && resolutions[..index].iter().any(|r| &r.file.path == path) {
+            return Err(CHANGED);
+        }
+        if release && resolution.file.local.is_none() {
+            return Err(CHANGED);
+        }
+        unchanged(root, project_id, &resolution.file)?;
     }
     storage.clone().sync_snapshot(false).await.map_err(|_| IO)?;
+    if release {
+        if state.open_root().as_deref() != Some(root) {
+            return Err(CHANGED);
+        }
+        exchange.spend()?;
+    }
+    let sent = send(state, &project, storage, &current, &resolutions, &exchange).await;
+    if release {
+        match &sent {
+            Ok(()) => exchange.complete()?,
+            // If this can't be saved either, the record stays `Running` and blocks later.
+            Err(_) => {
+                let _ = exchange.block(UNVERIFIED);
+            }
+        }
+    }
+    sent
+}
+
+async fn send(
+    state: &AppState,
+    project: &Project,
+    storage: History,
+    current: &Comparison,
+    resolutions: &[Resolution],
+    exchange: &Exchange,
+) -> Result<()> {
+    let root = project.root();
+    let project_id = &current.project_id;
     let pending = storage.dir.join("unconfirmed");
     for (completed, resolution) in resolutions.iter().enumerate() {
         if state.open_root().as_deref() != Some(root) {
             return Err(CHANGED);
         }
         fs::write(&pending, &resolution.file.path).map_err(|_| IO)?;
-        if let Err(reason) = apply(&project, &storage.dir, &project_id, resolution).await {
+        if let Err(reason) = apply(project, &storage.dir, project_id, resolution, exchange).await {
             return Err(BridgeError::SyncInterrupted {
                 completed,
                 reason: Box::new(reason),
@@ -414,7 +518,7 @@ pub(crate) async fn sync_overleaf(
     // Only fetch a full trailing project diff when every differing file was synced, so a
     // partial sync doesn't download the entire remote zip just to learn diffs remain.
     let verified_all = if resolutions.len() == current.files.len() {
-        let remaining = diff(root, &project_id).await?;
+        let remaining = diff(root, project_id, exchange).await?;
         if remaining
             .iter()
             .any(|(_, path)| resolutions.iter().any(|r| &r.file.path == path))
@@ -429,23 +533,50 @@ pub(crate) async fn sync_overleaf(
 }
 
 #[tauri::command]
-pub(crate) async fn copy_remote_file(
+pub(crate) async fn sync_overleaf(
+    app: AppHandle,
     state: State<'_, AppState>,
     project_id: String,
-    path: String,
-    parent: PathBuf,
+    resolutions: Vec<Resolution>,
+    release: Option<bool>,
 ) -> Result<()> {
-    let root = state.open_root().ok_or(BridgeError::NoProject)?;
+    let project = state.project().map_err(|_| BridgeError::NoProject)?;
+    let storage = history(&app, project.root())?;
+    let release = release.unwrap_or(false);
+    let result = sync_project(
+        &state,
+        (project, storage),
+        &pause::records_dir(&app)?,
+        crate::backups::now(),
+        &project_id,
+        resolutions,
+        release,
+    )
+    .await;
+    if release {
+        let _ = app.emit(pause::CHANGED_EVENT, ());
+    }
+    result
+}
+
+async fn copy_remote(
+    records: &Path,
+    root: &Path,
+    project_id: &str,
+    path: &str,
+    parent: &Path,
+) -> Result<()> {
+    let exchange = Exchange::project(records, root).await?;
     let parent = parent.canonicalize().map_err(|_| IO)?;
-    if parent.starts_with(&root)
-        || !diff(&root, &project_id)
+    if parent.starts_with(root)
+        || !diff(root, project_id, &exchange)
             .await?
             .iter()
-            .any(|(k, p)| *k != 'A' && p == &path)
+            .any(|(k, p)| *k != 'A' && p == path)
     {
         return Err(CHANGED);
     }
-    let bytes = download(&root, &project_id, &path).await?;
+    let bytes = download(root, project_id, path, &exchange).await?;
     let name = path.rsplit('/').next().ok_or(IO)?;
     use std::io::Write;
     fs::File::create_new(parent.join(format!("Overleaf-{name}")))
@@ -453,20 +584,45 @@ pub(crate) async fn copy_remote_file(
         .map_err(|_| IO)
 }
 
+#[tauri::command]
+pub(crate) async fn copy_remote_file(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    project_id: String,
+    path: String,
+    parent: PathBuf,
+) -> Result<()> {
+    let root = state.open_root().ok_or(BridgeError::NoProject)?;
+    let records = pause::records_dir(&app)?;
+    copy_remote(&records, &root, &project_id, &path, &parent).await
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum DraftKind {
+    Sync,
+    Review,
+}
+
 // A draft is private to the checkout. Loading it never schedules a write.
 #[tauri::command]
 pub(crate) async fn sync_draft(
     app: AppHandle,
     state: State<'_, AppState>,
+    kind: DraftKind,
     draft: Option<String>,
 ) -> Result<Option<String>> {
     let root = state.open_root().ok_or(BridgeError::NoProject)?;
     tokio::task::spawn_blocking(move || {
         linked_id(&root)?;
         let dir = history(&app, &root)?.dir;
-        let path = dir.join("sync-draft.json");
+        let (name, temp) = match kind {
+            DraftKind::Sync => ("sync-draft.json", ".draft.tmp"),
+            DraftKind::Review => ("review-draft.json", ".review-draft.tmp"),
+        };
+        let path = dir.join(name);
         if let Some(data) = draft {
-            let tmp = dir.join(".draft.tmp");
+            let tmp = dir.join(temp);
             fs::write(&tmp, data).map_err(|_| IO)?;
             fs::rename(tmp, path).map_err(|_| IO)?;
             return Ok(None);
@@ -483,6 +639,7 @@ pub(crate) async fn sync_draft(
 
 #[cfg(test)]
 mod tests {
+    use super::super::testing::{mock, Paper};
     use super::*;
 
     #[test]
@@ -520,15 +677,24 @@ mod tests {
         };
         let name = "main.tex".to_owned();
         fs::write(root.join(&name), "unsynced").unwrap();
-        assert!(inspect(&root, &root, "sample", &meta, 'M', name.clone())
-            .await
-            .unwrap()
-            .blocked
-            .is_some());
+        assert!(inspect(
+            &root,
+            &root,
+            "sample",
+            &meta,
+            'M',
+            name.clone(),
+            &Exchange::test()
+        )
+        .await
+        .unwrap()
+        .blocked
+        .is_some());
         meta.last_pull = Some("2026-01-01".into());
         meta.remote_manifest = Some(vec![name.clone()]);
         for (kind, path) in [('M', "main.tex"), ('A', "main.tex"), ('M', "plot.png")] {
-            let file = inspect(&root, &root, "sample", &meta, kind, path.into())
+            let exchange = Exchange::test();
+            let file = inspect(&root, &root, "sample", &meta, kind, path.into(), &exchange)
                 .await
                 .unwrap();
             assert!(file.blocked.is_some());
@@ -569,5 +735,410 @@ mod tests {
         std::os::unix::fs::symlink(&root, root.join(".olcli-base")).unwrap();
         assert!(local(&root, ".olcli-base/main.tex").is_err());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    const NOW: u64 = 1_000_000_000;
+    const AT: u64 = NOW + 3_600_000;
+
+    /// Sends the local copy of every file that has one, as the UI would for plain pushes.
+    fn keep_local(current: &Comparison) -> Vec<Resolution> {
+        current
+            .files
+            .iter()
+            .filter(|f| f.blocked.is_none())
+            .filter_map(|f| {
+                Some(Resolution {
+                    text: f.local.clone()?,
+                    file: f.clone(),
+                })
+            })
+            .collect()
+    }
+
+    async fn compared(paper: &Paper, now: u64) -> Result<Vec<Resolution>> {
+        let dir = paper.history().dir;
+        let current = compare_project(&paper.data, &dir, &paper.root, now).await?;
+        Ok(keep_local(&current))
+    }
+
+    async fn run_sync(
+        paper: &Paper,
+        now: u64,
+        id: &str,
+        resolutions: Vec<Resolution>,
+        release: bool,
+    ) -> Result<()> {
+        let state = paper.state();
+        sync_project(
+            &state,
+            paper.opened(),
+            &paper.data,
+            now,
+            id,
+            resolutions,
+            release,
+        )
+        .await
+    }
+
+    async fn scheduled(tag: &str) -> Paper {
+        let paper = Paper::new(tag, tag);
+        pause::set(&paper.data, &paper.root, Some(AT), NOW)
+            .await
+            .unwrap();
+        paper
+    }
+
+    fn state_of(paper: &Paper, now: u64) -> Option<serde_json::Value> {
+        let status = pause::status(&paper.data, &paper.root, now).unwrap();
+        status.map(|s| serde_json::to_value(s).unwrap()["state"].clone())
+    }
+
+    fn refused<T>(result: Result<T>) -> bool {
+        matches!(result, Err(BridgeError::Incognito))
+    }
+
+    #[tokio::test]
+    async fn every_entry_point_refuses_a_paused_project() {
+        use super::super::{actions, checkout, fetch_review, projects, sign_in, status};
+        let paper = scheduled("paused").await;
+        let (records, root) = (paper.data.clone(), paper.root.clone());
+        let dir = paper.history().dir;
+        let id = "paused";
+
+        assert!(refused(
+            compare_project(&records, &dir, &root, AT - 60_000).await
+        ));
+        assert!(refused(run_sync(&paper, AT, id, Vec::new(), false).await));
+        assert!(refused(
+            run_sync(&paper, AT - 60_000, id, Vec::new(), true).await
+        ));
+        let parent = std::env::temp_dir();
+        assert!(refused(
+            copy_remote(&records, &root, id, "main.tex", &parent).await
+        ));
+        assert!(refused(fetch_review(&records, &root).await));
+        let action = actions::ReviewAction::Resolve {
+            id: "thread".into(),
+        };
+        assert!(refused(
+            actions::review_action(&records, &root, id, action).await
+        ));
+        let open = Some(root.as_path());
+        assert!(refused(status(&records, open, NOW).await));
+        assert!(refused(sign_in(&records, open, NOW).await));
+        assert!(refused(projects(&records, open, NOW).await));
+        let empty = paper.folder("download", "elsewhere");
+        fs::remove_file(empty.join(".olcli.json")).unwrap();
+        assert!(refused(
+            checkout::download_project(&records, &empty, id).await
+        ));
+        assert!(paper.log().is_empty());
+        assert!(!mock().join("olcli.log").exists());
+
+        // Another project still syncs while this one is paused.
+        let other = Paper::new("unpaused", "unpaused");
+        let other_dir = other.history().dir;
+        let current = compare_project(&records, &other_dir, &other.root, NOW)
+            .await
+            .unwrap();
+        let state = other.state();
+        sync_project(
+            &state,
+            other.opened(),
+            &records,
+            NOW,
+            "unpaused",
+            keep_local(&current),
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(other.writes(), 1);
+        assert_eq!(other.overleaf("main.tex"), "edit\n");
+        assert!(paper.log().is_empty());
+        other.remove();
+        paper.remove();
+    }
+
+    #[tokio::test]
+    async fn a_schedule_releases_once_and_only_after_its_deadline() {
+        let paper = scheduled("release").await;
+        let early = AT - 60_000;
+        let mut last = None;
+        assert_eq!(
+            pause::tick(&paper.data, &paper.root, early, &mut last).unwrap(),
+            pause::Tick::Idle
+        );
+        assert!(refused(compared(&paper, early).await));
+        assert!(refused(
+            run_sync(&paper, early, "release", Vec::new(), true).await
+        ));
+        assert!(paper.log().is_empty());
+
+        assert_eq!(
+            pause::tick(&paper.data, &paper.root, AT, &mut last).unwrap(),
+            pause::Tick::Due
+        );
+        let resolutions = compared(&paper, AT).await.unwrap();
+        run_sync(&paper, AT, "release", resolutions, true)
+            .await
+            .unwrap();
+        assert_eq!(paper.writes(), 1);
+        assert_eq!(paper.overleaf("main.tex"), "edit\n");
+        assert_eq!(state_of(&paper, AT), None);
+
+        let calls = paper.log().len();
+        assert!(refused(
+            run_sync(&paper, AT, "release", Vec::new(), true).await
+        ));
+        assert_eq!(paper.log().len(), calls);
+        paper.remove();
+    }
+
+    #[tokio::test]
+    async fn turning_off_without_sending_cancels_a_release_in_progress() {
+        let paper = scheduled("cancelled").await;
+        let resolutions = compared(&paper, AT).await.unwrap();
+        pause::end(&paper.data, &paper.root).await.unwrap();
+        assert!(refused(
+            run_sync(&paper, AT, "cancelled", resolutions, true).await
+        ));
+        assert_eq!(paper.writes(), 0);
+        paper.remove();
+    }
+
+    #[tokio::test]
+    async fn an_interrupted_release_is_blocked_after_a_restart() {
+        let paper = scheduled("restart").await;
+        let release = Exchange::release(&paper.data, &paper.root, AT)
+            .await
+            .unwrap();
+        release.spend().unwrap();
+        drop(release);
+        assert_eq!(state_of(&paper, AT), Some("blocked".into()));
+        let status = pause::status(&paper.data, &paper.root, AT).unwrap();
+        assert!(serde_json::to_string(&status)
+            .unwrap()
+            .contains("interrupted"));
+        assert_eq!(
+            pause::tick(&paper.data, &paper.root, AT, &mut None).unwrap(),
+            pause::Tick::Idle
+        );
+        assert!(refused(
+            run_sync(&paper, AT, "restart", Vec::new(), true).await
+        ));
+        assert!(paper.log().is_empty());
+        paper.remove();
+    }
+
+    #[tokio::test]
+    async fn a_failure_while_writing_blocks_without_retrying() {
+        let paper = Paper::new("midwrite", "midwrite");
+        paper.file("other.tex", Some("base\n"), Some("base\n"), Some("more\n"));
+        pause::set(&paper.data, &paper.root, Some(AT), NOW)
+            .await
+            .unwrap();
+        paper.mark("fail-write", "other.tex");
+        let resolutions = compared(&paper, AT).await.unwrap();
+        assert!(matches!(
+            run_sync(&paper, AT, "midwrite", resolutions, true).await,
+            Err(BridgeError::SyncInterrupted { completed: 1, .. })
+        ));
+        assert_eq!(paper.overleaf("other.tex"), "base\n");
+        assert_eq!(state_of(&paper, AT), Some("blocked".into()));
+        paper.unmark("fail-write");
+        let calls = paper.log().len();
+        assert_eq!(
+            pause::tick(&paper.data, &paper.root, AT + 60_000, &mut None).unwrap(),
+            pause::Tick::Idle
+        );
+        assert!(refused(compared(&paper, AT).await));
+        assert!(refused(
+            run_sync(&paper, AT, "midwrite", Vec::new(), true).await
+        ));
+        assert_eq!(paper.log().len(), calls);
+        paper.remove();
+    }
+
+    #[tokio::test]
+    async fn failures_before_writing_stay_scheduled_and_succeed_later() {
+        let paper = scheduled("offline").await;
+        paper.mark("offline", "");
+        assert!(matches!(
+            compared(&paper, AT).await,
+            Err(BridgeError::Failed { .. })
+        ));
+        assert!(matches!(
+            run_sync(&paper, AT, "offline", Vec::new(), true).await,
+            Err(BridgeError::Failed { .. })
+        ));
+        assert_eq!(state_of(&paper, AT), Some("overdue".into()));
+        paper.unmark("offline");
+
+        // An edit made between comparing and applying waits for the next attempt.
+        let resolutions = compared(&paper, AT).await.unwrap();
+        fs::write(paper.root.join("main.tex"), "later\n").unwrap();
+        assert!(run_sync(&paper, AT, "offline", resolutions, true)
+            .await
+            .is_err());
+        assert_eq!(paper.writes(), 0);
+        assert_eq!(state_of(&paper, AT), Some("overdue".into()));
+
+        let resolutions = compared(&paper, AT).await.unwrap();
+        run_sync(&paper, AT, "offline", resolutions, true)
+            .await
+            .unwrap();
+        assert_eq!(paper.writes(), 1);
+        assert_eq!(paper.overleaf("main.tex"), "later\n");
+        assert_eq!(state_of(&paper, AT), None);
+        paper.remove();
+    }
+
+    #[tokio::test]
+    async fn anything_needing_review_stops_the_release_before_any_write() {
+        for case in ["missing", "new", "figure", "conflict"] {
+            let paper = Paper::new(case, case);
+            match case {
+                "missing" => {
+                    paper.file("other.tex", Some("base\n"), Some("base\n"), Some("more\n"))
+                }
+                "new" => paper.file("new.tex", None, None, Some("new\n")),
+                "figure" => paper.file("plot.png", None, Some("old"), Some("new")),
+                _ => paper.file("main.tex", None, Some("theirs\n"), None),
+            }
+            pause::set(&paper.data, &paper.root, Some(AT), NOW)
+                .await
+                .unwrap();
+            let mut resolutions = compared(&paper, AT).await.unwrap();
+            match case {
+                "missing" => resolutions.truncate(1),
+                "conflict" => resolutions.clear(),
+                // The UI leaves these out on purpose.
+                "new" => resolutions.retain(|r| r.file.remote.is_some()),
+                _ => (),
+            }
+            assert!(run_sync(&paper, AT, case, resolutions, true).await.is_err());
+            assert_eq!(paper.writes(), 0, "{case}");
+            assert_eq!(state_of(&paper, AT), Some("blocked".into()), "{case}");
+            paper.remove();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_changed_link_or_moved_folder_stops_the_release() {
+        for case in ["relinked", "moved"] {
+            let mut paper = scheduled(case).await;
+            let resolutions = compared(&paper, AT).await.unwrap();
+            let calls = paper.log().len();
+            if case == "relinked" {
+                paper.link("other");
+            } else {
+                let moved = paper.root.with_file_name("moved");
+                fs::rename(&paper.root, &moved).unwrap();
+                paper.root = moved;
+            }
+            assert!(refused(run_sync(&paper, AT, case, resolutions, true).await));
+            assert_eq!(paper.log().len(), calls, "{case}");
+            assert_eq!(state_of(&paper, AT), Some("blocked".into()), "{case}");
+            paper.remove();
+        }
+    }
+
+    #[tokio::test]
+    async fn remote_only_files_and_nothing_to_send_do_not_need_review() {
+        let paper = Paper::new("pull", "pull");
+        paper.file("other.tex", None, Some("theirs\n"), None);
+        pause::set(&paper.data, &paper.root, Some(AT), NOW)
+            .await
+            .unwrap();
+        let resolutions = compared(&paper, AT).await.unwrap();
+        run_sync(&paper, AT, "pull", resolutions, true)
+            .await
+            .unwrap();
+        assert_eq!(paper.writes(), 1);
+        assert!(!paper.root.join("other.tex").exists());
+
+        fs::remove_file(paper.remote.join("other.tex")).unwrap();
+        pause::set(&paper.data, &paper.root, Some(AT), NOW)
+            .await
+            .unwrap();
+        assert!(compared(&paper, AT).await.unwrap().is_empty());
+        run_sync(&paper, AT, "pull", Vec::new(), true)
+            .await
+            .unwrap();
+        assert_eq!(paper.writes(), 1);
+        assert_eq!(state_of(&paper, AT), None);
+        paper.remove();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn two_releases_at_once_write_once() {
+        let paper = scheduled("race").await;
+        let resolutions = || async { compared(&paper, AT).await.unwrap() };
+        let state = std::sync::Arc::new(paper.state());
+        let release = |resolutions| {
+            let (state, opened, records) = (state.clone(), paper.opened(), paper.data.clone());
+            tokio::spawn(async move {
+                sync_project(&state, opened, &records, AT, "race", resolutions, true).await
+            })
+        };
+        let (first, second) = (resolutions().await, resolutions().await);
+        let (first, second) = tokio::join!(release(first), release(second));
+        let results = [first.unwrap(), second.unwrap()];
+        assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
+        assert!(results.into_iter().any(refused));
+        assert_eq!(paper.writes(), 1);
+        paper.remove();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_running_sync_finishes_before_the_project_counts_as_private() {
+        for release in [false, true] {
+            let tag = if release { "busy-release" } else { "busy-sync" };
+            let paper = Paper::new(tag, tag);
+            let (records, root) = (paper.data.clone(), paper.root.clone());
+            if release {
+                pause::set(&records, &root, Some(AT), NOW).await.unwrap();
+            }
+            let resolutions = compared(&paper, AT).await.unwrap();
+            paper.mark("hang", "");
+            let syncing = tokio::spawn({
+                let (state, opened, records) = (paper.state(), paper.opened(), records.clone());
+                async move {
+                    sync_project(&state, opened, &records, AT, tag, resolutions, release).await
+                }
+            });
+            for _ in 0..500 {
+                if paper.writes() == 1 {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+            assert_eq!(paper.writes(), 1);
+            let enabling = tokio::spawn({
+                let (records, root) = (records.clone(), root.clone());
+                async move { pause::set(&records, &root, None, AT).await }
+            });
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            if release {
+                // The schedule can't be changed from under a running release.
+                assert!(enabling.await.unwrap().is_err());
+                assert!(pause::end(&records, &root).await.is_err());
+                assert!(pause::make_due(&records, &root, AT).await.is_err());
+                assert_eq!(state_of(&paper, AT), Some("running".into()));
+                paper.unmark("hang");
+                syncing.await.unwrap().unwrap();
+                assert_eq!(state_of(&paper, AT), None);
+            } else {
+                assert!(!enabling.is_finished());
+                assert_eq!(state_of(&paper, AT), None);
+                paper.unmark("hang");
+                syncing.await.unwrap().unwrap();
+                enabling.await.unwrap().unwrap();
+                assert_eq!(state_of(&paper, AT), Some("private".into()));
+            }
+            paper.remove();
+        }
     }
 }
