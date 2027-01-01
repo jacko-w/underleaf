@@ -1,43 +1,33 @@
 <script setup lang="ts">
-import { draftKey } from "../lib/review";
+// The one place that writes to the Overleaf review, and only when its button is pressed.
+import { computed, ref } from "vue";
+import type { OverleafError, ReviewAction } from "../lib/overleaf";
+import { overleaf } from "../lib/overleaf";
+import { post } from "../lib/reviews";
 import { state } from "../lib/state";
-import { computed, ref, watch } from "vue";
-import { overleaf, type OverleafError, type ReviewAction } from "../lib/overleaf";
 import Btn from "./Btn.vue";
 import Decision from "./Decision.vue";
 
-const props = defineProps<{ action: ReviewAction; quote: string; change?: "insert" | "delete"; projectId: string }>();
-const emit = defineEmits<{ close: []; submitted: [action: ReviewAction] }>();
+const props = defineProps<{ action: ReviewAction; quote: string; path: string; author?: string; change?: "insert" | "delete"; draft?: string }>();
+const emit = defineEmits<{ close: []; done: [action: ReviewAction] }>();
 
-const labels = {
-  add: "Post comment",
-  reply: "Post reply",
-  resolve: "Resolve thread",
-  reopen: "Reopen thread",
-  accept: "Accept change",
-  reject: "Reject change",
+const words = {
+  add: ["Post comment to Overleaf?", "Post comment"],
+  reply: ["Post reply to Overleaf?", "Post reply"],
+  resolve: ["Resolve this thread on Overleaf?", "Resolve"],
+  reopen: ["Reopen this thread on Overleaf?", "Reopen"],
+  accept: ["Accept this change on Overleaf?", "Accept"],
+  reject: ["Reject this change on Overleaf?", "Reject"],
 };
-const label = labels[props.action.kind];
-const keepText = props.change === "insert" ? props.action.kind === "accept" : props.action.kind === "reject";
-const writing = "body" in props.action;
+const [title, label] = words[props.action.kind];
+const body = "body" in props.action ? props.action.body : "";
+const keepText = (props.change === "insert") === (props.action.kind === "accept");
 const paused = computed(() => !!state.incognito);
-const input = ref<HTMLTextAreaElement>();
-const key = draftKey(props.projectId, props.action);
-const body = ref(state.reviewDrafts.get(key) ?? "");
-watch(body, text => {
-  if (text.trim()) state.reviewDrafts.set(key, text);
-  else state.reviewDrafts.delete(key);
-}, { flush: "sync" });
-
-function cancel() {
-  state.reviewDrafts.delete(key);
-  emit("close");
-}
 const sending = ref(false);
 const error = ref<OverleafError>();
 
 async function submit() {
-  if (paused.value || sending.value || (writing && !body.value.trim())) return;
+  if (paused.value || sending.value) return;
   sending.value = true;
   try {
     if (error.value?.kind === "signInRequired") {
@@ -45,11 +35,8 @@ async function submit() {
       error.value = undefined;
       return;
     }
-    const action = props.action;
-    const payload = "body" in action ? { ...action, body: body.value.trim() } : action;
-    await overleaf.applyReview(props.projectId, payload);
-    state.reviewDrafts.delete(key);
-    emit("submitted", payload);
+    await post(props.action, props.draft);
+    emit("done", props.action);
   } catch (reason) {
     error.value = reason as OverleafError;
   } finally {
@@ -59,40 +46,33 @@ async function submit() {
 </script>
 
 <template>
-  <Decision :title="paused ? 'Draft for later' : label + ' on Overleaf'" :width="460" @turn="input?.focus()" @close="!sending && emit('close')">
-    <div class="mt-3 space-y-3 text-[14px]">
-      <blockquote class="max-h-36 overflow-auto text-surface-muted whitespace-pre-wrap [overflow-wrap:anywhere]">{{ quote }}</blockquote>
-      <textarea
-        v-if="writing"
-        ref="input"
-        v-model="body"
-        :disabled="sending"
-        rows="4"
-        :aria-label="action.kind === 'add' ? 'Comment' : 'Reply'"
-        :placeholder="action.kind === 'add' ? 'Write a comment…' : 'Write a reply…'"
-        class="w-full"
-        @keydown.meta.enter.stop
-        @keydown.ctrl.enter.stop
-      />
-      <p v-if="paused" role="status">Incognito editing is on. Drafts stay on this Mac and are never posted automatically.</p>
-      <p v-else-if="change">
-        This will {{ keepText ? "keep the quoted text in" : "remove the quoted text from" }} the shared document on Overleaf.
-        Your local copy will stay unchanged.
-      </p>
-      <p v-else class="text-surface-muted">Posting shares this with collaborators. Closing keeps your draft on this Mac.</p>
-      <div v-if="error" role="alert" class="rounded bg-warning-light p-3">
-        <span v-if="error.kind === 'selectionMismatch'">The selection differs from Overleaf. Sync your edits, then select the passage again. Nothing was posted.</span>
-        <span v-else-if="error.kind === 'signInRequired'">Your session expired. Sign in, then confirm again.</span>
-        <span v-else-if="error.kind === 'unlinked' || error.kind === 'noProject'">The project link changed. Reopen the review panel.</span>
-        <span v-else>Couldn’t confirm the update. Check Overleaf before trying again.</span>
-      </div>
-    </div>
+  <Decision :title="title" @close="!sending && emit('close')">
+    <p v-if="body" class="body">{{ body }}</p>
+    <p class="target">
+      <template v-if="author">{{ author }}, on </template><template v-else>On </template>“<span class="quote">{{ quote.trim() }}</span>”
+      in {{ path }}, {{ state.info?.overleafName }}.
+    </p>
+    <p v-if="change">This {{ keepText ? "keeps the text in" : "removes the text from" }} the shared document. Your local copy stays as it is.</p>
+    <p v-if="paused" role="alert" class="problem">Incognito is on, so nothing was sent.</p>
+    <p v-else-if="error" role="alert" class="problem">
+      <template v-if="error.kind === 'selectionMismatch'">The passage differs from Overleaf. Sync your edits, then select it again. Nothing was posted.</template>
+      <template v-else-if="error.kind === 'signInRequired'">Your session expired. Sign in, then confirm again.</template>
+      <template v-else-if="error.kind === 'unlinked' || error.kind === 'noProject'">The project link changed, so nothing was sent. Open Review again.</template>
+      <template v-else-if="error.kind === 'incognito'">The review is no longer up to date, so nothing was sent.</template>
+      <template v-else>Couldn’t confirm the update. Check Overleaf before trying again.</template>
+    </p>
     <template #actions>
-      <Btn :disabled="sending" @click="cancel">{{ writing && body.trim() ? "Discard draft" : "Cancel" }}</Btn>
-      <Btn v-if="paused && writing" variant="primary" :disabled="!body.trim()" @click="emit('close')">Keep draft</Btn>
-      <Btn v-else-if="!paused" :variant="action.kind === 'reject' ? 'danger' : 'primary'" :disabled="sending || (writing && !body.trim())" @click="submit">
+      <Btn autofocus :disabled="sending" @click="emit('close')">Cancel</Btn>
+      <Btn :variant="action.kind === 'reject' ? 'danger' : 'primary'" :disabled="sending || paused" @click="submit">
         {{ sending ? "Please wait…" : error?.kind === "signInRequired" ? "Sign in" : label }}
       </Btn>
     </template>
   </Decision>
 </template>
+
+<style scoped>
+.body { max-height:40vh; overflow:auto; white-space:pre-wrap; }
+.target { color:var(--muted-ink); font-size:13px; }
+.quote { display:-webkit-inline-box; max-width:100%; overflow:hidden; vertical-align:bottom; -webkit-box-orient:vertical; -webkit-line-clamp:3; }
+.problem { padding:10px 12px; border-radius:12px; background:var(--mark); }
+</style>

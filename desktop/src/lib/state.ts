@@ -2,8 +2,6 @@
 // Actions live in projects.ts, files.ts, compile.ts and sync.ts (all re-exported by store.ts).
 import type { Suggestion } from "./ai";
 import type { IncognitoStatus } from "./incognito";
-import type { Review } from "./overleaf";
-import type { ReviewItem } from "./review";
 import { reactive } from "vue";
 import type { CheckedChange } from "./editorSessions";
 import {
@@ -82,10 +80,6 @@ export const state = reactive({
   binaryData: null as Uint8Array | null,
   cursor: { line: 1, col: 1 },
   reviewDrafts: new Map<string, string>(),
-  reviewMarks: [] as ReviewItem[],
-  reviewCached: false,
-  reviewSnapshot: null as { root: string; review: Review; fetchedAt: number; cached: boolean } | null,
-  selectedReview: "",
   /** The last grammar check of this project, kept in memory only. */
   grammar: null as { suggestions: Suggestion[]; discarded: number } | null,
   /** Set while the open project is local only. */
@@ -126,7 +120,6 @@ export const state = reactive({
     layers: readStored("layerMode") === "true",
     showLogs: false,
     showOutline: readStored("layerMode") !== "true",
-    commentSelection: null as { path: string; position: number; text: string } | null,
     /** Classic only: what its columns show. Everything else that is open is in desk.ts. */
     sidebarCollapsed: false,
     showReview: false,
@@ -157,6 +150,8 @@ export const editorBridge: {
   /** Applies every change as one undo step, or none if any range no longer holds `expected`. */
   applyChanges?: (changes: CheckedChange[]) => boolean;
   goto?: (line: number, column?: number, length?: number) => void;
+  /** Scrolls to the passage selected in Review, if it is out of sight. The caret stays. */
+  revealReview?: () => void;
   focus?: () => void;
   /** Runs an editor command (menu bar). */
   command?: (cmd: EditorCommand) => void;

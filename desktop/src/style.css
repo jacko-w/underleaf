@@ -97,6 +97,9 @@
 
   --field: #ffffff;
   --hover: #142d240e;
+  /* A separate thing that can be opened, such as a comment. */
+  --tile: #ffffff;
+  --tile-edge: #1b4a3217;
   --selected: #d6e8dd;
   /* A passage someone marked, and the one being looked at. */
   --mark: #fff0be;
@@ -133,6 +136,8 @@
 
   --field: #192f26;
   --hover: #dffff210;
+  --tile: #345045;
+  --tile-edge: #dffff21c;
   --selected: #365a48;
   --mark: #53492a;
   --mark-selected: #785719;

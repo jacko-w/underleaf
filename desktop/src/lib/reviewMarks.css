@@ -1,0 +1,44 @@
+/* Marks in the source. Thin cues while Review is closed, which `.reviewing` turns into highlights. */
+.commented, .review-insertion, .review-deletion { cursor: pointer; }
+.commented { box-shadow: inset 0 -1px var(--mark-edge); }
+.review-insertion { box-shadow: inset 0 -1px var(--action-ink); }
+.reviewing .commented { background: var(--mark); box-shadow: none; }
+.reviewing .commented:is(.selected, :hover) { background: var(--mark-selected); box-shadow: inset 0 -2px var(--mark-edge); }
+.reviewing .review-insertion { box-shadow: inset 0 -2px var(--action-ink); }
+.reviewing .review-insertion.selected { background: var(--selected); }
+
+/* A deletion has no text of its own left: a thin bar where it was, with a flag to click. */
+.review-deletion { position: relative; }
+.review-deletion::before, .review-deletion::after { content: ""; position: absolute; background: var(--bad); }
+.review-deletion::before { left: -1px; top: -.1em; width: 1.5px; height: 1.25em; }
+.review-deletion::after { left: -4px; top: -.35em; width: 8px; height: 8px; border-radius: 50%; }
+.reviewing .review-deletion.selected::before { width: 3px; left: -1.5px; }
+.reviewing .review-deletion.selected::after { box-shadow: 0 0 0 3px color-mix(in srgb, var(--bad) 30%, transparent); }
+
+/* The selection is drawn behind the text, where a highlight would hide it. */
+.cm-editor .cm-line :is(.commented, .review-insertion)::selection,
+.cm-editor .cm-line :is(.commented, .review-insertion) ::selection { background: #b9d9c6 !important; }
+.dark .cm-editor .cm-line :is(.commented, .review-insertion)::selection,
+.dark .cm-editor .cm-line :is(.commented, .review-insertion) ::selection { background: #4a7a5d !important; }
+
+/* Classic's source has themes of its own, light and dark. */
+.reviewing:not(.layered) { --mark: rgb(255 180 0 / .25); --mark-selected: rgb(255 180 0 / .5); --mark-edge: #c98a1a; }
+
+.cm-editor .cm-tooltip.comment-selection {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 13px 0 11px;
+  border: 1px solid var(--popover-edge);
+  border-radius: 15px;
+  color: var(--ink);
+  background: var(--popover);
+  box-shadow: var(--float-shadow);
+  font: 500 13px Inter, -apple-system, system-ui, sans-serif;
+}
+.cm-editor .cm-tooltip.comment-selection:hover { color: var(--action-ink); }
+.comment-selection .material-symbols-outlined { font-size: 17px; }
+/* It waits until the mouse is done selecting, and goes once the work moves elsewhere. */
+.cm-editor:has(.cm-content:active) .comment-selection,
+.cm-editor:not(.cm-focused) .comment-selection { visibility: hidden; }

@@ -3,7 +3,6 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { Compartment, EditorState, Prec, StateEffect, StateField, type Extension, type Text } from "@codemirror/state";
 import {
   Decoration,
-  WidgetType,
   EditorView,
   crosshairCursor,
   drawSelection,
@@ -40,12 +39,13 @@ import {
 } from "../lib/editor";
 import { checkedChanges, openSession, startSession, useProject } from "../lib/editorSessions";
 import { foldRanges } from "../lib/folding";
-import { reviewPassages } from "../lib/review";
+import { commentButton, revealMark, reviewMarks, showMarks } from "../lib/reviewMarks";
+import { drafts, marked, passagesIn, review, select, startComment } from "../lib/reviews";
 import type { Suggestion } from "../lib/ai";
 import { placeSuggestion } from "../lib/grammar";
 import { acceptSuggestion, dismissSuggestion } from "../lib/grammarActions";
 import { insertTemplate } from "../lib/snippets";
-import { openTool } from "../lib/desk";
+import { isOpen, openTool } from "../lib/desk";
 import { FONT_FAMILIES, LINE_HEIGHTS, effectiveEditorTheme, isDarkUi, settings } from "../lib/settings";
 import { lineColumn, parseReferences } from "../lib/references";
 import {
@@ -82,50 +82,17 @@ let view: EditorView | null = null;
 
 const layered = computed(() => state.ui.layers);
 const formatted = computed(() => layered.value && state.ui.visual && state.openPath?.endsWith(".tex"));
-const commentConf = new Compartment();
-class Deletion extends WidgetType {
-  constructor(readonly key: string) { super(); }
-  toDOM() {
-    const marker = document.createElement("span");
-    marker.className = "review-deletion";
-    marker.dataset.review = this.key;
-    marker.title = "View deletion";
-    return marker;
-  }
-  ignoreEvent() { return false; }
-}
-
-let lastReview = "";
-function openReview(keys: string[]) {
+const reviewing = computed(() => isOpen("review"));
+/** Repeated clicks, or ⌥Enter, go through the marks that share a place. */
+function openMarks(keys: string[]) {
   if (!keys.length) return false;
-  lastReview = keys[(keys.indexOf(lastReview) + 1) % keys.length];
-  state.selectedReview = lastReview;
+  select(keys[reviewing.value ? (keys.indexOf(review.selected) + 1) % keys.length : 0]);
   openTool("review", { quiet: true });
   return true;
 }
-
-function commentsExt() {
-  const doc = view?.state.doc;
-  const path = state.openPath;
-  if (!doc || !path || !layered.value || !state.reviewMarks.length) return [];
-  if (!state.reviewMarks.some(m => m.path === path)) return [];
-  const passages = reviewPassages(state.reviewMarks, path, doc.toString(), state.reviewCached);
-  const marks = passages.map(({ key, kind, from, to }) => {
-    if (kind === "delete") return Decoration.widget({ widget: new Deletion(key), side: -1 }).range(from);
-    return Decoration.mark({
-      class: kind === "insert" ? "review-insertion" : "commented",
-      attributes: { "data-review": key },
-    }).range(from, to);
-  });
-  const decorations = Decoration.set(marks, true);
-  return [
-    EditorView.decorations.compute(["doc"], state => state.doc === doc ? decorations : Decoration.none),
-    keymap.of([{ key: "Alt-Enter", run: ({ state }) => {
-      if (state.doc !== doc) return false;
-      const pos = state.selection.main.head;
-      return openReview(passages.filter(p => p.from <= pos && p.to >= pos).map(p => p.key));
-    } }]),
-  ];
+function paintReview() {
+  const any = marked.value.length || drafts.value.length;
+  if (view) showMarks(view, any ? passagesIn(state.openPath, view.state.doc.toString()) : [], review.selected);
 }
 
 const refConf = new Compartment();
@@ -239,32 +206,11 @@ const latexFolding = foldService.of(({ doc }, lineStart) => {
 });
 
 const layoutConf = new Compartment();
-const commentSelectionTooltip = showTooltip.compute(["selection"], ({ selection }) => {
-  const range = selection.main;
-  if (range.empty || selection.ranges.length > 1) return null;
-  return {
-    pos: range.head,
-    above: true,
-    create() {
-      const dom = document.createElement("button");
-      dom.textContent = "Comment";
-      dom.className = "comment-selection";
-      dom.onmousedown = e => e.preventDefault();
-      dom.onclick = () => {
-        const selection = editorBridge.selection?.();
-        if (!selection || !state.openPath) return;
-        state.ui.commentSelection = { path: state.openPath, ...selection };
-        openTool("review", { quiet: true });
-      };
-      return { dom };
-    },
-  };
-});
-
 function layoutExt(): Extension {
   const mode = formatted.value ? (cachedVisualExt ?? []) : [lineNumbers(), foldGutter()];
-  if (!layered.value || !state.info?.overleafName) return mode;
-  return [mode, commentSelectionTooltip];
+  // The last line scrolls clear of the fades at the top and bottom of the page.
+  const edges = layered.value ? EditorView.scrollMargins.of(() => ({ top: 20, bottom: 44 })) : [];
+  return [mode, edges, state.info?.overleafName ? commentButton(startComment) : []];
 }
 
 async function syncLayoutExt() {
@@ -354,21 +300,16 @@ function extensions(): Extension[] {
     Prec.highest(keybindingsConf.of(keybindingsExt())),
     ...staticExtensions,
     layoutConf.of(layoutExt()),
-    commentConf.of([]),
     refConf.of([]),
     grammarConf.of([]),
     Prec.highest(EditorView.domEventHandlers({ mousedown: followReference })),
     EditorView.domEventHandlers({
       click(event) {
         if (!view?.state.selection.main.empty) return false;
-        if (openIssue(event)) return true;
-        const keys = event.composedPath().flatMap(el =>
-          el instanceof HTMLElement && el.dataset.review ? [el.dataset.review] : []);
-        if (!keys.length) return false;
-        // Repeated clicks cycle through marks sharing the same passage.
-        return openReview(keys);
+        return openIssue(event);
       },
     }),
+    reviewMarks(openMarks),
     history(),
     activeLineConf.of(activeLineExt()),
     bracketsConf.of(bracketsExt()),
@@ -378,6 +319,7 @@ function extensions(): Extension[] {
     spellConf.of(spellExt()),
     EditorView.updateListener.of((u) => {
       if (u.docChanged) markContentDirty();
+      if (u.selectionSet || u.docChanged) noteSelection(u.state);
       if (u.selectionSet || u.docChanged) {
         const head = u.state.selection.main.head;
         const line = u.state.doc.lineAt(head);
@@ -389,6 +331,11 @@ function extensions(): Extension[] {
   ];
 }
 
+function noteSelection({ selection, doc }: EditorState) {
+  const { from, to } = selection.main;
+  review.passage = selection.ranges.length === 1 && !!doc.sliceString(from, to).trim();
+}
+
 function setContent(text: string, path: string) {
   if (!view) return;
   useProject(session.generation);
@@ -398,6 +345,7 @@ function setContent(text: string, path: string) {
   const next = openSession(path, text, { state: view.state, scroll: view.scrollSnapshot() }, extensions());
   view.setState(next.state);
   if (next.scroll) view.dispatch({ effects: next.scroll });
+  noteSelection(view.state);
   const head = view.state.selection.main.head;
   const line = view.state.doc.lineAt(head);
   state.cursor.line = line.number;
@@ -409,7 +357,7 @@ function setContent(text: string, path: string) {
   ] as const) {
     reconfigure(conf, ext);
   }
-  reconfigure(commentConf, commentsExt);
+  paintReview();
   reconfigure(refConf, referencesExt);
   reconfigure(grammarConf, grammarExt);
   if (formatted.value && !cachedVisualExt) void syncLayoutExt();
@@ -470,7 +418,7 @@ onMounted(() => {
     parent: host.value!,
     state: EditorState.create({ doc: state.content, extensions: extensions() }),
   });
-  reconfigure(commentConf, commentsExt);
+  paintReview();
   reconfigure(refConf, referencesExt);
   reconfigure(grammarConf, grammarExt);
   if (formatted.value && !cachedVisualExt) void syncLayoutExt();
@@ -488,6 +436,7 @@ onMounted(() => {
     return !!spec;
   };
   editorBridge.goto = goto;
+  editorBridge.revealReview = () => view && revealMark(view);
   editorBridge.focus = () => view?.focus();
   editorBridge.command = runCommand;
   editorBridge.insert = insertSnippet;
@@ -501,7 +450,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   clearTimeout(flashTimer);
   editorBridge.getContent = editorBridge.setContent = editorBridge.goto = editorBridge.focus = undefined;
-  editorBridge.applyChanges = undefined;
+  editorBridge.applyChanges = editorBridge.revealReview = undefined;
   editorBridge.selection = editorBridge.command = editorBridge.insert = editorBridge.replaceSelection = undefined;
   view?.destroy();
   view = null;
@@ -514,10 +463,9 @@ watch(
   () => [layered.value, formatted.value, settings.editorTheme, settings.fontSize, settings.fontFamily, settings.lineHeight, settings.overallTheme, isDarkUi()],
   () => reconfigure(themeConf, themeExt),
 );
-watch([layered, () => state.reviewMarks, () => state.reviewCached], () => reconfigure(commentConf, commentsExt));
+watch([marked, drafts, () => review.live, () => review.selected], paintReview);
 watch(() => state.content, (_, __, cleanup) => {
-  if (!layered.value || !state.reviewMarks.length || !state.reviewMarks.some(m => m.path === state.openPath)) return;
-  const timer = setTimeout(() => reconfigure(commentConf, commentsExt), 180);
+  const timer = setTimeout(paintReview, 180);
   cleanup(() => clearTimeout(timer));
 });
 watch(
@@ -546,7 +494,7 @@ watch(() => settings.spellCheck, () => reconfigure(spellConf, spellExt));
 </script>
 
 <template>
-  <div ref="host" :class="{ layered, formatted }" class="h-full min-h-0 overflow-hidden" />
+  <div ref="host" :class="{ layered, formatted, reviewing }" class="h-full min-h-0 overflow-hidden" />
 </template>
 
 <style scoped>
@@ -588,18 +536,10 @@ watch(() => settings.spellCheck, () => reconfigure(spellConf, spellExt));
 .layered :deep(.cm-panels .cm-button:hover) { background:var(--sidebar-selected); }
 .layered :deep(.cm-search) { font:13px/1.8 Inter, sans-serif; }
 .layered :deep(.cm-search label) { white-space:nowrap; }
-.layered :deep(.comment-selection) {
-  background:var(--popover); color:var(--action-ink); padding:5px 12px; border:1px solid var(--popover-edge); border-radius:14px;
-  font:500 13px Inter, -apple-system, sans-serif; box-shadow:var(--popover-shadow);
-}
-.layered :deep(.commented) { cursor:pointer; text-decoration:underline dotted #ab7925; text-underline-offset:4px; }
-.layered :deep(.commented:hover) { background:var(--sidebar-selected); }
-.layered :deep(.review-insertion) { cursor:pointer; box-shadow:inset 0 -2px var(--action-ink); }
-.layered :deep(.review-deletion) { position:relative; }
-.layered :deep(.review-deletion::after) {
-  content:"−"; position:absolute; z-index:1; top:-.55em; left:-.45em;
-  cursor:pointer; color:var(--ol-red); font-weight:700; line-height:1;
-  background:var(--app-bg); border-bottom:2px solid currentColor;
+/* The last visible line fades into the page instead of being cut in half. */
+.layered :deep(.cm-editor)::after {
+  content:""; position:absolute; z-index:2; inset:auto 0 0; height:40px; pointer-events:none;
+  background:linear-gradient(transparent, var(--app-bg));
 }
 .layered :deep(.cm-content) { padding:16px 20px 30vh 0; }
 .layered :deep(.cm-gutters.cm-gutters-before) { border:none; padding-right:1px; }

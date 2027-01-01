@@ -1,446 +1,306 @@
 <script setup lang="ts">
+// Every comment and change as a tile of its own. What they are, and what is selected, is in
+// lib/reviews.ts. The marks in the text are in lib/reviewMarks.ts.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { closeTool, showSource } from "../lib/desk";
 import { useHost } from "../lib/host";
-import { overleaf, type OverleafError, type Review, type ReviewAction } from "../lib/overleaf";
-import { authorName, diagnostic, draftKey, reviewKey as itemKey, reviewTarget, type ReviewItem } from "../lib/review";
-import { ancestors, editorBridge, fileKind, findNode, flushSave, notify, openFile, state, syncContentFromEditor } from "../lib/store";
+import type { ReviewAction } from "../lib/overleaf";
+import { age, authorName, diagnostic, reviewKey, type NewComment, type ReviewItem } from "../lib/review";
+import {
+  addAction, canAct, canDraft, drafts, dropDraft, filters, follow, goBack, groups, refresh, returnTo, review, select, startComment, unplaced,
+  type Filter,
+} from "../lib/reviews";
+import { notify, state } from "../lib/state";
 import Dropdown from "./Dropdown.vue";
+import Icon from "./Icon.vue";
 import MenuItem from "./MenuItem.vue";
 import Panel from "./Panel.vue";
 import ReviewDialog from "./ReviewDialog.vue";
-import Icon from "./Icon.vue";
+import ReviewField from "./ReviewField.vue";
+import ReviewTile from "./ReviewTile.vue";
 
 const host = useHost();
-const compact = host.kind === "panel";
-
-const initialSnapshot = state.reviewSnapshot?.root === state.info?.root ? state.reviewSnapshot : null;
-const review = ref<Review | undefined>(initialSnapshot?.review);
-const busy = ref(false);
-const cached = ref(initialSnapshot?.cached ?? false);
-const missing = ref(new Set<string>());
-const error = ref<OverleafError>();
-const active = ref("");
-const pending = ref<{ action: ReviewAction; quote: string; change?: "insert" | "delete" }>();
-// While local only, the saved review is shown and nothing is fetched or posted.
+const column = host.kind === "column";
 const paused = computed(() => !!state.incognito);
-// Keep actions responsive during background refreshes when we already hold a live review.
-const canAct = computed(() => !paused.value && !error.value && !cached.value && !!review.value);
-const canDraft = computed(() => !!review.value && (paused.value || canAct.value));
-const tabs = ["Open", "Resolved", "Changes"] as const;
-const tab = ref<(typeof tabs)[number]>("Open");
-const groups = computed(() => ({
-  Open: review.value?.comments.filter((thread) => !thread.resolved) ?? [],
-  Resolved: review.value?.comments.filter((thread) => thread.resolved) ?? [],
-  Changes: review.value?.changes ?? [],
-}));
 
-const docSource = ref(state.content);
-let sourceTimer: ReturnType<typeof setTimeout> | undefined;
-watch(() => state.openPath, () => {
-  clearTimeout(sourceTimer);
-  docSource.value = state.content;
-});
-watch(() => state.content, (text) => {
-  clearTimeout(sourceTimer);
-  sourceTimer = setTimeout(() => { docSource.value = text; }, 200);
-});
+const rows = computed<ReviewItem[]>(() => groups.value[review.filter]);
+const index = computed(() => Math.max(0, rows.value.findIndex(item => reviewKey(item) === review.selected)));
+const shown = computed(() => review.single ? rows.value.slice(index.value, index.value + 1) : rows.value);
+/** One at a time shows one thing: a draft while it is selected, and otherwise a comment. */
+const shownDrafts = computed(() => review.filter !== "Open" ? [] :
+  review.single ? drafts.value.filter(draft => draft.key === review.selected) : drafts.value);
 
-const unplaced = computed(() => {
-  const keys = new Set(missing.value);
-  for (const item of visible.value) {
-    if (item.path === state.openPath && !reviewTarget(item, docSource.value, cached.value)) keys.add(itemKey(item));
-  }
-  return keys;
-});
-
-const page = ref(0);
-const list = ref(false);
-const items = computed<ReviewItem[]>(() => groups.value[tab.value]);
-const visible = computed(() => compact && !list.value ? items.value.slice(page.value, page.value + 1) : items.value);
-watch(items, (rows) => {
-  const index = rows.findIndex(item => itemKey(item) === active.value);
-  page.value = index >= 0 ? index : Math.min(page.value, Math.max(0, rows.length - 1));
-});
-
-function selectGroup(name: typeof tab.value) {
-  tab.value = name;
-  page.value = 0;
-  active.value = "";
-  list.value = false;
+function choose(item: ReviewItem) {
+  select(reviewKey(item));
+  void follow(item.path);
+}
+function step(by: number) {
+  choose(rows.value[(index.value + by + rows.value.length) % rows.value.length]);
+}
+function setFilter(name: Filter) {
+  review.filter = name;
+  review.selected = "";
+  void nextTick(() => { if (scroller.value) scroller.value.scrollTop = 0; });
+}
+function toggleSingle() {
+  review.single = !review.single;
+  if (review.single && rows.value.length) choose(rows.value[index.value]);
 }
 
-function step(delta: number) {
-  page.value += delta;
-  void jump(items.value[page.value]);
+// ---------------------------------------------------------------------------
+// Keeping the selected tile in sight
+// ---------------------------------------------------------------------------
+
+const panel = ref<InstanceType<typeof Panel>>();
+const scroller = computed(() => panel.value?.scroller);
+const list = ref<HTMLElement>();
+const tileOf = (key: string) => [...list.value?.children ?? []].find(el => (el as HTMLElement).dataset.key === key) as HTMLElement | undefined;
+
+/** Measures the layout and not the screen, because the panel may still be growing. */
+function showTile(key = review.selected) {
+  const tile = tileOf(key);
+  const view = scroller.value;
+  if (!tile || !view) return;
+  const style = getComputedStyle(view);
+  const above = parseFloat(style.scrollPaddingTop) || 8;
+  const below = parseFloat(style.scrollPaddingBottom) || 8;
+  const top = tile.offsetTop - (tile.offsetParent === view ? 0 : view.offsetTop);
+  const last = top + tile.offsetHeight + below - view.clientHeight;
+  view.scrollTop = Math.min(Math.max(view.scrollTop, last), top - above);
 }
-
-// Keep the last verified passages clickable after the layer closes.
-watch([review, cached], () => {
-  if (!compact || !review.value || closed) return;
-  state.reviewMarks = [...groups.value.Open, ...groups.value.Changes];
-  state.reviewCached = cached.value;
-});
-watch([review, () => state.selectedReview], () => {
-  if (!compact || !state.selectedReview || !review.value) return;
-  const group = state.selectedReview.startsWith("change:") ? "Changes" : "Open";
-  const index = groups.value[group].findIndex(item => itemKey(item) === state.selectedReview);
-  if (index < 0) return;
-  selectGroup(group);
-  page.value = index;
-  active.value = state.selectedReview;
-  state.selectedReview = "";
-});
-
-const problem = computed(() => {
-  switch (error.value?.kind) {
-    case "setup":
-    case "folder":
-      return error.value.message;
-    case "unlinked":
-    case "noProject":
-      return "This folder is no longer linked to Overleaf.";
-    case "signInRequired":
-      return "Session expired.";
-    case "invalidResponse":
-      return "Couldn’t read the review data from olcli.";
-    case "timeout":
-      return "Overleaf took too long to respond.";
-    default:
-      return "Couldn’t refresh reviews. Check your connection and try again.";
-  }
+// The tile that was open closes, which must not move the one that was clicked.
+watch(() => review.selected, async key => {
+  const before = tileOf(key)?.offsetTop;
+  await nextTick();
+  const after = tileOf(key)?.offsetTop;
+  if (scroller.value && before !== undefined && after !== undefined) scroller.value.scrollTop += after - before;
+  showTile(key);
 });
 
-let closed = false;
-let lastFetchedAt = initialSnapshot?.fetchedAt ?? 0;
-const FOCUS_REFRESH_COOLDOWN_MS = 30_000;
+// A new comment is ready to type in as soon as it is there.
+const fields = new Map<string, InstanceType<typeof ReviewField>>();
+watch([() => review.selected, list], () => void nextTick(() => fields.get(review.selected)?.focus()), { flush: "post", immediate: true });
 
-function saveSnapshot(value: Review, isCached: boolean) {
-  const root = state.info?.root;
-  if (!root) return;
-  lastFetchedAt = Date.now();
-  state.reviewSnapshot = { root, review: value, fetchedAt: lastFetchedAt, cached: isCached };
+function leaveDraft(key: string) {
+  if (!state.reviewDrafts.has(key)) dropDraft(key);
+  scroller.value?.focus({ preventScroll: true });
 }
 
-function showSaved() {
-  cached.value = !!review.value;
-  error.value = undefined;
-}
-watch(paused, on => {
-  if (on) showSaved();
-  else void refresh();
-});
+// ---------------------------------------------------------------------------
+// Asking before anything is sent
+// ---------------------------------------------------------------------------
 
-async function refresh(signIn = false) {
-  if (busy.value) return;
-  busy.value = true;
-  try {
-    if (!review.value) {
-      const saved = await overleaf.cachedReview().catch(() => null);
-      if (saved) {
-        review.value = saved;
-        cached.value = true;
-      }
-    }
-    if (paused.value) {
-      showSaved();
-      return;
-    }
-    if (signIn) await overleaf.signIn();
-    if (closed) return;
-    const fresh = await overleaf.review();
-    if (closed) return;
-    review.value = fresh;
-    cached.value = false;
-    missing.value.clear();
-    error.value = undefined;
-    saveSnapshot(fresh, false);
-  } catch (reason) {
-    if ((reason as OverleafError).kind === "incognito") {
-      showSaved();
-      return;
-    }
-    cached.value = !!review.value;
-    error.value = reason as OverleafError;
-    if (review.value) saveSnapshot(review.value, true);
-  } finally {
-    busy.value = false;
-  }
+const pending = ref<InstanceType<typeof ReviewDialog>["$props"]>();
+const said = ref("");
+let quiet: ReturnType<typeof setTimeout> | undefined;
+function say(text: string) {
+  clearTimeout(quiet);
+  said.value = text;
+  quiet = setTimeout(() => { said.value = ""; }, 2400);
 }
 
-function onFocus() {
-  if (paused.value || pending.value || error.value?.kind === "signInRequired") return;
-  if (!cached.value && Date.now() - lastFetchedAt < FOCUS_REFRESH_COOLDOWN_MS) return;
-  void refresh();
-}
-
-onMounted(() => {
-  window.addEventListener("focus", onFocus);
-  void refresh();
-});
-onBeforeUnmount(() => {
-  closed = true;
-  clearTimeout(sourceTimer);
-  if (compact) {
-    state.selectedReview = "";
-    state.ui.commentSelection = null;
-  }
-  window.removeEventListener("focus", onFocus);
-});
-
-watch([canDraft, () => state.ui.commentSelection, error], () => {
-  if (!compact || !state.ui.commentSelection) return;
-  if (!canDraft.value && !error.value) return;
-  const { path, text, position } = state.ui.commentSelection;
-  state.ui.commentSelection = null;
-  const selection = editorBridge.selection?.();
-  if (canDraft.value && path === state.openPath && position === selection?.position && text === selection.text) newComment();
-}, { immediate: true });
-
-function newComment() {
-  const selection = editorBridge.selection?.();
-  if (state.openKind !== "text" || !state.openPath || !selection?.text.trim()) {
-    notify("Select a passage in the source editor first.");
-    return;
-  }
-  pending.value = {
-    action: { kind: "add", path: state.openPath, ...selection, body: "" },
-    quote: selection.text,
-  };
-}
-
-function respond(item: ReviewItem, kind: "reply" | "resolve" | "reopen" | "accept" | "reject") {
+function ask(item: ReviewItem, kind: "reply" | "resolve" | "reopen" | "accept" | "reject", draft?: string) {
+  if (!canAct.value) return;
   if ("threadId" in item) {
     const id = item.threadId;
-    const quote = item.selectedText;
-    if (kind === "reply") pending.value = { action: { kind, id, body: "" }, quote };
-    if (kind === "resolve" || kind === "reopen") pending.value = { action: { kind, id }, quote };
-  } else if (kind === "accept" || kind === "reject") {
-    pending.value = { action: { kind, id: item.id }, quote: item.text, change: item.kind };
+    const shared = { quote: item.selectedText, path: item.path, author: authorName(item.messages[0]?.user ?? null), draft };
+    if (kind === "reply") pending.value = { ...shared, action: { kind, id, body: state.reviewDrafts.get(draft!)!.trim() } };
+    else pending.value = { ...shared, action: { kind, id } };
+  } else if (kind !== "reply") {
+    pending.value = { action: { kind, id: item.id }, quote: item.text, path: item.path, author: authorName(item.author), change: item.kind };
   }
 }
-
-function applyLocally(action: ReviewAction) {
-  const current = review.value;
-  if (!current) return;
-  if (action.kind === "resolve" || action.kind === "reopen") {
-    const resolved = action.kind === "resolve";
-    review.value = {
-      ...current,
-      comments: current.comments.map((t) => (t.threadId === action.id ? { ...t, resolved } : t)),
-    };
-  } else if (action.kind === "reply") {
-    review.value = {
-      ...current,
-      comments: current.comments.map((t) =>
-        t.threadId === action.id
-          ? {
-              ...t,
-              messages: [
-                ...t.messages,
-                { id: `local-${Date.now()}`, content: action.body, user: { name: "You", first_name: null, last_name: null } },
-              ],
-            }
-          : t,
-      ),
-    };
-  } else if (action.kind === "accept" || action.kind === "reject") {
-    review.value = {
-      ...current,
-      changes: current.changes.filter((c) => c.id !== action.id),
-    };
-  }
-  if (review.value) saveSnapshot(review.value, false);
+function askToAdd(draft: NewComment) {
+  const action = canAct.value && addAction(draft);
+  if (action) pending.value = { action, quote: draft.text, path: draft.path, draft: draft.key };
 }
-
-function submitted(action: ReviewAction) {
-  if (action.kind === "add") tab.value = "Open";
+function done(action: ReviewAction) {
   pending.value = undefined;
-  applyLocally(action);
-  notify("Updated on Overleaf", "success");
-  void refresh();
+  const words = { add: "Comment posted", reply: "Reply posted", resolve: "Thread resolved", reopen: "Thread reopened", accept: "Change accepted", reject: "Change rejected" };
+  say(words[action.kind]);
 }
 
+// ---------------------------------------------------------------------------
+// Reading from Overleaf
+// ---------------------------------------------------------------------------
+
+const now = ref(Date.now());
+const problem = computed(() => {
+  const error = review.error;
+  switch (error?.kind) {
+    case undefined: return "";
+    case "setup":
+    case "folder": return error.message;
+    case "unlinked":
+    case "noProject": return "This folder is no longer linked to Overleaf.";
+    case "signInRequired": return "Your Overleaf session expired.";
+    case "invalidResponse": return "Couldn’t read the review data from olcli.";
+    case "timeout": return "Overleaf took too long to respond.";
+    default: return "Couldn’t reach Overleaf.";
+  }
+});
+/** Says how old the list is whenever it may not be what Overleaf has. */
+const standing = computed(() => {
+  if (!review.data || review.live && !paused.value) return said.value;
+  const checked = `Last checked ${age(review.data.refreshed, now.value)}`;
+  return `${paused.value ? "Local only" : review.busy ? "Checking…" : "Read-only"} · ${checked}`;
+});
+
+async function update() {
+  await refresh();
+  if (canAct.value) say("Updated just now");
+}
 async function copyReport() {
-  if (error.value?.kind !== "invalidResponse") return;
+  if (review.error?.kind !== "invalidResponse") return;
   try {
-    await navigator.clipboard.writeText(diagnostic(error.value));
-    notify("Diagnostic report copied", "success");
+    await navigator.clipboard.writeText(diagnostic(review.error));
+    say("Report copied");
   } catch {
     notify("Could not copy the report", "error");
   }
 }
 
-async function jump(item: ReviewItem) {
-  active.value = "";
-  const path = item.path;
-  const node = findNode(path);
-  if (!node || node.isDir || fileKind(path) !== "text") {
-    missing.value.add(itemKey(item));
-    notify("This file isn’t available in the local project.");
-    return;
-  }
-  if (state.openPath !== path) {
-    await flushSave();
-    if (closed || state.conflict || state.saveState !== "saved") return;
-    await openFile(path);
-  }
-  if (closed || state.openPath !== path) return;
-  syncContentFromEditor();
-  const target = reviewTarget(item, state.content, cached.value);
-  if (!target) {
-    missing.value.add(itemKey(item));
-    notify("Couldn’t match this passage in the local copy. The text may have changed.");
-    return;
-  }
-  for (const dir of ancestors(path)) state.expanded[dir] = true;
-  showSource();
-  missing.value.delete(itemKey(item));
-  active.value = itemKey(item);
-  if (compact) {
-    list.value = false;
-    page.value = items.value.findIndex(row => itemKey(row) === active.value);
-  }
-  await nextTick();
-  editorBridge.goto?.(target.line, target.column, target.length);
-  editorBridge.focus?.();
+watch(paused, () => void refresh());
+function onFocus() {
+  if (paused.value || pending.value || review.error?.kind === "signInRequired") return;
+  if (!review.live || Date.now() - review.checkedAt > 30_000) void refresh();
+}
+const clock = setInterval(() => { now.value = Date.now(); }, 30_000);
+onMounted(() => {
+  window.addEventListener("focus", onFocus);
+  showTile();
+  void refresh();
+});
+onBeforeUnmount(() => {
+  clearInterval(clock);
+  clearTimeout(quiet);
+  window.removeEventListener("focus", onFocus);
+  if (review.blankDraft) dropEmpty();
+});
+function dropEmpty() {
+  if (state.reviewDrafts.has(review.blankDraft)) review.blankDraft = "";
+  else dropDraft(review.blankDraft);
 }
 </script>
 
 <template>
-  <Panel title="Overleaf review" class="text-[13px]"
-    :class="{ 'w-[clamp(300px,26vw,410px)] shrink-0 border-r border-divider bg-toolbar text-surface-fg': !compact }">
+  <Panel ref="panel" title="Overleaf review" class="review"
+    :class="{ 'classic-review w-[clamp(300px,26vw,410px)] shrink-0 border-r border-divider bg-toolbar text-surface-fg': column }">
     <template #controls>
-    <div v-if="compact" class="flex min-w-0 flex-1 items-center gap-1">
-      <template v-if="!list && items.length">
-        <button class="tool" title="Previous thread" :disabled="!page" @click="step(-1)"><Icon name="chevron_left" :size="16" /></button>
-        <span class="text-xs tabular-nums">{{ page + 1 }} of {{ items.length }}</span>
-        <button class="tool" title="Next thread" :disabled="page + 1 >= items.length" @click="step(1)"><Icon name="chevron_right" :size="16" /></button>
-      </template>
-      <span v-if="list || tab !== 'Open' || !items.length" class="pl-2 text-xs">{{ tab }}</span>
-      <span class="flex-1" />
-      <button class="tool" title="Comment on selection" :disabled="!canDraft" @click="newComment"><Icon name="add_comment" :size="17" /></button>
-      <Dropdown label="Review actions" :width="214">
-        <template #trigger="{ toggle }">
-          <button class="tool" title="Review actions" @click="toggle"><Icon name="more_horiz" :size="18" /></button>
-        </template>
-        <MenuItem @select="list = !list">{{ list ? 'One at a time' : 'Show all' }}</MenuItem>
-        <MenuItem v-for="name in tabs" :key="name" :checked="name === tab" @select="selectGroup(name)">
-          {{ name }} · {{ groups[name].length }}
-        </MenuItem>
-        <div class="menu-gap" />
-        <MenuItem icon="refresh" :disabled="busy || paused" @select="refresh()">Refresh reviews</MenuItem>
-      </Dropdown>
-    </div>
-    <header v-else class="flex h-9 shrink-0 items-center gap-1 border-b border-divider px-3">
-      <h2 class="flex-1 font-semibold">Overleaf review</h2>
-      <button class="tool" title="Refresh reviews" aria-label="Refresh reviews" :disabled="busy || paused" @click="refresh()">
-        <Icon name="refresh" :size="18" :class="{ 'animate-spin': busy }" />
-      </button>
-      <button class="tool" title="Close review" aria-label="Close review" @click="closeTool('review')">
-        <Icon name="close" :size="18" />
-      </button>
-    </header>
-    <div v-if="error" role="alert" :class="compact ? 'mb-3 rounded-xl bg-warning-light p-3' : 'border-b border-divider bg-warning-light p-3'">
-      {{ problem }}
-      <button v-if="error.kind === 'signInRequired'" class="rounded-lg bg-sidebar-hover px-2 py-1 font-semibold text-accent" :disabled="busy" @click="refresh(true)">Sign in</button>
-      <button v-if="error.kind === 'invalidResponse'" class="block font-semibold underline" @click="copyReport">Copy diagnostic report</button>
-    </div>
-    <p v-if="review && cached" role="status" class="text-surface-muted" :class="compact ? 'mb-3 px-1' : 'border-b border-divider p-3'">
-      {{ paused ? "Local only" : "Read-only" }} · Last refreshed {{ new Date(review.refreshed).toLocaleString() }}
-    </p>
-    <p v-if="review?.cacheFailed" role="alert" class="p-3 text-danger">Couldn’t save this review for offline use.</p>
-    <button v-if="review && !compact" class="mx-3 my-2 flex items-center justify-center gap-2 rounded-full bg-accent py-1.5 font-semibold text-white hover:bg-accent-hover disabled:opacity-50" :disabled="!canDraft" @click="newComment">
-      <Icon name="add_comment" :size="16" /> Comment on selection
-    </button>
-    <div v-if="review && !compact" class="flex shrink-0 border-b border-divider bg-surface">
-      <button
-        v-for="name in tabs"
-        :key="name"
-        class="flex-1 border-b-2 py-2.5 text-[12px] hover:bg-surface-hover"
-        :class="name === tab ? 'border-accent font-semibold' : 'border-transparent text-surface-muted'"
-        :aria-pressed="name === tab"
-        @click="tab = name"
-      >
-        {{ name }} <span class="ml-0.5 tabular-nums">{{ groups[name].length }}</span>
-      </button>
-    </div>
-    </template>
-    <div v-if="review" :key="compact && !list ? tab + page : tab" class="space-y-3" :class="compact ? 'p-1' : 'p-3'">
-      <p v-if="!groups[tab].length" class="py-5 text-center text-surface-muted">
-        {{ tab === "Changes" ? "No tracked changes." : `No ${tab.toLowerCase()} comments.` }}
-      </p>
-      <article
-        v-for="item in visible"
-        :key="itemKey(item)"
-        class="[overflow-wrap:anywhere]"
-        :class="compact ? 'leading-relaxed' : ['rounded-lg border bg-surface p-3', active === itemKey(item) ? 'border-accent' : 'border-surface-border']"
-      >
-        <button class="block w-full text-left" title="Go to passage" @click="jump(item)">
-          <span class="flex items-center gap-1 text-[12px] text-surface-muted hover:underline">
-            <Icon name="description" :size="15" />
-            <span class="truncate">{{ item.path }}</span>
-            <span v-if="unplaced.has(itemKey(item))" class="shrink-0">· Unplaced</span>
-            <span v-else class="shrink-0">· Line {{ item.line }}</span>
-            <Icon name="arrow_forward" :size="16" class="ml-auto" />
-          </span>
-          <template v-if="'messages' in item">
-            <span v-if="!compact || list || unplaced.has(itemKey(item))" class="mt-2 block font-mono text-[12px] text-surface-muted whitespace-pre-wrap">{{ item.selectedText || "Selection unavailable" }}</span>
-            <span v-for="message in item.messages" :key="message.id" class="mt-3 block">
-              <span class="block font-semibold">{{ authorName(message.user) }}</span>
-              <span class="whitespace-pre-wrap">{{ message.content }}</span>
-            </span>
-          </template>
-          <template v-else>
-            <span class="mt-2 block font-semibold">{{ authorName(item.author) }} · {{ item.kind === "insert" ? "Insertion" : "Deletion" }}</span>
-            <span
-              class="mt-1 block rounded px-2 py-1 font-mono text-[12px] whitespace-pre-wrap"
-              :class="item.kind === 'insert' ? 'bg-accent-light' : 'bg-danger-light line-through'"
-            >{{ item.text }}</span>
-          </template>
-        </button>
-        <details v-if="item.context && (!compact || unplaced.has(itemKey(item)))" class="mt-2 text-[12px] text-surface-muted">
-          <summary class="cursor-pointer hover:underline">Show context</summary>
-          <div class="mt-2 font-mono whitespace-pre-wrap">
-            <div>{{ item.context.before.join("\n") }}</div>
-            <strong class="block text-surface-fg">{{ item.context.line }}</strong>
-            <div>{{ item.context.after.join("\n") }}</div>
-          </div>
-        </details>
-        <div class="mt-3 flex gap-2 pt-2" :class="compact ? 'justify-between text-accent' : 'border-t border-surface-border'">
-          <template v-if="'threadId' in item">
-            <button v-if="!item.resolved" class="action" :disabled="!canDraft" @click="respond(item, 'reply')">{{ state.reviewDrafts.has(draftKey(review.projectId, { kind: 'reply', id: item.threadId, body: '' })) ? 'Resume reply' : 'Reply' }}</button>
-            <button class="action" :disabled="!canAct" @click="respond(item, item.resolved ? 'reopen' : 'resolve')">
-              {{ item.resolved ? "Reopen" : "Resolve" }}
+      <div class="controls" :class="{ column }">
+        <Dropdown label="Show" :width="190">
+          <template #trigger="{ toggle, open }">
+            <button class="filter" title="Choose what to show" aria-haspopup="menu" :aria-expanded="open" @click="toggle">
+              {{ review.filter }}<Icon name="expand_more" :size="15" />
             </button>
           </template>
-          <template v-else>
-            <button class="action" :disabled="!canAct" @click="respond(item, 'accept')">Accept</button>
-            <button class="action" :disabled="!canAct" @click="respond(item, 'reject')">Reject</button>
+          <MenuItem v-for="name in filters" :key="name" :checked="name === review.filter" @select="setFilter(name)">
+            {{ name }}<template v-if="review.data"> · {{ groups[name].length }}</template>
+          </MenuItem>
+        </Dropdown>
+        <span class="flex-1" />
+        <template v-if="review.single && rows.length > 1">
+          <button class="tool" title="Previous" @click="step(-1)"><Icon name="chevron_left" :size="19" /></button>
+          <button class="tool" title="Next" @click="step(1)"><Icon name="chevron_right" :size="19" /></button>
+        </template>
+        <button v-if="review.passage && canDraft" class="tool" title="Comment on selection" @click="startComment"><Icon name="add_comment" :size="18" /></button>
+        <Dropdown label="Review actions" :width="214">
+          <template #trigger="{ toggle, open }">
+            <button class="tool" title="Review actions" aria-haspopup="menu" :aria-expanded="open" @click="toggle"><Icon name="more_horiz" :size="19" /></button>
           </template>
-        </div>
-      </article>
+          <MenuItem v-if="returnTo" icon="arrow_back" @select="goBack">Return to {{ returnTo.split("/").pop() }}</MenuItem>
+          <MenuItem :icon="review.single ? 'view_agenda' : 'crop_portrait'" @select="toggleSingle">{{ review.single ? "Show all" : "One at a time" }}</MenuItem>
+          <MenuItem v-if="!paused" icon="refresh" :disabled="review.busy" @select="update">Refresh</MenuItem>
+        </Dropdown>
+      </div>
+    </template>
+
+    <div :class="{ 'px-2.5 pt-0.5 pb-4': column }">
+    <div v-if="problem && !paused" role="alert" class="note">
+      {{ problem }}
+      <button v-if="review.error?.kind === 'signInRequired'" class="action" :disabled="review.busy" @click="refresh(true)">Sign in</button>
+      <button v-else-if="review.error?.kind === 'invalidResponse'" class="action" @click="copyReport">Copy report</button>
+      <button v-else class="action" :disabled="review.busy" @click="update">Try again</button>
     </div>
-    <p v-else-if="busy" role="status" class="p-5 text-center text-surface-muted">Loading review…</p>
-    <p v-else-if="paused" role="status" class="p-5 text-center text-surface-muted">No saved review. Reviews load after incognito editing ends.</p>
-    <ReviewDialog
-      v-if="pending && review"
-      :key="draftKey(review.projectId, pending.action)"
-      v-bind="pending"
-      :project-id="review.projectId"
-      @close="pending = undefined"
-      @submitted="submitted"
-    />
+    <p v-if="standing" role="status" class="note" :title="review.data ? new Date(review.data.refreshed).toLocaleString() : undefined">{{ standing }}</p>
+    <p v-if="review.data?.cacheFailed" role="alert" class="note">Couldn’t save this review for offline use.</p>
+
+    <div ref="list">
+      <article v-for="draft in shownDrafts" :key="draft.key" :data-key="draft.key" class="review-tile" :class="{ selected: draft.key === review.selected }"
+        @focusin="review.blankDraft = draft.key">
+        <button type="button" class="jump" @click="select(draft.key); follow(draft.path)">
+          <span class="cite" :class="{ placed: !unplaced.has(draft.key) }">“{{ draft.text.trim() }}”</span>
+        </button>
+        <ReviewField :ref="el => { el ? fields.set(draft.key, el as InstanceType<typeof ReviewField>) : fields.delete(draft.key) }"
+          :draft="draft.key" label="Add a comment" :disabled="!canAct || !addAction(draft)" @send="askToAdd(draft)" @leave="leaveDraft(draft.key)" />
+        <p v-if="unplaced.has(draft.key)" class="more">This passage has changed. Select it again to comment on it.</p>
+        <div class="line"><button type="button" class="quiet" @click="dropDraft(draft.key)">Discard</button></div>
+      </article>
+      <ReviewTile v-for="item in shown" :key="reviewKey(item)" :data-key="reviewKey(item)" :item="item" :project="review.data!.projectId"
+        :selected="reviewKey(item) === review.selected" :unplaced="unplaced.has(reviewKey(item))"
+        @choose="choose(item)" @ask="(kind, draft) => ask(item, kind, draft)" />
+    </div>
+
+    <p v-if="review.data && !rows.length && !shownDrafts.length" class="note">
+      {{ review.filter === "Changes" ? "No tracked changes" : `No ${review.filter.toLowerCase()} comments` }}
+    </p>
+    <p v-else-if="!review.data && paused" role="status" class="note">No saved comments. They load when Incognito ends.</p>
+    <p v-else-if="!review.data && review.busy" role="status" class="note">Loading comments…</p>
+    </div>
+
+    <ReviewDialog v-if="pending" v-bind="pending" @close="pending = undefined" @done="done" />
   </Panel>
 </template>
 
+<style>
+.review-tile {
+  margin:0 2px 10px; padding:12px; border-radius:14px; font-size:14px; line-height:1.5;
+  background:var(--tile); box-shadow:0 0 0 1px var(--tile-edge);
+}
+.review-tile:not(.selected):hover { box-shadow:0 0 0 1px var(--panel-edge); }
+.review-tile.selected { box-shadow:0 0 0 2px var(--mark-edge); }
+.review-tile.selected.change { box-shadow:0 0 0 2px var(--focus); }
+.review-tile .jump { display:block; width:100%; text-align:left; border-radius:6px; }
+.review-tile .who { display:flex; align-items:center; gap:8px; font-size:13px; }
+.review-tile .who b { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; }
+.review-tile .when { flex:none; margin-left:auto; color:var(--muted-ink); font-size:12px; font-variant-numeric:tabular-nums; }
+.review-tile .face {
+  display:grid; flex:none; width:24px; height:24px; place-items:center; border-radius:50%;
+  color:hsl(var(--h) 55% 24%); background:hsl(var(--h) 45% 86%); font:600 10px/1 -apple-system, system-ui, sans-serif;
+}
+.dark .review-tile .face { color:hsl(var(--h) 60% 90%); background:hsl(var(--h) 32% 34%); }
+.review-tile .cite {
+  display:block; width:fit-content; max-width:100%; margin:9px 0 6px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  color:var(--muted-ink); font-size:12.5px; line-height:1.4;
+}
+.review-tile .cite.placed { padding:1px 5px; border-radius:4px; color:var(--ink); background:var(--mark); }
+.review-tile .jump > .cite:first-child { margin-top:0; }
+.review-tile.selected .cite { display:-webkit-box; white-space:normal; -webkit-box-orient:vertical; -webkit-line-clamp:5; }
+.review-tile .said { display:block; white-space:pre-wrap; }
+.review-tile:not(.selected) .said { display:-webkit-box; overflow:hidden; -webkit-box-orient:vertical; -webkit-line-clamp:8; }
+.review-tile ins { color:var(--action-ink); text-decoration:underline; text-underline-offset:3px; }
+.review-tile del { color:var(--bad); }
+.review-tile .more { display:flex; gap:8px; margin-top:8px; color:var(--muted-ink); font-size:12px; }
+.review-tile .draft { color:var(--action-ink); font-size:12px; font-weight:600; }
+.review-tile .where { display:flex; max-width:100%; align-items:center; margin-top:8px; white-space:pre; color:var(--action-ink); font-size:12.5px; font-weight:500; }
+.review-tile .context { margin-top:6px; color:var(--muted-ink); font-size:12.5px; white-space:pre-wrap; }
+.review-tile .context strong { color:var(--ink); font-weight:500; }
+.review-tile .reply { margin-top:16px; }
+.review-tile .reply p { margin:5px 0 0 32px; white-space:pre-wrap; }
+.review-tile .line { display:flex; align-items:center; gap:14px; margin-top:10px; font-size:13px; }
+.review-tile .line:empty { display:none; }
+.review-tile .line .draft { font-size:13px; }
+:is(.review, .review-tile) .action { color:var(--action-ink); font-weight:600; }
+.review-tile .quiet { color:var(--muted-ink); }
+:is(.review, .review-tile) :is(.action, .quiet):hover { text-decoration:underline; text-underline-offset:3px; }
+.classic-review { --tile:var(--surface); --tile-edge:var(--surface-border); }
+.classic-review .panel-actions { margin-top:15px; }
+</style>
+
 <style scoped>
-@reference "../style.css";
-.action {
-  @apply rounded px-2 py-1 text-[12px] font-semibold hover:bg-surface-hover disabled:opacity-50;
-}
-.tool:disabled { opacity:.35; }
-.tool {
-  @apply flex h-7 w-7 items-center justify-center rounded text-toolbar-fg hover:bg-header-hover;
-}
+.controls { display:flex; min-width:0; flex:1; align-items:center; gap:2px; }
+.controls.column { flex:none; height:44px; padding:0 8px; }
+.filter { display:flex; height:28px; align-items:center; gap:4px; padding:0 6px 0 8px; border-radius:14px; color:var(--muted-ink); font-size:13px; font-weight:550; }
+.tool { display:grid; width:28px; height:28px; place-items:center; border-radius:50%; color:var(--muted-ink); }
+:is(.filter, .tool):is(:hover, [aria-expanded=true]) { color:var(--ink); background:var(--hover); }
+.note { margin:0 6px 12px; color:var(--muted-ink); font-size:12.5px; }
 </style>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { authorName, diagnostic, draftKey, reviewKey, reviewPassages, reviewTarget } from "./review";
+import { age, authorHue, authorName, diagnostic, draftKey, initials, newComments, placeDraft, reviewKey, shortTime, reviewPassages, reviewTarget } from "./review";
 import type { CommentThread, TrackedChange } from "./overleaf";
 
 const location = {
@@ -94,4 +94,32 @@ it("scopes unsent drafts to the linked project and exact target", () => {
   expect(draftKey("one", reply)).toBe(draftKey("one", { ...reply, body: "draft" }));
   const add = { kind: "add" as const, path: "test.tex", position: 2, text: "sky", body: "" };
   expect(draftKey("one", add)).not.toBe(draftKey("one", { ...add, text: "sea" }));
+});
+
+it("restores new comments from their saved keys, for this project only", () => {
+  const add = { kind: "add" as const, path: "test.tex", position: 2, text: "sky", body: "" };
+  const mine = draftKey("one", add);
+  const early = draftKey("", add);
+  const keys = [mine, early, draftKey("two", add), draftKey("one", { kind: "reply", id: "thread", body: "" }), "damaged"];
+  expect(newComments(keys, "one").map(draft => draft.key)).toEqual([mine, early]);
+  expect(newComments([mine], "one")[0]).toMatchObject({ path: "test.tex", position: 2, text: "sky" });
+});
+
+it("moves a new comment only to an unambiguous passage", () => {
+  const draft = { position: 4, text: "sky" };
+  expect(placeDraft(draft, "The sky, the sky")).toBe(4);
+  expect(placeDraft(draft, "Now the sky")).toBe(8);
+  expect(placeDraft(draft, "Now the sky and sky")).toBeNull();
+  expect(placeDraft(draft, "Now the sea")).toBeNull();
+});
+
+it("describes people and times", () => {
+  expect(initials("Alexandria van Moss")).toBe("AV");
+  expect(authorHue("Mira Chen")).toBe(authorHue("Mira Chen"));
+  const now = new Date(2026, 5, 12, 20, 0).getTime();
+  expect(shortTime(null, now)).toBe("");
+  expect(shortTime(String(now), now)).toBe(shortTime(new Date(now).toISOString(), now));
+  expect(shortTime(new Date(2025, 5, 12).getTime(), now)).toContain("2025");
+  expect([30_000, 5 * 60_000, 3 * 3_600_000, 50 * 3_600_000].map(ms => age(now - ms, now)))
+    .toEqual(["just now", "5 min ago", "3 h ago", "2 days ago"]);
 });

@@ -11,6 +11,7 @@ import {
 import { useMotion } from "../lib/motion";
 import { mountGlass } from "../lib/nativeGlass";
 import { onEscape, popover } from "../lib/overlay";
+import { groups } from "../lib/reviews";
 import { isDarkUi, settings } from "../lib/settings";
 import { state } from "../lib/store";
 import { windowControls } from "../lib/windowControls";
@@ -65,8 +66,8 @@ function unpin(id: Tool) {
   savePrefs(moveTool(desk.prefs, id, "hidden"));
 }
 
-// An unread count comes from the last review seen, online or not.
-watch(() => state.reviewMarks.filter(item => "messages" in item).length, count =>
+// Counts what Review lists, online or not. There is no count until a review has been seen.
+watch(() => groups.value.Open.length, count =>
   setBadge("review", count, count === 1 ? "1 open comment" : `${count} open comments`), { immediate: true });
 function circleLabel(id: Tool) {
   const badge = desk.badges[id];
