@@ -19,7 +19,7 @@
     "@codemirror/legacy-modes": "^6.5.5",
     "@codemirror/search": "^6.7.3",
     "@codemirror/state": "^6.7.6",
-    "@codemirror/view": "^6.44.3",
+    "@codemirror/view": "^6.44.5",
     "@fontsource/jetbrains-mono": "^5.3.1",
     "@lezer/highlight": "^1.2.5",
     "@replit/codemirror-emacs": "^6.1.0",
@@ -27,7 +27,7 @@
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-dialog": "^2.9.0",
     "diff": "^9.0.0",
-    "katex": "^0.19.1",
+    "katex": "^0.19.4",
     "material-symbols": "^0.51.0",
     "node-diff3": "^4.0.0",
     "pdfjs-dist": "^6.5.438",
@@ -41,9 +41,9 @@
     "playwright": "^1.66.1",
     "tailwindcss": "^4.3.3",
     "typescript": "^6.0.3",
-    "vite": "^8.4.5",
+    "vite": "^8.4.6",
     "vitest": "^5.1.2",
-    "vue-tsc": "^3.4.4"
+    "vue-tsc": "^3.4.5"
   },
   "license": "MIT"
 }
