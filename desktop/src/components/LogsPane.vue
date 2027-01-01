@@ -4,11 +4,13 @@ import { computed, ref, watch } from "vue";
 import type { Diagnostic } from "../lib/ipc";
 import { ipc } from "../lib/ipc";
 import { allFiles, compile, diagnostics, gotoLocation, recompileFromScratch, state } from "../lib/store";
+import { useHost } from "../lib/host";
 import { hintFor, type LogHint } from "../lib/latex";
 import { ENGINE_LABELS } from "../lib/ipc";
 import Icon from "./Icon.vue";
 
 const d = computed(() => diagnostics());
+const compact = useHost().kind === "panel";
 const rawLog = ref("");
 const groups = computed(() => {
   const main = state.mainDocument ? state.texts[state.mainDocument] ?? "" : "";
@@ -48,8 +50,11 @@ function location(item: Diagnostic) {
 </script>
 
 <template>
-  <div class="flex h-full flex-col bg-surface text-surface-fg">
-    <div class="flex h-10 shrink-0 items-center gap-2 border-b border-surface-border px-4">
+  <div class="flex h-full flex-col" :class="compact ? 'bg-[var(--panel)]' : 'bg-surface text-surface-fg'">
+    <div v-if="compact" class="px-1 pt-2">
+      <button class="panel-back" title="Close logs" @click="state.ui.showLogs = false"><Icon name="chevron_left" :size="19" />Logs</button>
+    </div>
+    <div v-else class="flex h-10 shrink-0 items-center gap-2 border-b border-surface-border px-4">
       <h3 class="text-[14px] font-semibold">Logs</h3>
       <span v-if="state.result" class="text-[12px] text-surface-muted">
         {{ state.result.engine }} · {{ (state.result.duration_ms / 1000).toFixed(1) }}s
@@ -60,7 +65,7 @@ function location(item: Diagnostic) {
       </button>
     </div>
 
-    <div class="min-h-0 flex-1 space-y-3 overflow-auto p-4">
+    <div class="min-h-0 flex-1 space-y-3 overflow-auto p-4" :class="{ 'pb-24': compact }">
       <div v-if="state.compiling" class="flex items-center gap-2 text-[13px] text-surface-muted">
         <Icon name="progress_activity" class="spin" :size="18" /> Compiling…
       </div>
@@ -134,19 +139,19 @@ function location(item: Diagnostic) {
 
       <div v-if="state.result" class="flex flex-wrap gap-2 pt-1">
         <button
-          class="rounded-xl hover:bg-sidebar-hover px-3 py-1 text-[12.5px] font-semibold hover:bg-surface-hover"
+          class="rounded-full px-3 py-1 text-[12.5px] font-semibold hover:bg-sidebar-hover"
           @click="state.ui.showRawLog = !state.ui.showRawLog"
         >
           {{ state.ui.showRawLog ? "Hide raw logs" : "View raw logs" }}
         </button>
         <button
-          class="rounded-xl hover:bg-sidebar-hover px-3 py-1 text-[12.5px] font-semibold hover:bg-surface-hover"
+          class="rounded-full px-3 py-1 text-[12.5px] font-semibold hover:bg-sidebar-hover"
           @click="recompileFromScratch()"
         >
           Clear cached files
         </button>
         <button
-          class="rounded-xl hover:bg-sidebar-hover px-3 py-1 text-[12.5px] font-semibold hover:bg-surface-hover"
+          class="rounded-full px-3 py-1 text-[12.5px] font-semibold hover:bg-sidebar-hover"
           @click="compile()"
         >
           Recompile

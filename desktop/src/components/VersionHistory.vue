@@ -3,13 +3,14 @@ import { computed, onMounted, ref, watch } from "vue";
 import { open } from "@tauri-apps/plugin-dialog";
 import { diffLines } from "diff";
 import { errorMessage, ipc, type Backup, type VersionPreview } from "../lib/ipc";
+import { useHost } from "../lib/host";
 import { authorName } from "../lib/review";
 import { cancelAutoCompile, flushSave, notify, openProject, state } from "../lib/store";
 import Icon from "./Icon.vue";
 import Btn from "./Btn.vue";
-import Modal from "./Modal.vue";
+import Panel from "./Panel.vue";
 
-const emit = defineEmits<{ close: [] }>();
+const host = useHost();
 const versions = ref<Backup[]>([]);
 const selected = ref<Backup>();
 const preview = ref<VersionPreview>();
@@ -18,7 +19,7 @@ const busy = ref("");
 const error = ref("");
 const exported = ref("");
 const confirming = ref(false);
-const section = ref<HTMLElement>();
+const section = ref<InstanceType<typeof Panel>>();
 const index = computed(() => versions.value.findIndex(v => v.created === selected.value?.created));
 
 function versionLabel(v: Backup) {
@@ -43,10 +44,10 @@ const lines = computed(() => {
 });
 
 watch([file, confirming], () => {
-  const panel = section.value;
+  const panel = section.value?.scroller;
   if (!panel) return;
   const first = panel.querySelector<HTMLElement>("[data-edit]");
-  panel.scrollTop = first ? Math.max(0, first.offsetTop - 48) : 0;
+  panel.scrollTop = first ? Math.max(0, first.getBoundingClientRect().top - panel.getBoundingClientRect().top + panel.scrollTop - 96) : 0;
 }, { flush: "post" });
 
 async function saved() {
@@ -108,7 +109,7 @@ async function restore() {
     await ipc.restoreVersion(selected.value.created, preview.value.digest);
     await openProject(root);
     notify("Version restored locally. Your previous work is in Version history.", "success");
-    emit("close");
+    host.close();
   } catch (e) {
     error.value = errorMessage(e);
     confirming.value = false;
@@ -121,21 +122,23 @@ onMounted(() => load());
 </script>
 
 <template>
-  <Modal layer own-scroll title="Version history" width="42rem" @close="!busy && emit('close')">
-    <div class="flex min-h-0 h-[min(55vh,27rem)] flex-col text-[13px]">
-      <div v-if="selected" class="flex items-center gap-1 px-5 py-2">
-        <button class="step" aria-label="Older version" :disabled="!!busy || confirming || index >= versions.length - 1" @click="select(versions[index + 1])">
+  <Panel ref="section" title="Version history" width="42rem" :reading="!!file && !confirming"
+    :back="confirming ? 'Restore' : undefined" @back="confirming = false">
+    <template #controls>
+      <div v-if="selected && !confirming" class="flex min-w-0 items-center gap-1 text-[13px]">
+        <button class="step" aria-label="Older version" :disabled="!!busy || index >= versions.length - 1" @click="select(versions[index + 1])">
           <Icon name="chevron_left" :size="18" />
         </button>
-        <select class="min-w-0 max-w-full truncate rounded-lg bg-transparent px-2 py-1 font-medium hover:bg-sidebar-hover"
-          aria-label="Saved version" :disabled="!!busy || confirming" :value="selected.created" @change="chooseVersion">
+        <select class="min-w-0 max-w-full truncate font-medium"
+          aria-label="Saved version" :disabled="!!busy" :value="selected.created" @change="chooseVersion">
           <option v-for="v in versions" :key="v.created" :value="v.created">{{ versionLabel(v) }}</option>
         </select>
-        <button class="step" aria-label="Newer version" :disabled="!!busy || confirming || index <= 0" @click="select(versions[index - 1])">
+        <button class="step" aria-label="Newer version" :disabled="!!busy || index <= 0" @click="select(versions[index - 1])">
           <Icon name="chevron_right" :size="18" />
         </button>
       </div>
-      <section ref="section" class="relative min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-3" tabindex="0" aria-label="Version details">
+    </template>
+      <section class="space-y-3 text-[13px]" aria-label="Version details">
         <p v-if="error" role="alert" class="text-danger">{{ error }}</p>
         <p v-if="busy" role="status">{{ busy }}</p>
         <template v-else-if="preview">
@@ -149,7 +152,7 @@ onMounted(() => load());
           </div>
           <template v-else>
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <select v-if="preview.files.length > 1" v-model="path" aria-label="Compare file" class="max-w-full truncate rounded-lg bg-sidebar-hover px-2 py-1">
+              <select v-if="preview.files.length > 1" v-model="path" aria-label="Compare file" class="max-w-full truncate">
                 <option v-for="f in preview.files" :key="f.path" :value="f.path">{{ f.action }} · {{ f.path }}</option>
               </select>
               <strong v-else-if="file" class="break-all">{{ file.path }}</strong>
@@ -180,21 +183,18 @@ onMounted(() => load());
         </template>
         <p v-else-if="!error">No saved versions yet.</p>
       </section>
-    </div>
-    <template #footer>
+    <template #actions>
       <template v-if="confirming">
-        <Btn :disabled="!!busy" @click="confirming = false">Cancel</Btn>
         <Btn variant="primary" :disabled="!!busy" @click="restore">Confirm restore</Btn>
       </template>
       <template v-else>
         <Btn :disabled="!!busy" @click="load(true)">Save version</Btn>
-        <div class="flex-1" />
         <Btn v-if="exported" @click="ipc.revealInFileManager(exported)">Show exported copy</Btn>
         <Btn v-else-if="selected" :disabled="!!busy" @click="exportCopy">Export a copy…</Btn>
         <Btn v-if="changes.length" variant="primary" :disabled="!!busy" @click="confirming = true">Restore…</Btn>
       </template>
     </template>
-  </Modal>
+  </Panel>
 </template>
 
 <style scoped>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-defineProps<{ title: string; layer?: boolean }>();
+defineProps<{ title: string }>();
 defineEmits<{ close: [] }>();
 </script>
 

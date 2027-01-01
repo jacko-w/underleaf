@@ -62,8 +62,6 @@ async function readStatus() {
   try {
     const status = await incognito.status();
     if (state.info?.root !== root) return;
-    // ⇧⌘S shows the incognito window while paused. Don't swap a sync window in under it.
-    if (state.incognito && !status) state.ui.syncOpen = false;
     state.incognito = status;
   } catch {
     // Keep what was last known. Rust refuses exchanges regardless.

@@ -27,7 +27,6 @@ async function locate(s: Suggestion) {
 export async function jumpToSuggestion(s: Suggestion) {
   const found = await locate(s);
   if (!found) return;
-  if (state.ui.layout === "pdf") state.ui.layout = "split";
   const { line, column } = lineColumn(found.text, found.from);
   await gotoLocation(s.path, line, column);
 }

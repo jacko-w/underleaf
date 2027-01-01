@@ -2,10 +2,11 @@
 import { onBeforeUnmount, ref, shallowRef } from "vue";
 import { open } from "@tauri-apps/plugin-dialog";
 import { figureData, gather, sameDraft, writeExport, type Draft } from "../lib/buildExport";
+import { useHost } from "../lib/host";
 import { errorMessage } from "../lib/ipc";
 import { notify, state } from "../lib/store";
 import Btn from "./Btn.vue";
-import Modal from "./Modal.vue";
+import Panel from "./Panel.vue";
 import SectionPicker from "./SectionPicker.vue";
 
 interface Output { name: string; data: Uint8Array; url: string }
@@ -17,9 +18,7 @@ const outputs = shallowRef<Output[]>([]);
 const problems = ref<string[]>([]);
 const root = state.info?.root;
 
-function close() {
-  state.ui.exportOpen = false;
-}
+const host = useHost();
 
 function release() {
   for (const output of outputs.value) URL.revokeObjectURL(output.url);
@@ -70,22 +69,22 @@ const save = () => run(async () => {
   }
   await writeExport(folder, latest.markdown, outputs.value);
   notify(`Exported manuscript.md and ${outputs.value.length} figure${outputs.value.length === 1 ? "" : "s"}`, "success");
-  close();
+  host.close();
 });
 </script>
 
 <template>
-  <Modal title="Export to Markdown" width="40rem" layer own-scroll :back="!!draft" @back="draft = undefined" @close="close">
-    <div class="flex min-h-0 flex-col gap-3 px-5 pb-3 text-[13px]">
+  <Panel title="Export to Markdown" width="40rem" :back="draft ? 'Preview' : undefined" :reading="!!draft" @back="draft = undefined">
+    <div class="flex flex-col gap-3 text-[13px]">
       <template v-if="!draft">
         <p class="text-surface-muted">Only the sections you tick are exported.</p>
         <SectionPicker use="export" @change="selected = $event" />
       </template>
-      <div v-else class="min-h-0 overflow-auto">
+      <div v-else>
         <p v-if="draft.withheld" role="alert" class="mb-2 text-danger">
           {{ draft.withheld }} selected section{{ draft.withheld === 1 ? " is" : "s are" }} missing or incomplete. Go back and check the selection.
         </p>
-        <pre tabindex="0" aria-label="Markdown preview" class="max-h-64 overflow-auto rounded-xl bg-sidebar-hover p-3 font-mono text-[12px] whitespace-pre-wrap">{{ draft.markdown }}</pre>
+        <pre tabindex="0" aria-label="Markdown preview" class="rounded-xl bg-sidebar-hover p-3 font-mono text-[12px] whitespace-pre-wrap [overflow-wrap:anywhere]">{{ draft.markdown }}</pre>
         <ul v-if="outputs.length" aria-label="Figures" class="mt-3 grid grid-cols-3 gap-2">
           <li v-for="output in outputs" :key="output.name" class="min-w-0">
             <span class="flex h-24 items-center justify-center rounded-lg bg-white">
@@ -103,9 +102,9 @@ const save = () => run(async () => {
         </template>
       </div>
     </div>
-    <template #footer>
+    <template #actions>
       <Btn v-if="!draft" variant="primary" :disabled="busy || !selected" @click="preview">Preview</Btn>
       <Btn v-else variant="primary" :disabled="busy || !draft.markdown.trim()" @click="save">Choose folder…</Btn>
     </template>
-  </Modal>
+  </Panel>
 </template>

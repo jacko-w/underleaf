@@ -3,6 +3,7 @@ import { nextTick } from "vue";
 import { ipc } from "./ipc";
 import { ancestors, editorBridge, findNode, guarded, notify, state } from "./state";
 import { flushSave, openFile } from "./files";
+import { openTool, showSource } from "./desk";
 
 // ---------------------------------------------------------------------------
 // Navigation & SyncTeX
@@ -18,6 +19,7 @@ export async function gotoLocation(file: string | null, line: number | null, col
   for (const dir of ancestors(target)) state.expanded[dir] = true;
   await openFile(target);
   if (state.openPath !== target) return;
+  showSource();
   await nextTick();
   if (line) editorBridge.goto?.(line, column);
   editorBridge.focus?.();
@@ -42,6 +44,7 @@ export async function syncToPdf() {
   state.ui.showLogs = false;
   state.highlights = boxes;
   state.highlightVersion++;
+  openTool("pdf", { quiet: true });
 }
 
 /** PDF → editor. Coordinates are PDF points from the top-left of the page. */

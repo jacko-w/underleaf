@@ -1,15 +1,18 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { closeTool, showSource } from "../lib/desk";
+import { useHost } from "../lib/host";
 import { overleaf, type OverleafError, type Review, type ReviewAction } from "../lib/overleaf";
 import { authorName, diagnostic, draftKey, reviewKey as itemKey, reviewTarget, type ReviewItem } from "../lib/review";
 import { ancestors, editorBridge, fileKind, findNode, flushSave, notify, openFile, state, syncContentFromEditor } from "../lib/store";
 import Dropdown from "./Dropdown.vue";
 import MenuItem from "./MenuItem.vue";
+import Panel from "./Panel.vue";
 import ReviewDialog from "./ReviewDialog.vue";
 import Icon from "./Icon.vue";
 
-const props = defineProps<{ compact?: boolean }>();
-defineEmits<{ close: [] }>();
+const host = useHost();
+const compact = host.kind === "panel";
 
 const initialSnapshot = state.reviewSnapshot?.root === state.info?.root ? state.reviewSnapshot : null;
 const review = ref<Review | undefined>(initialSnapshot?.review);
@@ -54,7 +57,7 @@ const unplaced = computed(() => {
 const page = ref(0);
 const list = ref(false);
 const items = computed<ReviewItem[]>(() => groups.value[tab.value]);
-const visible = computed(() => props.compact && !list.value ? items.value.slice(page.value, page.value + 1) : items.value);
+const visible = computed(() => compact && !list.value ? items.value.slice(page.value, page.value + 1) : items.value);
 watch(items, (rows) => {
   const index = rows.findIndex(item => itemKey(item) === active.value);
   page.value = index >= 0 ? index : Math.min(page.value, Math.max(0, rows.length - 1));
@@ -74,12 +77,12 @@ function step(delta: number) {
 
 // Keep the last verified passages clickable after the layer closes.
 watch([review, cached], () => {
-  if (!props.compact || !review.value || closed) return;
+  if (!compact || !review.value || closed) return;
   state.reviewMarks = [...groups.value.Open, ...groups.value.Changes];
   state.reviewCached = cached.value;
 });
 watch([review, () => state.selectedReview], () => {
-  if (!props.compact || !state.selectedReview || !review.value) return;
+  if (!compact || !state.selectedReview || !review.value) return;
   const group = state.selectedReview.startsWith("change:") ? "Changes" : "Open";
   const index = groups.value[group].findIndex(item => itemKey(item) === state.selectedReview);
   if (index < 0) return;
@@ -178,7 +181,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   closed = true;
   clearTimeout(sourceTimer);
-  if (props.compact) {
+  if (compact) {
     state.selectedReview = "";
     state.ui.commentSelection = null;
   }
@@ -186,7 +189,7 @@ onBeforeUnmount(() => {
 });
 
 watch([canDraft, () => state.ui.commentSelection, error], () => {
-  if (!props.compact || !state.ui.commentSelection) return;
+  if (!compact || !state.ui.commentSelection) return;
   if (!canDraft.value && !error.value) return;
   const { path, text, position } = state.ui.commentSelection;
   state.ui.commentSelection = null;
@@ -196,7 +199,7 @@ watch([canDraft, () => state.ui.commentSelection, error], () => {
 
 function newComment() {
   const selection = editorBridge.selection?.();
-  if (state.ui.layout === "pdf" || state.openKind !== "text" || !state.openPath || !selection?.text.trim()) {
+  if (state.openKind !== "text" || !state.openPath || !selection?.text.trim()) {
     notify("Select a passage in the source editor first.");
     return;
   }
@@ -291,10 +294,10 @@ async function jump(item: ReviewItem) {
     return;
   }
   for (const dir of ancestors(path)) state.expanded[dir] = true;
-  if (state.ui.layout === "pdf") state.ui.layout = "split";
+  showSource();
   missing.value.delete(itemKey(item));
   active.value = itemKey(item);
-  if (props.compact) {
+  if (compact) {
     list.value = false;
     page.value = items.value.findIndex(row => itemKey(row) === active.value);
   }
@@ -305,8 +308,10 @@ async function jump(item: ReviewItem) {
 </script>
 
 <template>
-  <aside aria-label="Overleaf review" class="flex w-[clamp(300px,26vw,410px)] shrink-0 flex-col border-r border-divider bg-toolbar text-[13px] text-surface-fg">
-    <header v-if="compact" class="flex shrink-0 items-center gap-1 py-1">
+  <Panel title="Overleaf review" class="text-[13px]"
+    :class="{ 'w-[clamp(300px,26vw,410px)] shrink-0 border-r border-divider bg-toolbar text-surface-fg': !compact }">
+    <template #controls>
+    <div v-if="compact" class="flex min-w-0 flex-1 items-center gap-1">
       <template v-if="!list && items.length">
         <button class="tool" title="Previous thread" :disabled="!page" @click="step(-1)"><Icon name="chevron_left" :size="16" /></button>
         <span class="text-xs tabular-nums">{{ page + 1 }} of {{ items.length }}</span>
@@ -315,7 +320,7 @@ async function jump(item: ReviewItem) {
       <span v-if="list || tab !== 'Open' || !items.length" class="pl-2 text-xs">{{ tab }}</span>
       <span class="flex-1" />
       <button class="tool" title="Comment on selection" :disabled="!canDraft" @click="newComment"><Icon name="add_comment" :size="17" /></button>
-      <Dropdown align="right" width="12rem">
+      <Dropdown label="Review actions" :width="214">
         <template #trigger="{ toggle }">
           <button class="tool" title="Review actions" @click="toggle"><Icon name="more_horiz" :size="18" /></button>
         </template>
@@ -323,25 +328,25 @@ async function jump(item: ReviewItem) {
         <MenuItem v-for="name in tabs" :key="name" :checked="name === tab" @select="selectGroup(name)">
           {{ name }} · {{ groups[name].length }}
         </MenuItem>
+        <div class="menu-gap" />
         <MenuItem icon="refresh" :disabled="busy || paused" @select="refresh()">Refresh reviews</MenuItem>
       </Dropdown>
-      <slot />
-    </header>
+    </div>
     <header v-else class="flex h-9 shrink-0 items-center gap-1 border-b border-divider px-3">
       <h2 class="flex-1 font-semibold">Overleaf review</h2>
       <button class="tool" title="Refresh reviews" aria-label="Refresh reviews" :disabled="busy || paused" @click="refresh()">
         <Icon name="refresh" :size="18" :class="{ 'animate-spin': busy }" />
       </button>
-      <button class="tool" title="Close review" aria-label="Close review" @click="$emit('close')">
+      <button class="tool" title="Close review" aria-label="Close review" @click="closeTool('review')">
         <Icon name="close" :size="18" />
       </button>
     </header>
-    <div v-if="error" role="alert" class="border-b border-divider bg-warning-light p-3">
+    <div v-if="error" role="alert" :class="compact ? 'mb-3 rounded-xl bg-warning-light p-3' : 'border-b border-divider bg-warning-light p-3'">
       {{ problem }}
       <button v-if="error.kind === 'signInRequired'" class="rounded-lg bg-sidebar-hover px-2 py-1 font-semibold text-accent" :disabled="busy" @click="refresh(true)">Sign in</button>
       <button v-if="error.kind === 'invalidResponse'" class="block font-semibold underline" @click="copyReport">Copy diagnostic report</button>
     </div>
-    <p v-if="review && cached" role="status" class="border-b border-divider p-3 text-surface-muted">
+    <p v-if="review && cached" role="status" class="text-surface-muted" :class="compact ? 'mb-3 px-1' : 'border-b border-divider p-3'">
       {{ paused ? "Local only" : "Read-only" }} · Last refreshed {{ new Date(review.refreshed).toLocaleString() }}
     </p>
     <p v-if="review?.cacheFailed" role="alert" class="p-3 text-danger">Couldn’t save this review for offline use.</p>
@@ -360,7 +365,8 @@ async function jump(item: ReviewItem) {
         {{ name }} <span class="ml-0.5 tabular-nums">{{ groups[name].length }}</span>
       </button>
     </div>
-    <div v-if="review" :key="compact && !list ? tab + page : tab" class="min-h-0 flex-1 space-y-3 overflow-auto p-3">
+    </template>
+    <div v-if="review" :key="compact && !list ? tab + page : tab" class="space-y-3" :class="compact ? 'p-1' : 'p-3'">
       <p v-if="!groups[tab].length" class="py-5 text-center text-surface-muted">
         {{ tab === "Changes" ? "No tracked changes." : `No ${tab.toLowerCase()} comments.` }}
       </p>
@@ -379,7 +385,7 @@ async function jump(item: ReviewItem) {
             <Icon name="arrow_forward" :size="16" class="ml-auto" />
           </span>
           <template v-if="'messages' in item">
-            <span v-if="!compact || list || unplaced.has(itemKey(item))" class="mt-2 block border-l-2 border-accent pl-2 font-mono text-[12px] whitespace-pre-wrap">{{ item.selectedText || "Selection unavailable" }}</span>
+            <span v-if="!compact || list || unplaced.has(itemKey(item))" class="mt-2 block font-mono text-[12px] text-surface-muted whitespace-pre-wrap">{{ item.selectedText || "Selection unavailable" }}</span>
             <span v-for="message in item.messages" :key="message.id" class="mt-3 block">
               <span class="block font-semibold">{{ authorName(message.user) }}</span>
               <span class="whitespace-pre-wrap">{{ message.content }}</span>
@@ -425,7 +431,7 @@ async function jump(item: ReviewItem) {
       @close="pending = undefined"
       @submitted="submitted"
     />
-  </aside>
+  </Panel>
 </template>
 
 <style scoped>

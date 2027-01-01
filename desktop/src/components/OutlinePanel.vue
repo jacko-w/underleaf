@@ -54,7 +54,7 @@ const currentLine = computed(() => {
 </script>
 
 <template>
-  <section class="flex min-h-0 flex-col border-t border-divider" :class="state.ui.showOutline ? 'h-[38%]' : 'h-auto'">
+  <section class="flex min-h-0 flex-col" :class="{ 'border-t border-divider': !compact, 'h-[38%]': !compact && state.ui.showOutline }">
     <button v-if="!compact"
       class="flex h-8 shrink-0 items-center gap-1 px-2 text-[12px] font-semibold tracking-wide text-sidebar-muted uppercase hover:bg-sidebar-hover"
       @click="state.ui.showOutline = !state.ui.showOutline"

@@ -18,14 +18,14 @@ import {
   save,
   state,
   syncToPdf,
-  toggleOutline,
-  panelInSidebar,
   type EditorCommand,
   type Layout,
 } from "./store";
 import { downloadPdf, revealProject, uploadFiles } from "./actions";
+import { closeTool, isOpen, layoutNow, openSettings, openTool, setLayout, showSource, toggleLogs, toggleOutline } from "./desk";
+import { tools, type Tool } from "./layers";
+import { deciding } from "./overlay";
 import { syncFromPdfView } from "./pdfSync";
-import { writingTools, type WritingTool } from "./writing";
 
 /** Insert menu: snippets with `#{}` fields (the selection fills the first one). */
 const INSERTS: Record<string, { tpl: string; complete?: boolean }> = {
@@ -58,11 +58,6 @@ const EDITOR_COMMANDS: Record<string, EditorCommand> = {
   "edit.italic": "italic",
 };
 
-function openSettings(tab: typeof state.ui.settingsTab = "index") {
-  state.ui.settingsTab = tab;
-  state.ui.settingsOpen = true;
-}
-
 async function openFolder() {
   const dir = await openDialog({ directory: true, title: "Open LaTeX project folder" });
   if (typeof dir === "string") await openProject(dir);
@@ -72,21 +67,39 @@ function setFontSize(size: number) {
   settings.fontSize = Math.min(FONT_SIZES.at(-1)!, Math.max(FONT_SIZES[0], size));
 }
 
+/** Items that only open a tool. Each checks for itself whether this project can use it. */
+const OPENS: Record<string, Tool> = {
+  "edit.find_project": "search",
+  "file.sync": "sync",
+  "file.incognito": "incognito",
+  "file.export_markdown": "export",
+  "build.grammar": "grammar",
+  "build.verify": "verify",
+  "build.word_count": "words",
+  "insert.symbols": "symbols",
+  "insert.equations": "equations",
+  "insert.citations": "citations",
+  "insert.figures": "figures",
+  "insert.references": "references",
+  "insert.tables": "table",
+};
+
 async function handle(id: string) {
-  if (id === "edit.find" && (document.activeElement?.closest(".pdf-pane") || state.ui.layout === "pdf")) {
+  if (deciding.value && id !== "app.quit") return;
+  if (OPENS[id]) {
+    if (tools[OPENS[id]].view && !editorBridge.selection?.()) return;
+    return openTool(OPENS[id]);
+  }
+  if (id === "edit.find" && isOpen("pdf") && (document.activeElement?.closest(".pdf-pane") || layoutNow() === "pdf")) {
     state.ui.pdfFind = true;
     document.querySelector<HTMLInputElement>("[data-pdf-find]")?.select();
     return;
   }
   // Editor shortcuts may reach both CodeMirror and the menu; the editor bridge dedupes those.
+  if (EDITOR_COMMANDS[id] || id.startsWith("insert.")) showSource();
   if (EDITOR_COMMANDS[id]) return editorBridge.command?.(EDITOR_COMMANDS[id]);
   if (id.startsWith("insert.")) {
-    const tool = id.slice("insert.".length);
-    if (tool in writingTools) {
-      if (state.openKind === "text" && editorBridge.selection?.()) state.ui.writingTool = tool as WritingTool;
-      return;
-    }
-    const ins = INSERTS[tool];
+    const ins = INSERTS[id.slice("insert.".length)];
     if (ins && state.openKind === "text") editorBridge.insert?.(ins.tpl, ins.complete);
     return;
   }
@@ -95,8 +108,7 @@ async function handle(id: string) {
     return;
   }
   if (id.startsWith("layout:")) {
-    state.ui.layout = id.slice("layout:".length) as Layout;
-    return;
+    return setLayout(id.slice("layout:".length) as Layout);
   }
   if (id.startsWith("theme:")) {
     settings.overallTheme = id.slice("theme:".length) as OverallTheme;
@@ -104,9 +116,6 @@ async function handle(id: string) {
   }
 
   switch (id) {
-    case "edit.find_project":
-      if (state.info) state.ui.projectSearch = true;
-      return;
     case "app.settings":
       return openSettings();
     case "app.quit":
@@ -123,8 +132,7 @@ async function handle(id: string) {
       return;
     case "file.new_file":
     case "file.new_folder":
-      if (!state.ui.layers) state.ui.showReview = state.ui.researchOpen = false;
-      state.ui.sidebarCollapsed = false;
+      openTool("files");
       state.ui.fileModal = id === "file.new_file" ? "file" : "folder";
       return;
     case "file.upload":
@@ -134,30 +142,20 @@ async function handle(id: string) {
       if (recentlyRan("save")) return;
       await save();
       return compile();
-    case "file.sync":
-      if (state.info?.overleafName && !document.querySelector('[role="dialog"]')) state.ui.syncOpen = true;
-      return;
-    case "file.incognito":
-      if (state.info?.overleafName && !document.querySelector('[role="dialog"]')) state.ui.incognitoOpen = true;
-      return;
     case "file.download_pdf":
       return downloadPdf();
-    case "file.export_markdown":
-      if (state.info && !document.querySelector('[role="dialog"]')) state.ui.exportOpen = true;
-      return;
     case "file.reveal":
       return revealProject();
     case "view.file_tree":
-      state.ui.sidebarCollapsed = (state.ui.layers || !panelInSidebar()) && !state.ui.sidebarCollapsed;
-      if (!state.ui.layers) state.ui.showReview = state.ui.researchOpen = false;
+      // With the outline showing, this goes back to the files first.
+      if (!isOpen("files")) openTool("files");
+      else if (!state.ui.layers || !state.ui.showOutline) return closeTool("files");
+      if (state.ui.layers) state.ui.showOutline = false;
       return;
     case "view.outline":
-      toggleOutline();
-      return;
+      return toggleOutline();
     case "view.logs":
-      state.ui.showLogs = !state.ui.showLogs;
-      if (state.ui.showLogs && state.ui.layout === "editor") state.ui.layout = "split";
-      return;
+      return toggleLogs();
     case "view.font_bigger":
       return setFontSize(settings.fontSize + 1);
     case "view.font_smaller":
@@ -187,15 +185,6 @@ async function handle(id: string) {
         state.mainDocument = state.openPath;
         notify(`${state.openPath} is now the main document`, "success");
       } else notify("Open a .tex file to make it the main document");
-      return;
-    case "build.grammar":
-      if (state.info && !document.querySelector('[role="dialog"]')) state.ui.grammarOpen = true;
-      return;
-    case "build.verify":
-      if (state.info && !document.querySelector('[role="dialog"]')) state.ui.verifyOpen = true;
-      return;
-    case "build.word_count":
-      state.ui.wordCountOpen = true;
       return;
     case "build.clear_cache":
       await ipc.clearBuildDir().catch(() => undefined);
@@ -229,11 +218,11 @@ export async function installMenuBar() {
       stopOnFirstError: state.stopOnFirstError,
       engine: state.engine,
       installedEngines: state.engines.filter((e) => e.installed).map((e) => e.engine),
-      layout: state.ui.layout,
+      layout: layoutNow(),
       theme: settings.overallTheme,
-      showFileTree: (state.ui.layers || !panelInSidebar()) && !state.ui.sidebarCollapsed,
-      showOutline: (state.ui.layers || !panelInSidebar()) && state.ui.showOutline,
-      showLogs: state.ui.showLogs,
+      showFileTree: isOpen("files") && !(state.ui.layers && state.ui.showOutline),
+      showOutline: isOpen("files") && state.ui.showOutline,
+      showLogs: state.ui.showLogs && isOpen("pdf"),
     }),
     (sync) => {
       const json = JSON.stringify(sync);

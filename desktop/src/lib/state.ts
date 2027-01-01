@@ -18,7 +18,6 @@ import {
 } from "./ipc";
 import { basename } from "./latex";
 import { readStored } from "./storage";
-import type { WritingTool } from "./writing";
 
 export type FileKind = "text" | "image" | "pdf" | "binary";
 export type SaveState = "saved" | "saving" | "unsaved" | "error";
@@ -126,25 +125,17 @@ export const state = reactive({
     visual: false,
     layers: readStored("layerMode") === "true",
     showLogs: false,
-    showOutline: true,
+    showOutline: readStored("layerMode") !== "true",
+    commentSelection: null as { path: string; position: number; text: string } | null,
+    /** Classic only: what its columns show. Everything else that is open is in desk.ts. */
+    sidebarCollapsed: false,
     showReview: false,
     researchOpen: false,
-    commentSelection: null as { path: string; position: number; text: string } | null,
-    syncOpen: false,
-    incognitoOpen: false,
-    sidebarCollapsed: false,
+    layout: "split" as Layout,
     /** "New file"/"New folder" prompts, opened from the file tree or the menu bar. */
     fileModal: null as null | "file" | "folder",
     showRawLog: false,
-    layout: "split" as Layout,
-    settingsOpen: false,
     settingsTab: "index" as "index" | "editor" | "compiler" | "appearance" | "shortcuts" | "agent" | "ai",
-    writingTool: null as WritingTool | null,
-    exportOpen: false,
-    wordCountOpen: false,
-    grammarOpen: false,
-    verifyOpen: false,
-    projectSearch: false,
     pdfFind: false,
     /** Set by File → New Project; the dashboard opens its "new project" prompt. */
     newProjectRequested: false,
@@ -237,13 +228,4 @@ export function findNode(path: string, nodes: FileNode[] = state.tree): FileNode
 export function ancestors(path: string): string[] {
   const parts = path.split("/").slice(0, -1);
   return parts.map((_, i) => parts.slice(0, i + 1).join("/"));
-}
-
-/** Whether Review or Research takes the sidebar's place in the classic layout. */
-export const panelInSidebar = () => state.ui.showReview || state.ui.researchOpen;
-
-export function toggleOutline() {
-  state.ui.showOutline = (state.ui.layers ? state.ui.sidebarCollapsed : panelInSidebar()) || !state.ui.showOutline;
-  if (!state.ui.layers) state.ui.showReview = state.ui.researchOpen = false;
-  if (state.ui.showOutline) state.ui.sidebarCollapsed = false;
 }

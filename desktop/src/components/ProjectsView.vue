@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { isDarkUi, settings } from "../lib/settings";
-import { computed, defineAsyncComponent, ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
+import { desk, frame, openTool } from "../lib/desk";
+import { paperWidth } from "../lib/layers";
+import { decide } from "../lib/overlay";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
   createProject,
@@ -13,21 +15,15 @@ import {
   type RecentProject,
 } from "../lib/store";
 import { ipc } from "../lib/ipc";
-import ConfirmModal from "./ConfirmModal.vue";
 import Dropdown from "./Dropdown.vue";
 import Icon from "./Icon.vue";
 import Logo from "./Logo.vue";
 import MenuItem from "./MenuItem.vue";
 import PromptModal from "./PromptModal.vue";
 
-const OverleafModal = defineAsyncComponent(() => import("./OverleafModal.vue"));
-
-const nextTheme = computed(() => isDarkUi() ? "light" : "dark");
 const search = ref("");
-const showOverleaf = ref(false);
 const naming = ref(false);
 const renaming = ref<RecentProject | null>(null);
-const trashing = ref<RecentProject | null>(null);
 
 // File → New Project from the menu bar.
 watch(
@@ -55,10 +51,14 @@ async function moveTo(p: RecentProject) {
   if (typeof dest === "string") await moveProjectFolder(p.root, dest);
 }
 
-async function confirmTrash() {
-  const p = trashing.value;
-  trashing.value = null;
-  if (p) await trashProject(p.root);
+async function trash(p: RecentProject) {
+  const ok = await decide({
+    title: "Move to Trash?",
+    message: `“${folderName(p.root)}” and all its files go to the Trash. You can restore the folder in Finder.`,
+    confirm: "Move to Trash",
+    danger: true,
+  });
+  if (ok) await trashProject(p.root);
 }
 const filtered = computed(() =>
   [...state.recent]
@@ -91,7 +91,10 @@ function shortPath(root: string) {
 
 <template>
   <div class="projects-workspace h-full overflow-auto bg-app text-surface-fg">
-    <main class="mx-auto max-w-[46rem] px-8 pt-[clamp(3rem,14vh,10rem)] pb-20">
+    <div class="absolute inset-x-0 top-0 h-12" data-tauri-drag-region />
+    <!-- The list keeps its width and slides beside an open panel, as the page does. -->
+    <main class="relative pt-[clamp(3rem,14vh,10rem)] pb-28" :class="{ invisible: !frame.paper }"
+      :style="{ marginLeft: frame.start + 'px', width: paperWidth(desk.width) + 'px' }">
       <header class="flex items-center gap-3">
         <Logo :size="36" />
         <h1 class="text-[30px] font-semibold tracking-tight">Underleaf</h1>
@@ -99,7 +102,7 @@ function shortPath(root: string) {
       <div class="actions -mx-2 mt-6 flex flex-wrap gap-2 text-sm">
         <button @click="naming = true"><Icon name="add" :size="19" />New project</button>
         <button @click="openFolder"><Icon name="folder_open" :size="19" />Open folder…</button>
-        <button @click="showOverleaf = true"><Icon name="cloud_download" :size="19" />Open from Overleaf…</button>
+        <button @click="openTool('overleaf')"><Icon name="cloud_download" :size="19" />Open from Overleaf…</button>
       </div>
       <div v-if="naming" class="mt-3">
         <PromptModal inline title="New project" label="Project name" confirm-label="Choose location…" @close="naming = false" @confirm="createBlank" />
@@ -122,7 +125,7 @@ function shortPath(root: string) {
                 </span>
                 <span class="shrink-0 text-[12px] text-surface-muted">{{ when(p.lastOpened) }}</span>
               </button>
-              <Dropdown align="right" width="14rem" class="inline-block">
+              <Dropdown :label="'Actions for ' + p.name" :width="224" class="inline-block">
                 <template #trigger="{ toggle, open }">
                   <button
                     class="rounded-full p-1 text-surface-muted hover:bg-sidebar-selected"
@@ -137,9 +140,9 @@ function shortPath(root: string) {
                 <MenuItem icon="edit" @select="renaming = p">Rename…</MenuItem>
                 <MenuItem icon="drive_file_move" @select="moveTo(p)">Move to…</MenuItem>
                 <MenuItem icon="folder_open" @select="ipc.revealInFileManager(p.root)">Show in Finder</MenuItem>
-                <div class="my-1 border-t border-surface-border" />
+                <div class="menu-gap" />
                 <MenuItem icon="playlist_remove" @select="forgetRecent(p.root)">Remove from list</MenuItem>
-                <MenuItem icon="delete" danger @select="trashing = p">Move to Trash…</MenuItem>
+                <MenuItem icon="delete" danger @select="trash(p)">Move to Trash…</MenuItem>
               </Dropdown>
             </div>
             <PromptModal v-if="renaming?.root === p.root" inline title="Rename project"
@@ -151,21 +154,6 @@ function shortPath(root: string) {
       </template>
       <p v-else class="mt-8 text-sm text-surface-muted">Projects stay on your Mac. You choose when to sync with Overleaf.</p>
     </main>
-    <button class="fixed bottom-4 left-4 grid size-10 place-items-center rounded-full bg-app hover:bg-sidebar-hover"
-      :aria-label="`Switch to ${nextTheme} mode`" @click="settings.overallTheme = nextTheme">
-      <Icon :name="nextTheme === 'light' ? 'light_mode' : 'dark_mode'" :size="19" />
-    </button>
-
-    <ConfirmModal
-      v-if="trashing"
-      title="Move to Trash"
-      :message="`Move the folder “${folderName(trashing.root)}” and all its files to the Trash? You can restore it from the Trash in Finder.`"
-      confirm-label="Move to Trash"
-      danger
-      @close="trashing = null"
-      @confirm="confirmTrash"
-    />
-    <OverleafModal v-if="showOverleaf" @close="showOverleaf = false" />
   </div>
 </template>
 

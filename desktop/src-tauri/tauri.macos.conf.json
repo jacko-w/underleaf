@@ -9,7 +9,8 @@
         "minWidth": 900,
         "minHeight": 560,
         "dragDropEnabled": true,
-        "titleBarStyle": "Transparent",
+        "titleBarStyle": "Overlay",
+        "trafficLightPosition": { "x": 28, "y": 36 },
         "hiddenTitle": true,
         "transparent": true
       }

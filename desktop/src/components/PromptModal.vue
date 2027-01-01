@@ -36,7 +36,7 @@ function submit() {
 </script>
 
 <template>
-  <component :is="inline ? InlinePrompt : Modal" layer :title="props.title" width="28rem" @close="emit('close')">
+  <component :is="inline ? InlinePrompt : Modal" :title="props.title" width="28rem" @close="emit('close')">
     <form :class="inline ? 'py-2' : 'px-5 py-4'" @submit.prevent="submit">
       <label class="mb-1.5 block text-[13px] font-semibold">{{ props.label }}</label>
       <input

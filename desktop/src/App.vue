@@ -1,38 +1,47 @@
 <script setup lang="ts">
-import { defineAsyncComponent, watchEffect } from "vue";
+import { onBeforeUnmount, onMounted, watchEffect } from "vue";
+import { clearDesk, desk, leavePanel, onDesk } from "./lib/desk";
+import { installEscape } from "./lib/overlay";
 import { state } from "./lib/store";
-import EditorView from "./components/EditorView.vue";
-import ProjectsView from "./components/ProjectsView.vue";
-import Toasts from "./components/Toasts.vue";
+import { followWindowControls } from "./lib/windowControls";
 import ConflictModal from "./components/ConflictModal.vue";
-
-const WritingTools = defineAsyncComponent(() => import("./components/WritingTools.vue"));
-const SettingsModal = defineAsyncComponent(() => import("./components/SettingsModal.vue"));
-const ProjectSearch = defineAsyncComponent(() => import("./components/ProjectSearch.vue"));
-const WordCountModal = defineAsyncComponent(() => import("./components/WordCountModal.vue"));
-const ExportModal = defineAsyncComponent(() => import("./components/ExportModal.vue"));
-const GrammarModal = defineAsyncComponent(() => import("./components/GrammarModal.vue"));
-const VerifyModal = defineAsyncComponent(() => import("./components/VerifyModal.vue"));
+import EditorView from "./components/EditorView.vue";
+import LayerDesk from "./components/LayerDesk.vue";
+import PopoverHost from "./components/PopoverHost.vue";
+import ProjectsView from "./components/ProjectsView.vue";
+import Questions from "./components/Questions.vue";
+import Toasts from "./components/Toasts.vue";
+import ToolHost from "./components/ToolHost.vue";
 
 // Mirror workspace palette state on <html> to avoid expensive `:root:has(...)` invalidations in WebKit.
 watchEffect(() => {
-  if (typeof document === "undefined") return;
-  const desk = !state.info || (state.ui.layers && state.ui.layout !== "pdf");
-  document.documentElement.classList.toggle("desk-palette", desk);
+  if (typeof document !== "undefined") document.documentElement.classList.toggle("desk-palette", onDesk.value);
 });
+
+followWindowControls();
+let offEscape = () => {};
+onMounted(() => {
+  offEscape = installEscape({
+    clear: () => {
+      if (onDesk.value) clearDesk();
+      return onDesk.value;
+    },
+    leave: leavePanel,
+  });
+});
+onBeforeUnmount(() => offEscape());
 </script>
 
 <template>
-  <EditorView v-if="state.info" />
-  <ProjectsView v-else />
-  <!-- App-level so the menu bar can open them from the dashboard too. -->
-  <SettingsModal v-if="state.ui.settingsOpen" />
-  <WordCountModal v-if="state.ui.wordCountOpen && state.info && (!state.ui.layers || state.ui.layout === 'pdf')" />
-  <WritingTools v-if="state.ui.writingTool && state.info" :tool="state.ui.writingTool" />
-  <ProjectSearch v-if="state.ui.projectSearch && state.info" />
-  <ExportModal v-if="state.ui.exportOpen && state.info" />
-  <GrammarModal v-if="state.ui.grammarOpen && state.info" />
-  <VerifyModal v-if="state.ui.verifyOpen && state.info" />
-  <ConflictModal />
-  <Toasts />
+  <!-- Back to front: the page, its panels and shortcuts, one popover, one decision. -->
+  <div class="relative h-full">
+    <EditorView v-if="state.info" />
+    <ProjectsView v-else />
+    <LayerDesk v-if="onDesk" />
+    <ToolHost v-else-if="desk.dialog" :id="desk.dialog" :key="state.info?.root" kind="dialog" />
+    <PopoverHost />
+    <ConflictModal />
+    <Questions />
+    <Toasts />
+  </div>
 </template>

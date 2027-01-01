@@ -1,54 +1,22 @@
 import { ref, watch } from "vue";
-import { isDarkUi } from "./settings";
 import { invoke } from "@tauri-apps/api/core";
+import { deciding } from "./overlay";
+import { isDarkUi } from "./settings";
 
 export const nativeGlassActive = ref(false);
 
-// The native bridge receives geometry and appearance only. The page and manuscript stay in WebKit.
+// Only the loose circles and Clear desk are glass. The native bridge receives their geometry and
+// the appearance, and nothing else: the page and manuscript stay in WebKit.
 type Frame = [number, number, number, number, number];
 
 function surface(element: HTMLElement): Frame {
   const { x, y, width, height } = element.getBoundingClientRect();
-  return [x, y, width, height, Math.min(width / 2, height / 2, 24)];
+  // AppKit measures from the bottom left.
+  return [x, window.innerHeight - y - height, width, height, Math.min(width / 2, height / 2)];
 }
 
-const maskCache = new WeakMap<HTMLElement, string>();
-
-// Keep some live document pixels above the native backing. The panel blurs
-// them in WebKit, leaving its own controls and labels in sharp focus.
-function softenOverlaps(element: HTMLElement, panels: Frame[]) {
-  const rect = element.getBoundingClientRect();
-  const overlaps = panels.filter(([x, y, w, h]) =>
-    x < rect.right && x + w > rect.left && y < rect.bottom && y + h > rect.top);
-  if (!overlaps.length) {
-    if (maskCache.has(element)) {
-      maskCache.delete(element);
-      element.style.removeProperty("mask-image");
-    }
-    return;
-  }
-  const shades = overlaps.map(([x, y, w, h, r]) =>
-    `<rect x="${x - rect.left}" y="${y - rect.top}" width="${w}" height="${h}" rx="${r}" fill="black" fill-opacity=".66"/>`).join("");
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${rect.width}" height="${rect.height}">
-    <mask id="m"><rect width="100%" height="100%" fill="white"/>${shades}</mask>
-    <rect width="100%" height="100%" mask="url(#m)"/></svg>`;
-  if (maskCache.get(element) === svg) return;
-  maskCache.set(element, svg);
-  element.style.maskImage = `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
-}
-
-function hasRunningDeskTransitions(desk: HTMLElement): boolean {
-  for (const child of desk.children) {
-    for (const anim of child.getAnimations()) {
-      if (anim instanceof CSSTransition && anim.playState === "running") return true;
-    }
-  }
-  return false;
-}
-
-export function mountGlass(desk: HTMLElement) {
-  const workspace = desk.parentElement!;
-  const paper = workspace.querySelectorAll<HTMLElement>(".manuscript, .manuscript-row");
+/** `desk` holds the floating controls, `page` is made see-through above the native layer. */
+export function mountGlass(desk: HTMLElement, page: HTMLElement) {
   let disposed = false;
   let frame = 0;
   let pending = false;
@@ -65,84 +33,47 @@ export function mountGlass(desk: HTMLElement) {
     frame = 0;
     if (pending || disposed) return;
     dirty = false;
-    const panels = Array.from(desk.querySelectorAll<HTMLElement>(".glass-frame"))
-      .filter(el => el.getBoundingClientRect().width > 1)
-      .sort((a, b) => Number(b.parentElement!.style.zIndex) - Number(a.parentElement!.style.zIndex));
-    const frames = panels.map(surface);
-    const shortcuts = Array.from(desk.querySelectorAll<HTMLElement>(".point:not(.ghost)"), surface);
-    const clearButton = desk.querySelector<HTMLElement>(".corner button");
-    const clear = clearButton ? surface(clearButton) : null;
+    const frames = Array.from(desk.querySelectorAll<HTMLElement>("[data-glass]"), surface);
+    // The native button is drawn above the page, so it has to go while a decision covers it.
+    const button = deciding.value ? null : desk.querySelector<HTMLElement>("[data-glass-front]");
+    const clear = button && surface(button);
     const width = window.innerWidth;
-    const height = window.innerHeight;
     const dark = isDarkUi();
-    const signature = JSON.stringify([width, height, frames, shortcuts, clear, dark]);
+    const signature = JSON.stringify([width, frames, clear, dark]);
     if (signature !== previous) {
       pending = true;
-      // AppKit measures from the bottom left. Use the CSS viewport height here
-      // so the native title bar never enters the coordinate conversion.
-      const nativeFrame = ([x, y, w, h, radius]: Frame) => [x, height - y - h, w, h, radius];
-      const ok = await invoke<boolean>("layer_glass", {
-        width, dark,
-        frames: [...frames].reverse().concat(shortcuts).map(nativeFrame),
-        clear: clear && nativeFrame(clear),
-      })
-        .catch(() => false);
+      const ok = await invoke<boolean>("layer_glass", { width, dark, frames, clear }).catch(() => false);
       pending = false;
       if (disposed) return;
       if (!ok) return stop();
       previous = signature;
       nativeGlassActive.value = true;
-      workspace.classList.add("native-glass");
+      page.classList.add("native-glass");
+      page.classList.toggle("native-front", !!clear);
       document.body.classList.add("native-glass-active");
-      for (const el of paper) softenOverlaps(el, frames);
-      panels.forEach((panel, i) => softenOverlaps(panel.parentElement!, frames.slice(0, i)));
     }
-    if (dirty && !frame) void update();
-    else if (hasRunningDeskTransitions(desk)) schedule();
+    const moving = [...desk.querySelectorAll("[data-glass]")].some(el => el.getAnimations().some(a => a.playState === "running"));
+    if (dirty || moving) schedule();
   }
 
+  // Panels are opaque, so nothing that happens inside one matters here.
   const observer = new MutationObserver(changes => {
-    let relevant = false;
-    let springFrame = false;
-    for (const c of changes) {
-      const target = c.target;
-      if (!(target instanceof Element)) continue;
-      // Scrolling PDF pages, file tree updates and review cards live inside `.contents`
-      // and never alter the panel frame geometry sent to AppKit.
-      if (target.closest(".contents")) continue;
-      relevant = true;
-      if (target.matches(".glass-frame")) springFrame = true;
-    }
-    if (!relevant) return;
-    // The spring already runs on an animation frame. Do not wait a second
-    // frame before forwarding its position, or queue stale positions.
-    if (springFrame) {
-      dirty = true;
-      cancelAnimationFrame(frame);
-      frame = 0;
-      void update();
-    } else {
-      schedule();
-    }
+    if (changes.some(({ target }) => target instanceof Element && !target.closest(".layer"))) schedule();
   });
   const sizes = new ResizeObserver(schedule);
-  const stopTheme = watch(isDarkUi, schedule);
+  const stopWatching = watch([isDarkUi, deciding], schedule);
   function stop() {
     if (disposed) return;
     disposed = true;
     cancelAnimationFrame(frame);
     observer.disconnect();
     sizes.disconnect();
-    stopTheme();
+    stopWatching();
     desk.removeEventListener("transitionrun", schedule);
     desk.removeEventListener("transitionend", schedule);
     nativeGlassActive.value = false;
-    workspace.classList.remove("native-glass");
+    page.classList.remove("native-glass", "native-front");
     document.body.classList.remove("native-glass-active");
-    for (const el of [...paper, ...desk.querySelectorAll<HTMLElement>(".layer")]) {
-      maskCache.delete(el);
-      el.style.removeProperty("mask-image");
-    }
     void invoke("layer_glass", { width: window.innerWidth, frames: [], clear: null, dark: isDarkUi() }).catch(() => {});
   }
 

@@ -2,7 +2,8 @@
 import { resetChat } from "./chat";
 import { resetVerify } from "./verify";
 import { overleaf } from "./overleaf";
-import { flushReviewDrafts, loadReviewDrafts, moveReviewDrafts, resetReviewDrafts } from "./drafts";
+import { flushReviewDrafts, loadReviewDrafts, moveDrafts, resetReviewDrafts } from "./drafts";
+import { resetDesk } from "./desk";
 import { refreshIncognito } from "./incognito";
 import { nextTick, watch } from "vue";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
@@ -294,23 +295,15 @@ function resetProjectState() {
     incognito: null,
     grammar: null,
   });
-  state.ui.grammarOpen = false;
-  state.ui.verifyOpen = false;
+  resetDesk();
   resetVerify();
-  state.ui.showLogs = false;
-  state.ui.showReview = false;
-  state.ui.researchOpen = false;
   resetChat();
-  state.ui.exportOpen = false;
   state.ui.commentSelection = null;
-  state.ui.projectSearch = false;
   state.ui.pdfFind = false;
   state.reviewCached = true;
   state.reviewMarks = [];
   state.reviewSnapshot = null;
   state.selectedReview = "";
-  state.ui.syncOpen = false;
-  state.ui.incognitoOpen = false;
 }
 
 /** Returns to the dashboard; false if unsaved edits keep the project open. */
@@ -350,7 +343,7 @@ export async function renameProject(name: string) {
   }
   relocateRecent(oldRoot, info.root, trimmed);
   savePrefs();
-  moveReviewDrafts();
+  moveDrafts(oldRoot);
   void refreshIncognito();
   notify(`Renamed to “${trimmed}”`, "success");
 }

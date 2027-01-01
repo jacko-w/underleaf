@@ -2,6 +2,7 @@
 // A grammar check of chosen sections: preview, send, then accept corrections one at a time.
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { ai, type Prepared, type Usage } from "../lib/ai";
+import { openSettings } from "../lib/desk";
 import { acceptSuggestion, dismissSuggestion, jumpToSuggestion } from "../lib/grammarActions";
 import { errorMessage } from "../lib/ipc";
 import { choiceProblem, PROVIDERS, providers, type Choice } from "../lib/providers";
@@ -9,7 +10,7 @@ import { settings } from "../lib/settings";
 import { flushSave, session, state } from "../lib/store";
 import AiPreview from "./AiPreview.vue";
 import Btn from "./Btn.vue";
-import Modal from "./Modal.vue";
+import Panel from "./Panel.vue";
 import ProviderPicker from "./ProviderPicker.vue";
 import SectionPicker from "./SectionPicker.vue";
 
@@ -68,24 +69,19 @@ async function send() {
   }
 }
 
-function openSettings() {
-  state.ui.settingsTab = "ai";
-  state.ui.settingsOpen = true;
-}
-
 onBeforeUnmount(() => {
   if (running.value) void ai.cancel();
 });
 </script>
 
 <template>
-  <Modal layer own-scroll title="Grammar check" width="34rem" @close="state.ui.grammarOpen = false">
-    <div class="flex min-h-0 flex-col gap-3 overflow-y-auto px-5 pb-5 text-[13px]">
+  <Panel title="Grammar check" width="34rem">
+    <div class="flex flex-col gap-3 text-[13px]">
       <p class="text-surface-muted">Choose the sections {{ provider.name }} may read.</p>
       <SectionPicker use="ai" class="max-h-52 shrink-0" @change="chooseSections" />
       <div v-if="problem" class="flex flex-col items-start gap-2">
         <p role="alert" class="text-danger">{{ problem }}</p>
-        <Btn @click="openSettings">Open Settings</Btn>
+        <Btn @click="openSettings('ai')">Open Settings</Btn>
       </div>
       <div class="flex flex-wrap items-center gap-2">
         <ProviderPicker :choice="choice" place="grammar" :disabled="running" @choose="choose" />
@@ -123,5 +119,5 @@ onBeforeUnmount(() => {
         </ul>
       </section>
     </div>
-  </Modal>
+  </Panel>
 </template>

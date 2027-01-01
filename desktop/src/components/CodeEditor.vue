@@ -45,6 +45,7 @@ import type { Suggestion } from "../lib/ai";
 import { placeSuggestion } from "../lib/grammar";
 import { acceptSuggestion, dismissSuggestion } from "../lib/grammarActions";
 import { insertTemplate } from "../lib/snippets";
+import { openTool } from "../lib/desk";
 import { FONT_FAMILIES, LINE_HEIGHTS, effectiveEditorTheme, isDarkUi, settings } from "../lib/settings";
 import { lineColumn, parseReferences } from "../lib/references";
 import {
@@ -79,7 +80,7 @@ async function loadKeybindingsExt(mode: typeof settings.keybindings): Promise<Ex
 const host = ref<HTMLDivElement>();
 let view: EditorView | null = null;
 
-const layered = computed(() => state.ui.layers && state.ui.layout !== "pdf");
+const layered = computed(() => state.ui.layers);
 const formatted = computed(() => layered.value && state.ui.visual && state.openPath?.endsWith(".tex"));
 const commentConf = new Compartment();
 class Deletion extends WidgetType {
@@ -99,7 +100,7 @@ function openReview(keys: string[]) {
   if (!keys.length) return false;
   lastReview = keys[(keys.indexOf(lastReview) + 1) % keys.length];
   state.selectedReview = lastReview;
-  state.ui.showReview = true;
+  openTool("review", { quiet: true });
   return true;
 }
 
@@ -253,7 +254,7 @@ const commentSelectionTooltip = showTooltip.compute(["selection"], ({ selection 
         const selection = editorBridge.selection?.();
         if (!selection || !state.openPath) return;
         state.ui.commentSelection = { path: state.openPath, ...selection };
-        state.ui.showReview = true;
+        openTool("review", { quiet: true });
       };
       return { dom };
     },
@@ -567,10 +568,10 @@ watch(() => settings.spellCheck, () => reconfigure(spellConf, spellExt));
   font-size: 13px;
 }
 .layered :deep(.cm-tooltip), .layered :deep(.cm-panels) {
-  background:var(--surface);
-  color:var(--surface-fg);
-  border:none;
-  box-shadow:0 6px 24px #081e161a, inset 0 0 0 1px var(--sidebar-selected);
+  background:var(--popover);
+  color:var(--ink);
+  border:1px solid var(--popover-edge);
+  box-shadow:var(--popover-shadow);
   border-radius:14px;
   padding:5px;
 }
@@ -588,8 +589,8 @@ watch(() => settings.spellCheck, () => reconfigure(spellConf, spellExt));
 .layered :deep(.cm-search) { font:13px/1.8 Inter, sans-serif; }
 .layered :deep(.cm-search label) { white-space:nowrap; }
 .layered :deep(.comment-selection) {
-  background:var(--surface); color:var(--action-ink); padding:5px 12px; border-radius:14px;
-  font:500 13px Inter, -apple-system, sans-serif; box-shadow:0 2px 9px #1c2e2426;
+  background:var(--popover); color:var(--action-ink); padding:5px 12px; border:1px solid var(--popover-edge); border-radius:14px;
+  font:500 13px Inter, -apple-system, sans-serif; box-shadow:var(--popover-shadow);
 }
 .layered :deep(.commented) { cursor:pointer; text-decoration:underline dotted #ab7925; text-underline-offset:4px; }
 .layered :deep(.commented:hover) { background:var(--sidebar-selected); }

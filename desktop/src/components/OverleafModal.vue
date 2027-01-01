@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { open } from "@tauri-apps/plugin-dialog";
+import { useHost } from "../lib/host";
 import { overleaf, type OverleafError, type OverleafProject } from "../lib/overleaf";
 import { openProject } from "../lib/store";
 import Btn from "./Btn.vue";
-import Modal from "./Modal.vue";
+import Panel from "./Panel.vue";
 
-const emit = defineEmits<{ close: [] }>();
+const host = useHost();
 const projects = ref<OverleafProject[]>([]);
 const selected = ref<OverleafProject>();
 const search = ref("");
@@ -53,7 +54,7 @@ async function choose(action: "pull" | "link") {
     progress.value = action === "pull" ? "Downloading project…" : "Linking folder…";
     await overleaf.checkout(root, selected.value, action);
     await openProject(root);
-    emit("close");
+    host.close();
   } catch (reason) {
     showError(reason as OverleafError);
   } finally {
@@ -66,20 +67,16 @@ onMounted(() => load());
 </script>
 
 <template>
-  <Modal title="Open from Overleaf" width="36rem" @close="!opening && emit('close')">
-    <div class="space-y-4 p-5 text-[14px]">
+  <Panel title="Open from Overleaf" width="36rem">
+    <template v-if="!progress && !signedOut && projects.length" #controls>
+      <input v-model="search" type="search" aria-label="Search Overleaf projects" placeholder="Search Overleaf projects"
+        class="min-w-0 flex-1" @input="selected = undefined" />
+    </template>
+    <div class="space-y-4 text-[14px]">
       <p v-if="progress" role="status">{{ progress }}</p>
       <p v-if="error" role="alert">{{ error }}</p>
       <template v-if="!progress && !signedOut && projects.length">
-        <input
-          v-model="search"
-          @input="selected = undefined"
-          type="search"
-          aria-label="Search Overleaf projects"
-          placeholder="Search Overleaf projects"
-          class="w-full rounded-xl bg-sidebar-hover px-3 py-2 focus:outline-1"
-        />
-        <div class="max-h-56 overflow-auto">
+        <div>
           <button
             v-for="p in filtered"
             :key="p.id"
@@ -97,7 +94,7 @@ onMounted(() => load());
       </template>
       <p v-else-if="!progress && !error">No Overleaf projects found.</p>
     </div>
-    <template #footer>
+    <template #actions>
       <Btn v-if="signedOut" :disabled="!!progress" @click="load(true)">Sign in</Btn>
       <Btn v-else-if="error && !projects.length" @click="load()">Try again</Btn>
       <template v-else-if="projects.length">
@@ -105,5 +102,5 @@ onMounted(() => load());
         <Btn variant="primary" :disabled="!selected || opening" @click="choose('pull')">Download…</Btn>
       </template>
     </template>
-  </Modal>
+  </Panel>
 </template>

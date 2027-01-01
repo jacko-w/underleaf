@@ -17,7 +17,7 @@ pub async fn layer_glass(
         let valid_frame = |f: &[f64; 5]| f.iter().all(|v| v.is_finite());
         if !width.is_finite()
             || width <= 0.0
-            || frames.len() > 20
+            || frames.len() > 32
             || !frames.iter().all(valid_frame)
             || !clear.as_ref().is_none_or(valid_frame)
         {

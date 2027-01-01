@@ -1,40 +1,13 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
-import { ipc } from "../lib/ipc";
-import { notify, closeProject, diagnostics, renameProject, panelInSidebar, state, toggleOutline } from "../lib/store";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import { closeProject, diagnostics, renameProject, state } from "../lib/store";
+import { isOpen, openTool, panelInSidebar, setLayers, toggleLogs, toggleOutline, toggleTool } from "../lib/desk";
 import { revealProject } from "../lib/actions";
 import { incognitoLabel } from "../lib/incognito";
 import Icon from "./Icon.vue";
 import Logo from "./Logo.vue";
 import RecompileButton from "./RecompileButton.vue";
 import ToolbarButton from "./ToolbarButton.vue";
-
-const SyncDialog = defineAsyncComponent(() => import("./SyncDialog.vue"));
-const IncognitoDialog = defineAsyncComponent(() => import("./IncognitoDialog.vue"));
-const VersionHistory = defineAsyncComponent(() => import("./VersionHistory.vue"));
-
-defineEmits<{ workspace: [] }>();
-const historyOpen = defineModel<boolean>("historyOpen", { required: true });
-let initialBackupTimer: ReturnType<typeof setTimeout> | undefined;
-let backupTimer: ReturnType<typeof setInterval> | undefined;
-async function backup() {
-  try {
-    if (!historyOpen.value) await ipc.backups(true);
-  } catch {
-    notify("Local backup failed. Open Version history to retry.", "error");
-  }
-}
-onMounted(() => {
-  // Let initial project open and compilation finish before hashing the project tree.
-  initialBackupTimer = setTimeout(() => {
-    void backup();
-    backupTimer = setInterval(backup, 5 * 60_000);
-  }, 4_000);
-});
-onBeforeUnmount(() => {
-  clearTimeout(initialBackupTimer);
-  clearInterval(backupTimer);
-});
 
 const editing = ref(false);
 const draft = ref("");
@@ -80,16 +53,11 @@ const saveStatus = computed(() => {
   }
 });
 
-
-
-function toggleLogs() {
-  state.ui.showLogs = !state.ui.showLogs;
-  if (state.ui.showLogs && state.ui.layout === "editor") state.ui.layout = "split";
-}
 </script>
 
 <template>
-  <header class="flex h-12 shrink-0 items-center gap-1 border-b border-header-border bg-header px-2 text-header-fg">
+  <!-- Tall enough to centre on the window buttons, which share this row. -->
+  <header class="classic-header flex h-[58px] shrink-0 items-center gap-1 border-b border-header-border bg-header px-2 pt-[10px] text-header-fg" data-tauri-drag-region>
     <!-- Left: home, project title + folder, save state -->
     <button class="flex h-10 w-10 items-center justify-center rounded hover:bg-header-hover" title="All projects (⇧⌘P)" @click="closeProject()">
       <Logo :size="24" />
@@ -128,16 +96,16 @@ function toggleLogs() {
         <span v-if="state.info?.overleafName" class="ml-2" :title="state.info.overleafName">Linked to Overleaf</span>
       </span>
       <button v-if="state.incognito" class="flex shrink-0 items-center gap-1 rounded px-2 py-1 text-[12px] font-semibold hover:bg-header-hover"
-        title="Edit incognito" @click="state.ui.incognitoOpen = true">
+        title="Edit incognito" @click="openTool('incognito')">
         <Icon name="visibility_off" :size="15" />
         {{ incognitoLabel(state.incognito, now) }}
       </button>
     </div>
 
-    <div class="flex-1" />
+    <div class="h-full flex-1" data-tauri-drag-region />
 
     <!-- Right: compile and tools -->
-    <ToolbarButton icon="layers" :label="state.ui.layers ? 'Classic' : 'Layers'" @click="$emit('workspace')" />
+    <ToolbarButton icon="layers" label="Layers" @click="setLayers(true)" />
     <RecompileButton class="mr-2" />
 
     <ToolbarButton
@@ -148,32 +116,12 @@ function toggleLogs() {
       :badge-kind="counts.errors ? 'error' : 'warning'"
       @click="toggleLogs"
     />
-    <ToolbarButton
-      v-if="state.info?.overleafName"
-      icon="forum"
-      label="Review"
-      :active="state.ui.showReview"
-      :aria-pressed="state.ui.showReview"
-      @click="state.ui.showReview = !state.ui.showReview"
-    />
-    <ToolbarButton
-      icon="neurology"
-      label="Research"
-      :active="state.ui.researchOpen"
-      :aria-pressed="state.ui.researchOpen"
-      @click="state.ui.researchOpen = !state.ui.researchOpen"
-    />
-    <ToolbarButton v-if="state.info?.overleafName" icon="sync" label="Sync" @click="state.ui.syncOpen = true" />
-    <SyncDialog v-if="state.ui.syncOpen && state.info && !state.incognito" :key="state.info.root" @close="state.ui.syncOpen = false" />
-    <ToolbarButton v-if="state.info?.overleafName" icon="visibility_off" label="Incognito" :active="!!state.incognito" @click="state.ui.incognitoOpen = true" />
-    <!-- While paused, everything that opens Sync lands here instead. -->
-    <IncognitoDialog
-      v-if="state.info && (state.ui.incognitoOpen || (state.ui.syncOpen && state.incognito))"
-      :key="state.info.root"
-    />
-    <ToolbarButton icon="history" label="Version history" @click="historyOpen = true" />
-    <VersionHistory v-if="historyOpen" @close="historyOpen = false" />
-    <ToolbarButton icon="toc" label="Outline" :active="(state.ui.layers || !panelInSidebar()) && state.ui.showOutline" @click="toggleOutline" />
-
+    <ToolbarButton v-if="state.info?.overleafName" icon="forum" label="Review" :active="isOpen('review')"
+      :aria-pressed="isOpen('review')" @click="toggleTool('review')" />
+    <ToolbarButton icon="chat" label="Ask" :active="isOpen('ask')" :aria-pressed="isOpen('ask')" @click="toggleTool('ask')" />
+    <ToolbarButton v-if="state.info?.overleafName" icon="sync" label="Sync" @click="openTool('sync')" />
+    <ToolbarButton v-if="state.info?.overleafName" icon="visibility_off" label="Incognito" :active="!!state.incognito" @click="openTool('incognito')" />
+    <ToolbarButton icon="history" label="Version history" @click="openTool('history')" />
+    <ToolbarButton icon="toc" label="Outline" :active="!panelInSidebar() && state.ui.showOutline" @click="toggleOutline" />
   </header>
 </template>

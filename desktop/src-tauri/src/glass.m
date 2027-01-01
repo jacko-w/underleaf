@@ -108,10 +108,8 @@ bool underleaf_glass(void *view, double width, bool dark, const double frames[][
                 [web.superview addSubview:back positioned:NSWindowBelow relativeTo:web];
                 objc_setAssociatedObject(web, &backdropKey, back, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             }
-            // Anchor both views to the bottom of the content area. The web view
-            // can extend under the title bar while the CSS viewport starts below it.
-            NSRect content = [web.superview convertRect:web.window.contentLayoutRect fromView:nil];
-            NSRect target = NSIntersectionRect(web.frame, content);
+            // The page reaches the top of the window, under its buttons, so both views match.
+            NSRect target = web.frame;
             if (!NSEqualRects(back.frame, target)) back.frame = target;
             const CGFloat scale = NSWidth(back.bounds) / width;
             while (back.subviews.count > count) [back.subviews.lastObject removeFromSuperview];

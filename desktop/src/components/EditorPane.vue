@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import { toggleTool } from "../lib/desk";
 import { state } from "../lib/store";
 import { useWordCount, wordCountSummary } from "../lib/wordCount";
 import { iconForFile } from "./fileIcons";
@@ -49,7 +50,7 @@ const wordCount = useWordCount();
         v-if="wordCount"
         class="tabular-nums hover:text-toolbar-fg"
         :title="wordCountSummary(wordCount) + ' — click for details'"
-        @click="state.ui.wordCountOpen = !state.ui.wordCountOpen"
+        @click="toggleTool('words')"
       >
         {{ wordCount.words.toLocaleString() }} {{ wordCount.words === 1 ? "word" : "words" }}
       </button>

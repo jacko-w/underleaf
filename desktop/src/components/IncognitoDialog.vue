@@ -1,15 +1,17 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, onBeforeUnmount, ref } from "vue";
 import { fullTime, incognito, incognitoLabel, refreshIncognito, release, runRelease } from "../lib/incognito";
 import { overleaf, type OverleafError } from "../lib/overleaf";
-import { state } from "../lib/state";
+import { openTool } from "../lib/desk";
+import { useHost } from "../lib/host";
+import { notify, state } from "../lib/state";
 import Btn from "./Btn.vue";
-import Modal from "./Modal.vue";
+import Panel from "./Panel.vue";
 
-// Writes the flags directly: ending the pause can unmount this before an emit would arrive.
+const host = useHost();
 function close(review = false) {
-  state.ui.incognitoOpen = false;
-  state.ui.syncOpen = review;
+  host.close();
+  if (review) openTool("sync");
 }
 const status = computed(() => state.incognito);
 const running = computed(() => status.value?.state === "running" || release.running);
@@ -32,6 +34,8 @@ const confirming = ref<number>();
 const busy = ref(false);
 const waiting = ref(false);
 const error = ref("");
+let closed = false;
+onBeforeUnmount(() => { closed = true; });
 
 async function act(task: () => Promise<unknown>) {
   if (busy.value) return false;
@@ -46,6 +50,7 @@ async function act(task: () => Promise<unknown>) {
     error.value = problem.kind === "folder" || problem.kind === "setup"
       ? problem.message
       : "Couldn’t change incognito editing.";
+    if (closed) notify(error.value, "error");
     return false;
   } finally {
     await refreshIncognito();
@@ -85,8 +90,8 @@ async function signIn() {
 </script>
 
 <template>
-  <Modal layer title="Incognito editing" width="28rem" @close="!busy && close()">
-    <div class="space-y-3 px-5 py-4 text-[13px]">
+  <Panel title="Incognito editing" width="28rem" :back="confirming ? 'Confirm schedule' : undefined" @back="confirming = undefined">
+    <div class="space-y-3 text-[13px]">
       <p v-if="waiting" role="status">Waiting for the current sync to finish…</p>
       <p v-if="error" role="alert" class="rounded bg-warning-light p-3">{{ error }}</p>
 
@@ -104,7 +109,7 @@ async function signIn() {
         <label class="flex items-center gap-2">
           <input v-model="timed" type="radio" name="incognito" :value="true" /> Sync at…
         </label>
-        <input v-if="timed" v-model="when" type="datetime-local" :min="earliest" aria-label="Sync time" class="field" />
+        <input v-if="timed" v-model="when" type="datetime-local" :min="earliest" aria-label="Sync time" class="w-full" />
       </template>
 
       <template v-else>
@@ -116,20 +121,18 @@ async function signIn() {
         <p v-else>Nothing is sent to or fetched from Overleaf.</p>
         <p v-if="status.elsewhere" class="text-surface-muted">Turned on in another folder of this Overleaf project.</p>
         <div v-if="!running" class="flex flex-wrap items-center gap-2">
-          <input v-model="when" type="datetime-local" :min="earliest" aria-label="Sync time" class="field flex-1" />
+          <input v-model="when" type="datetime-local" :min="earliest" aria-label="Sync time" class="min-w-0 flex-1" />
           <Btn :disabled="busy" @click="confirm">{{ status.releaseAt ? "Reschedule" : "Schedule" }}</Btn>
           <Btn v-if="status.releaseAt && !blocked" :disabled="busy" @click="act(() => incognito.set(null))">Cancel timer</Btn>
         </div>
         <p class="text-surface-muted">Turn off sends nothing.</p>
       </template>
     </div>
-    <template #footer>
+    <template #actions>
       <template v-if="confirming">
-        <Btn :disabled="busy" @click="confirming = undefined">Back</Btn>
         <Btn variant="primary" :disabled="busy" @click="start(confirming)">Confirm schedule</Btn>
       </template>
       <template v-else-if="!status">
-        <Btn :disabled="busy" @click="close()">Cancel</Btn>
         <Btn variant="primary" :disabled="busy" @click="timed ? confirm() : start(null)">{{ timed ? "Continue" : "Turn on" }}</Btn>
       </template>
       <template v-else>
@@ -139,10 +142,9 @@ async function signIn() {
         <Btn v-else-if="!status.elsewhere" variant="primary" :disabled="busy || running" @click="sendNow">Turn off and sync</Btn>
       </template>
     </template>
-  </Modal>
+  </Panel>
 </template>
 
 <style scoped>
 input[type="radio"] { accent-color:var(--action-ink, var(--ol-green)); }
-.field { border-radius:12px; background:var(--sidebar-hover); padding:6px 10px; }
 </style>
