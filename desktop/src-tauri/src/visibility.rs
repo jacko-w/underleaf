@@ -24,12 +24,13 @@ use texcraft_core::project::{FileNode, Project};
 use crate::{err, AppState, CmdResult};
 use latex::{Kind, Source};
 
-/// Two independent selections: exporting never grants AI access.
+/// Independent selections: exporting never grants AI access, and the grammar check has its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Use {
     Export,
     Ai,
+    Grammar,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -202,6 +203,8 @@ struct Selection {
     export: Vec<Saved>,
     #[serde(default)]
     ai: Vec<Saved>,
+    #[serde(default)]
+    grammar: Vec<Saved>,
 }
 
 impl Selection {
@@ -217,6 +220,7 @@ impl Selection {
         match usage {
             Use::Export => &self.export,
             Use::Ai => &self.ai,
+            Use::Grammar => &self.grammar,
         }
     }
 }
@@ -314,6 +318,7 @@ async fn select(
     match usage {
         Use::Export => selection.export = saved,
         Use::Ai => selection.ai = saved,
+        Use::Grammar => selection.grammar = saved,
     }
     let temp = dir.join(".visibility.tmp");
     std::fs::write(&temp, serde_json::to_vec_pretty(&selection)?)?;
@@ -764,8 +769,10 @@ pub(crate) async fn set_visibility(
     let (dir, project, main) = context(&app, &state)?;
     let saved = select(&dir, &project, &main, r#use, &ids, &revision).await;
     // What AI may read has changed: nothing built from the old selection may be sent.
-    if r#use == Use::Ai {
-        crate::ai::selection_changed(saved.is_ok().then_some(ids.as_slice()));
+    match r#use {
+        Use::Export => {}
+        Use::Ai => crate::ai::selection_changed(saved.is_ok().then_some(ids.as_slice())),
+        Use::Grammar => crate::ai::grammar_selection_changed(),
     }
     saved.map_err(err)
 }

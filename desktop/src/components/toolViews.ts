@@ -19,7 +19,7 @@ export const toolViews: Record<Tool, Component> = {
   history: defineAsyncComponent(() => import("./VersionHistory.vue")),
   overleaf: defineAsyncComponent(() => import("./OverleafModal.vue")),
   pdf: PdfPane,
-  grammar: defineAsyncComponent(() => import("./GrammarModal.vue")),
+  grammar: defineAsyncComponent(() => import("./GrammarCheck.vue")),
   ask: ResearchPanel,
   incognito: defineAsyncComponent(() => import("./IncognitoDialog.vue")),
   figure: defineAsyncComponent(() => import("./ImagePreview.vue")),

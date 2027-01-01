@@ -7,6 +7,7 @@ import { loadsPackage, parseReferences } from "./references";
 import { allFiles, editorBridge, fileKind, findNode, guarded, notify, session, state } from "./state";
 import { scheduleAutoCompile } from "./compile";
 import { dropSession, renameSession } from "./editorSessions";
+import { grammar } from "./grammarActions";
 import { type Match, replaceMatches } from "./projectSearch";
 
 // ---------------------------------------------------------------------------
@@ -123,6 +124,7 @@ export async function renamePath(from: string, to: string) {
   state.openPath = remap(state.openPath);
   state.selectedPath = remap(state.selectedPath);
   state.mainDocument = remap(state.mainDocument);
+  for (const s of grammar.suggestions) s.path = remap(s.path)!;
   for (const key of Object.keys(state.texts)) {
     const next = remap(key)!;
     if (next !== key) {

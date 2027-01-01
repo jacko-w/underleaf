@@ -6,6 +6,7 @@ import { useWordCount, wordCountSummary } from "../lib/wordCount";
 import { iconForFile } from "./fileIcons";
 import BinaryPreview from "./BinaryPreview.vue";
 import CodeEditor from "./CodeEditor.vue";
+import GrammarStatus from "./GrammarStatus.vue";
 import Icon from "./Icon.vue";
 
 defineProps<{ minimal?: boolean }>();
@@ -45,6 +46,7 @@ const wordCount = useWordCount();
     <!-- Status bar: word count and cursor position (bottom right) -->
     <div v-if="!minimal" class="flex h-6 shrink-0 items-center gap-4 border-t border-divider bg-toolbar px-3 text-[11.5px] text-toolbar-fg/75">
       <span v-if="state.openKind === 'text'">{{ state.openPath?.split(".").pop()?.toUpperCase() }}</span>
+      <GrammarStatus />
       <div class="flex-1" />
       <button
         v-if="wordCount"

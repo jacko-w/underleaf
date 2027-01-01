@@ -15,6 +15,7 @@ import { windowControls } from "../lib/windowControls";
 import Dropdown from "./Dropdown.vue";
 import MenuItem from "./MenuItem.vue";
 import EditorPane from "./EditorPane.vue";
+import GrammarStatus from "./GrammarStatus.vue";
 import HeaderBar from "./HeaderBar.vue";
 import Icon from "./Icon.vue";
 import ResizeHandle from "./ResizeHandle.vue";
@@ -256,6 +257,7 @@ onBeforeUnmount(() => {
             ·
             <button class="text-danger" @click="state.ui.showLogs = true; openTool('pdf')">Compile failed</button>
           </template>
+          <GrammarStatus />
         </footer>
       </template>
       <div
@@ -297,6 +299,8 @@ onBeforeUnmount(() => {
   background:var(--app-bg); font-size:12px; color:var(--muted-ink); font-variant-numeric:tabular-nums; white-space:nowrap;
 }
 .foot button { padding:4px 6px; border-radius:12px; }
+.grammar-status:empty { margin-left:-9px; }
+.grammar-status:not(:empty)::before { content:"·"; margin-right:9px; }
 .foot button:hover { background:var(--hover); color:var(--ink); }
 @media (max-width:985px) { .project-name { display:none; } }
 @media (min-width:986px) and (max-height:981px) { .manuscript { bottom:100px; } .foot { height:100px; } }

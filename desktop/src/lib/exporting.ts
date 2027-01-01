@@ -3,8 +3,8 @@ import { invoke } from "@tauri-apps/api/core";
 import type { Passage } from "./markdown";
 import { keepVisible } from "./verify";
 
-/** Selections are independent: choosing text to export never shares it with AI features. */
-export type Use = "export" | "ai";
+/** Selections are independent: choosing text to export, or to check, never shares it with Ask. */
+export type Use = "export" | "ai" | "grammar";
 
 export interface SectionRow {
   id: string;

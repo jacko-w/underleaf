@@ -49,6 +49,11 @@ let askAnswer = false;
 const imports = [];
 // Markdown export: the saved selection and the files written.
 const exportSelection = new Set();
+// The grammar check has a selection of its own. Its text can change, and its answer can wait.
+const grammarSelection = new Set();
+const grammarSends = [];
+let grammarText = "Sample text.";
+let grammarAnswer = null;
 const exportWrites = [];
 const sampleSection = "\\section{Introduction}\nSample text to export.\n";
 // Files "deleted on disk" during the test.
@@ -166,18 +171,20 @@ const handlers = {
     { engine: "lualatex", installed: false, path: null },
   ],
   synctex_available: () => true,
-  visibility_outline: () => ({
+  visibility_outline: ({ use }) => ({
     revision: "sample",
     warnings: [],
     sections: [
       { id: "intro", level: 2, title: "Introduction", path: "main.tex", line: 10, front: false, blocked: false,
-        state: exportSelection.has("intro") ? "visible" : "hidden" },
-      { id: "results", level: 2, title: "Results", path: "main.tex", line: 21, front: false, blocked: false, state: "changed" },
+        state: (use === "grammar" ? grammarSelection : exportSelection).has("intro") ? "visible" : "hidden" },
+      { id: "results", level: 2, title: "Results", path: "main.tex", line: 21, front: false, blocked: false,
+        state: use === "grammar" ? "hidden" : "changed" },
     ],
   }),
-  set_visibility: ({ ids }) => {
-    exportSelection.clear();
-    ids.forEach((id) => exportSelection.add(id));
+  set_visibility: ({ use, ids }) => {
+    const selection = use === "grammar" ? grammarSelection : exportSelection;
+    selection.clear();
+    ids.forEach((id) => selection.add(id));
   },
   export_passages: () => ({
     withheld: 0,
@@ -259,9 +266,26 @@ const handlers = {
     return null;
   },
   grammar_prepare: ({ choice }) => ({
-    id: "sample", choice, instructions: "Sample instructions.", input: '[{"id":0,"text":"Sample text."}]',
+    id: "sample", choice, instructions: "Sample instructions.", input: JSON.stringify([{ id: 0, text: grammarText }]),
     estimatedTokens: 12, withheld: 0,
   }),
+  // Two corrections: one on the words Review's comment is about, and one in the heading.
+  grammar_send: async ({ id, choice }) => {
+    if (id !== "sample") throw new Error("sent something that was not shown");
+    grammarSends.push(choice.provider);
+    await new Promise((resolve) => { grammarAnswer = resolve; });
+    const text = written.get("main.tex") ?? fs.readFileSync(path.join(root, "main.tex"), "utf8");
+    return {
+      discarded: 0, inputTokens: 20, outputTokens: 5, model: "claude-sample",
+      suggestions: [["world", "World", "Sample name."], ["Introduction", "Overview", "Sample reason."]].map(([original, replacement, reason], id) => {
+        const from = original === "Introduction" ? text.indexOf("\\section{" + original) + "\\section{".length : text.indexOf(original);
+        const to = from + original.length;
+        return { id, path: "main.tex", from, to, original, replacement, reason,
+          before: text.slice(Math.max(0, from - 24), from), after: text.slice(to, to + 24) };
+      }),
+    };
+  },
+  grammar_cancel: () => null,
   result_links: () => [{
     id: "1", name: "Line count", figure: "fig:leaf", image: "figures/leaf.png", folder: null, path: "results.csv",
     select: { kind: "table", filters: [], column: "lines", statistic: "value" }, units: "", scale: 1, run: "sample run",
@@ -297,16 +321,7 @@ const handlers = {
         },
       };
     }
-    if (id !== "sample") throw new Error("sent something that was not previewed");
-    const text = written.get("main.tex") ?? fs.readFileSync(path.join(root, "main.tex"), "utf8");
-    const original = "Introduction";
-    const from = text.indexOf("\\section{" + original) + "\\section{".length;
-    const to = from + original.length;
-    return {
-      discarded: 0, inputTokens: 20, outputTokens: 5, model: "claude-sample",
-      suggestions: [{ id: 0, path: "main.tex", from, to, original, replacement: "Overview", reason: "Sample reason.",
-        before: text.slice(Math.max(0, from - 24), from), after: text.slice(to, to + 24) }],
-    };
+    throw new Error("sent something that was not previewed");
   },
   ai_cancel: () => null,
   chat_folders: () => [],
@@ -702,14 +717,14 @@ console.log("ok  first controls, floating corners and steps back");
 
 // One popover: beside its shortcut, over no other, and out of the way of the desk.
 await circle("Grammar").click();
-await popover.getByText("Choose the sections Claude may read.").waitFor();
+await popover.getByText("Share with").waitFor();
 const card = await box(popover);
 ensure(card.right < (await box(circle("Grammar"))).left, "the popover covers its shortcut");
 await popover.getByTitle("Provider, model and effort").click();
 await popover.getByRole("menuitem", { name: "Sonnet" }).or(popover.getByRole("menuitemradio", { name: "Sonnet" })).first().waitFor();
 ensure(await popover.count() === 1, "popovers stacked");
 await page.keyboard.press("Escape");
-await popover.getByText("Choose the sections Claude may read.").waitFor();
+await popover.getByText("Share with").waitFor();
 await circle("Incognito").click();
 await popover.getByText("Until I turn it off").waitFor();
 ensure(await popover.count() === 1, "popovers stacked");
@@ -717,6 +732,127 @@ await page.keyboard.press("Escape");
 await popover.waitFor({ state: "detached" });
 await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Incognito");
 console.log("ok  one popover, with steps and focus return");
+
+// Grammar: one explicit click sends the chosen sections, and the suggestions are in the text.
+{
+  const foot = page.locator(".foot");
+  const start = popover.getByRole("button", { name: "Check grammar" });
+  const wave = word => page.locator(".grammar-issue", { hasText: word });
+  const line = text => page.locator(".cm-line", { hasText: text });
+  const focused = name => page.waitForFunction(name => document.activeElement?.textContent.trim() === name, name);
+  // The marks of Review are in the text too, one of them on the same word.
+  await page.evaluate(() => {
+    const line = "Hello world, this is a line of text to select with the mouse.";
+    window.__review = { projectId: "sample", changes: [], refreshed: 1783500700000, comments: [{
+      threadId: "thread", path: "main.tex", line: 13, column: 7, selectedText: "world", resolved: false,
+      context: { before: [], line, after: [] },
+      messages: [{ id: "note", content: "Could we define this term?", user: { name: "Sam" } }],
+    }] };
+  });
+  await open("Review", "review");
+  await layer("review").getByText("Could we define this term?").waitFor();
+  await circle("Review").click();
+  await layer("review").waitFor({ state: "detached" });
+
+  await circle("Grammar").click();
+  await popover.getByRole("checkbox", { name: "Introduction" }).waitFor();
+  ensure(!(await popover.getByRole("checkbox", { checked: true }).count()), "a section was chosen before the author chose one");
+  ensure(await start.isDisabled(), "a check can start without a section");
+  await popover.getByRole("checkbox", { name: "Introduction" }).click();
+  await page.waitForFunction(() => !document.querySelector(".popover .btn-primary").disabled);
+  await popover.getByRole("button", { name: "View text" }).click();
+  await popover.getByText("Sample text.", { exact: true }).waitFor();
+  ensure(!/instructions|tokens|\{/i.test(await popover.innerText()), "the request's own form is shown");
+  ensure(await popover.count() === 1, "popovers stacked");
+  await page.keyboard.press("Escape");
+  await focused("View text");
+  await shot("grammar-sections");
+
+  // The text is no longer what was shown: nothing goes until the next click.
+  grammarText = "Another sample.";
+  await start.click();
+  await popover.getByText("Your text changed, so nothing was sent.").waitFor();
+  ensure(!grammarSends.length, "sent a text that was not shown");
+  await start.click();
+  await popover.waitFor({ state: "detached" });
+  await foot.getByText("Checking…").waitFor();
+  ensure(grammarSends.join() === "claude", `one click sent ${grammarSends}`);
+
+  // Stopping drops the answer, and the next check is two clicks.
+  await foot.getByRole("button", { name: "Stop checking" }).click();
+  grammarAnswer();
+  await foot.getByText(/Checking|Stopping/).waitFor({ state: "detached" });
+  ensure(!(await page.locator(".grammar-issue").count()), "a stopped check left suggestions");
+  await circle("Grammar").click();
+  await popover.getByRole("button", { name: "Introduction" }).waitFor();
+  await start.click();
+  await foot.getByText("Checking…").waitFor();
+
+  // The answer comes while someone is writing.
+  await source.focus();
+  await page.keyboard.press("Meta+ArrowUp");
+  await page.keyboard.type("% ab");
+  grammarAnswer();
+  const count = foot.getByRole("button", { name: "2 suggestions" });
+  await count.waitFor();
+  await page.keyboard.type("cd");
+  await page.keyboard.press("Enter");
+  ensure(!(await popover.count()), "a late answer opened something");
+  await line("% abcd").waitFor();
+  while (await line("% ab").count()) await page.keyboard.press("Meta+z");
+  ensure((await wave("world").innerText()) === "world", "a mark did not move with the text");
+  const style = await wave("world").evaluate(el => { const s = getComputedStyle(el); return s.textDecorationStyle + s.textDecorationColor; });
+  ensure(style === "wavyrgb(204, 180, 255)", `grammar marks look like ${style}`);
+
+  // A word with a comment: the card first, and the comment from there.
+  await wave("world").click();
+  await popover.getByText("Sample name.").waitFor();
+  await focused("Accept");
+  const [word, tip] = [await box(wave("world")), await box(popover)];
+  ensure(tip.top >= word.bottom || tip.bottom <= word.top, "the card covers its word");
+  await shot("grammar-card");
+  await popover.getByRole("button", { name: "Comment" }).click();
+  await layer("review").locator(".review-tile.selected").getByText("Could we define this term?").waitFor();
+  await settled();
+  await shot("grammar-and-review");
+  await circle("Review").click();
+  await layer("review").waitFor({ state: "detached" });
+  await settled();
+
+  // By keyboard: from the count, across, accept, and on to the next. Undo is one step.
+  await count.focus();
+  await page.keyboard.press("Enter");
+  await popover.getByText(/Sample (name|reason)\./).waitFor();
+  while (!(await popover.getByText("Sample name.").count())) {
+    const was = await popover.innerText();
+    await page.keyboard.press("ArrowRight");
+    await page.waitForFunction(was => document.querySelector(".popover")?.innerText !== was, was);
+  }
+  await page.keyboard.press("Enter");
+  await line("Hello World").waitFor();
+  await popover.getByText("Sample reason.").waitFor();
+  await focused("Accept");
+  await page.keyboard.press("Escape");
+  await popover.waitFor({ state: "detached" });
+  await page.waitForSelector(".cm-content:focus");
+  await page.keyboard.press("Meta+z");
+  await line("Hello world").waitFor();
+  ensure(await page.locator(".grammar-issue").count() === 1, "undo took more than the correction");
+
+  // The same marks in Visual mode.
+  const mode = name => page.locator(".modes").getByRole("button", { name });
+  await mode("Visual").click();
+  await wave("Introduction").click();
+  await popover.getByText("Sample reason.").waitFor();
+  await shot("grammar-visual");
+  await popover.getByRole("button", { name: "Dismiss" }).click();
+  await popover.waitFor({ state: "detached" });
+  await mode("Code").click();
+  ensure(!(await page.locator(".grammar-issue").count()), "a dismissed suggestion stayed");
+  ensure(!(await page.evaluate(() => window.__actions?.length)), "a correction reached Overleaf");
+  await page.evaluate(() => { delete window.__review; });
+  console.log("ok  grammar asks once, marks the text, and corrects it in single steps");
+}
 
 // Shortcuts: add, drag to the bin, and the keyboard.
 const plus = page.getByTitle("Add to desk");
@@ -1474,19 +1610,25 @@ if (!process.env.DOCS) {
   console.log("ok  settings from the dashboard");
 }
 
-// Grammar check: nothing is sent before Send, and a correction is applied only on Accept.
+// Grammar in Classic: the dialog closes, and the text and the status bar have the suggestions.
 if (!process.env.DOCS) {
   await menu("build.grammar");
   const grammar = page.getByRole("dialog", { name: "Grammar check" });
-  await grammar.getByRole("button", { name: "Select all" }).click();
-  await grammar.getByRole("button", { name: "Preview" }).click();
-  await grammar.getByRole("button", { name: "Send to Claude" }).click();
-  await grammar.getByText("Sample reason.").waitFor();
-  await grammar.getByRole("button", { name: "Accept" }).click();
+  await grammar.getByRole("button", { name: "Introduction" }).waitFor();
+  const sends = grammarSends.length;
+  await grammar.getByRole("button", { name: "Check grammar" }).click();
+  await grammar.waitFor({ state: "detached" });
+  while (grammarSends.length === sends) await page.waitForTimeout(20);
+  grammarAnswer();
+  await page.locator(".grammar-issue", { hasText: "Introduction" }).click();
+  const suggestion = page.getByRole("dialog", { name: "Suggestion" });
+  await shot("grammar-classic");
+  await suggestion.getByRole("button", { name: "Accept" }).click();
   await page.waitForTimeout(800);
   if (!written.get("main.tex")?.includes("\\section{Overview}")) throw new Error("grammar correction was not applied");
-  await grammar.getByRole("button", { name: "Close" }).click();
-  console.log("ok  grammar check previews, sends and applies one correction");
+  await page.keyboard.press("Escape");
+  await suggestion.waitFor({ state: "detached" });
+  console.log("ok  grammar in the classic layout");
 }
 
 // Verify paper: a build, a preview, then one approved number is changed.

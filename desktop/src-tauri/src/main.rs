@@ -846,6 +846,8 @@ fn main() {
             ai::ai_send,
             ai::ai_cancel,
             ai::grammar_prepare,
+            ai::grammar_send,
+            ai::grammar_cancel,
             ai::verify_prepare,
             ai::verify_apply,
             ai::results::result_links,

@@ -54,6 +54,10 @@ export function showMarks(view: EditorView, passages: Passage[], selected: strin
   view.dispatch({ effects: setMarks.of({ passages, selected }) });
 }
 
+/** The marks that touch a stretch of the text. */
+export const marksOn = (view: EditorView, from: number, to: number) =>
+  view.state.field(marks).passages.filter(p => p.from < to && p.to > from || p.from === p.to && p.from >= from && p.to <= to);
+
 /** Scrolls the selected passage into view, and opens a fold that hides it. */
 export function revealMark(view: EditorView) {
   const { passages, selected } = view.state.field(marks);

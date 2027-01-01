@@ -1,6 +1,8 @@
+import { EditorState, type TransactionSpec } from "@codemirror/state";
 import { expect, it } from "vitest";
 import type { Suggestion } from "./ai";
-import { afterAccept, placeSuggestion } from "./grammar";
+import { placeAll, placeSuggestion } from "./grammar";
+import { setSuggestions, suggestionField } from "./grammarMarks";
 
 const source = "We know that the results shows a clear trend in the the data.\nThe end.";
 
@@ -12,30 +14,48 @@ function suggestion(id: number, original: string, replacement: string, text = so
     before: text.slice(Math.max(0, from - 24), from), after: text.slice(to, to + 24),
   };
 }
+const shows = suggestion(0, "shows", "show");
+const double = suggestion(1, "the the", "the");
+
+/** The marks after some edits, as `text@position`. */
+function after(...edits: TransactionSpec["changes"][]) {
+  let state = EditorState.create({ doc: source, extensions: suggestionField });
+  state = state.update({ effects: setSuggestions.of({ found: [shows, double], selected: null }) }).state;
+  for (const changes of edits) state = state.update({ changes }).state;
+  const { found } = state.field(suggestionField);
+  // Whatever is still marked is always the words it is about.
+  for (const s of found) expect(state.sliceDoc(s.from, s.to)).toBe(s.original);
+  return { found, text: state.doc.toString() };
+}
+const ids = (found: Suggestion[]) => found.map(s => s.id);
 
 it("places a suggestion that is unique with its surroundings, also after edits elsewhere", () => {
-  const s = suggestion(0, "shows", "show");
-  expect(placeSuggestion(source, s)).toBe(s.from);
-  expect(placeSuggestion("A new first line.\n" + source, s)).toBe(s.from + 18);
+  expect(placeSuggestion(source, shows)).toBe(shows.from);
+  expect(placeSuggestion("A new first line.\n" + source, shows)).toBe(shows.from + 18);
 });
 
 it("drops a suggestion whose text was edited or repeated", () => {
-  const s = suggestion(0, "shows", "show");
-  expect(placeSuggestion(source.replace("shows", "show"), s)).toBeNull();
-  expect(placeSuggestion(source.replace("results", "findings"), s)).toBeNull();
-  expect(placeSuggestion(source + "\n" + source, s)).toBeNull();
+  expect(placeSuggestion(source.replace("shows", "show"), shows)).toBeNull();
+  expect(placeSuggestion(source.replace("results", "findings"), shows)).toBeNull();
+  expect(placeSuggestion(source + "\n" + source, shows)).toBeNull();
   expect(placeSuggestion("aaaa", { before: "", original: "aaa", after: "" })).toBeNull();
 });
 
-it("keeps a neighbouring suggestion usable after one is accepted", () => {
-  const first = suggestion(0, "shows", "show");
-  const second = suggestion(1, "the the", "the");
-  const elsewhere = { ...suggestion(2, "end", "End"), path: "other.tex" };
-  const next = source.replace("shows", "show");
-  const [moved, untouched] = afterAccept(source, first, [first, second, elsewhere]);
-  expect(placeSuggestion(next, moved)).toBe(next.indexOf("the the"));
-  expect(untouched).toBe(elsewhere);
+it("moves marks with edits around them, and can find them again in the saved text", () => {
+  const { found, text } = after(
+    { from: 0, insert: "First. " },
+    { from: 7 + source.indexOf("results"), to: 7 + source.indexOf("results") + 7, insert: "findings" },
+  );
+  expect(ids(found)).toEqual([0, 1]);
+  expect(placeAll(text, found)).toEqual(found);
+});
 
-  const [earlier] = afterAccept(source, second, [first, second]);
-  expect(placeSuggestion(source.replace("the the", "the"), earlier)).toBe(first.from);
+it("drops a mark once its words change, grow or go", () => {
+  expect(ids(after({ from: shows.from + 2, insert: "x" }).found)).toEqual([1]);
+  expect(ids(after({ from: shows.to, insert: "y" }).found)).toEqual([1]);
+  expect(ids(after({ from: shows.from - 1, to: shows.from }).found)).toEqual([1]);
+  expect(ids(after({ from: shows.from, to: shows.to, insert: "shows" }).found)).toEqual([1]);
+  expect(after({ from: 0, to: source.length }).found).toEqual([]);
+  // A comma after the word leaves it as it was.
+  expect(ids(after({ from: shows.to, insert: "," }).found)).toEqual([0, 1]);
 });

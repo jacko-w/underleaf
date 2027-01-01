@@ -1,0 +1,8 @@
+/* A purple wave: review marks are highlights and straight lines, and the system's spelling marks are red. */
+.grammar-issue {
+  cursor: pointer;
+  text-decoration: underline wavy var(--grammar) 1.6px;
+  text-underline-offset: 4px;
+  text-decoration-skip-ink: none;
+}
+.grammar-issue.selected { background: color-mix(in srgb, var(--grammar) 15%, transparent); }
