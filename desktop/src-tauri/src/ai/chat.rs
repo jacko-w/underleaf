@@ -281,31 +281,36 @@ pub(super) struct Context {
 }
 
 #[derive(Debug, Serialize)]
-pub(crate) struct Named {
-    id: String,
+pub(crate) struct Section {
     title: String,
+    text: String,
 }
 
 #[derive(Debug, Serialize)]
 pub(crate) struct Readable {
-    id: String,
     name: String,
-    files: Vec<String>,
+    files: Vec<Entry>,
+}
+
+/// What the author chose, as it may be read now. The panel shows it before anything is sent and
+/// holds a message whose sources differ from the ones it showed.
+#[derive(Debug, Serialize)]
+pub(crate) struct Sources {
+    sections: Vec<Section>,
+    folders: Vec<Readable>,
+    /// One per attachment, or `None` if it can no longer be read.
+    attached: Vec<Option<serde_json::Value>>,
+    withheld: usize,
 }
 
 #[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
 pub(crate) struct Preview {
     id: String,
     choice: Choice,
-    instructions: &'static str,
     input: String,
-    sections: Vec<Named>,
-    folders: Vec<Readable>,
-    estimated_tokens: usize,
-    withheld: usize,
-    /// The input is just the typed question to a conversation that can already read the rest.
-    plain: bool,
+    sources: Sources,
+    /// This message starts a conversation.
+    fresh: bool,
 }
 
 /// The byte offset of the UTF-16 offset `at`, unless it splits a character.
@@ -447,6 +452,66 @@ fn folder_name(path: &Path) -> String {
         .unwrap_or_default()
 }
 
+/// The approved folders among `ids` that can still be read.
+fn chosen(context: &Context, ids: &[String]) -> Vec<Folder> {
+    scope::approved(&context.history)
+        .into_iter()
+        .filter(|f| ids.contains(&f.id) && context.guard.usable(&f.path))
+        .map(|f| Folder {
+            id: f.id,
+            name: folder_name(&f.path),
+            path: f.path,
+        })
+        .collect()
+}
+
+fn described(
+    context: &Context,
+    visible: &Visible,
+    folders: &[Folder],
+    attached: Vec<Option<serde_json::Value>>,
+) -> Sources {
+    Sources {
+        sections: visible
+            .sections()
+            .into_iter()
+            .map(|(id, title, ..)| Section {
+                text: visible.section_text(&id),
+                title,
+            })
+            .collect(),
+        folders: folders
+            .iter()
+            .map(|f| Readable {
+                name: f.name.clone(),
+                files: scope::list(&context.guard, &f.path),
+            })
+            .collect(),
+        attached,
+        withheld: visible.withheld(),
+    }
+}
+
+/// What the panel shows as chosen. Nothing is stored and nothing runs.
+async fn sources(
+    context: &Context,
+    sections: &[String],
+    attachments: &[Attachment],
+    folders: &[String],
+) -> CmdResult<Sources> {
+    let visible = load(context, sections).await?;
+    let folders = chosen(context, folders);
+    let attached = attachments
+        .iter()
+        .map(|a| {
+            attach(context, &visible, &folders, std::slice::from_ref(a))
+                .ok()
+                .and_then(|(mut items, _)| items.pop())
+        })
+        .collect();
+    Ok(described(context, &visible, &folders, attached))
+}
+
 async fn load(context: &Context, sections: &[String]) -> CmdResult<Visible> {
     Visible::load(
         &context.history,
@@ -459,6 +524,7 @@ async fn load(context: &Context, sections: &[String]) -> CmdResult<Visible> {
     .map_err(err)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn prepare(
     desk: &Desk,
     context: Context,
@@ -467,6 +533,8 @@ async fn prepare(
     attachments: &[Attachment],
     folders: &[String],
     choice: Choice,
+    // Leaves the current conversation behind: sending the message replaces it.
+    fresh: bool,
 ) -> CmdResult<Preview> {
     if !choice.provider.chats() {
         return Err(Error::NoChat.message(choice.provider));
@@ -484,18 +552,15 @@ async fn prepare(
     let epoch = desk.lock().epoch;
     let visible = load(&context, sections).await?;
     let found = visible.sections();
-    let approved: Vec<Folder> = scope::approved(&context.history)
-        .into_iter()
-        .filter(|f| folders.contains(&f.id) && context.guard.usable(&f.path))
-        .map(|f| Folder {
-            id: f.id,
-            name: folder_name(&f.path),
-            path: f.path,
-        })
-        .collect();
+    let approved = chosen(&context, folders);
 
     // A conversation may only go on if it loses nothing.
-    let previous = desk.lock().live.as_ref().map(|l| l.scope.clone());
+    let previous = desk
+        .lock()
+        .live
+        .as_ref()
+        .filter(|_| !fresh)
+        .map(|l| l.scope.clone());
     if let Some(previous) = previous {
         let same_project = previous.project.root() == context.project.root();
         let keeps = previous
@@ -510,32 +575,33 @@ async fn prepare(
         .lock()
         .live
         .as_ref()
-        .is_some_and(|l| l.choice != choice);
+        .is_some_and(|l| !fresh && l.choice != choice);
     if changed {
         return Err(CHOICE_CHANGED.into());
     }
-    let (continues, mut scope, questions, total) = match &desk.lock().live {
-        Some(live) => (
-            Some(live.id),
-            live.scope.clone(),
-            live.questions,
-            live.total,
-        ),
-        None => (
-            None,
-            Scope {
-                history: context.history.clone(),
-                project: context.project.clone(),
-                main: context.main.clone(),
-                guard: context.guard.clone(),
-                sections: Vec::new(),
-                folders: Vec::new(),
-                withheld: 0,
-            },
-            0,
-            0,
-        ),
-    };
+    let (continues, mut scope, questions, total) =
+        match desk.lock().live.as_ref().filter(|_| !fresh) {
+            Some(live) => (
+                Some(live.id),
+                live.scope.clone(),
+                live.questions,
+                live.total,
+            ),
+            None => (
+                None,
+                Scope {
+                    history: context.history.clone(),
+                    project: context.project.clone(),
+                    main: context.main.clone(),
+                    guard: context.guard.clone(),
+                    sections: Vec::new(),
+                    folders: Vec::new(),
+                    withheld: 0,
+                },
+                0,
+                0,
+            ),
+        };
     if questions >= MAX_QUESTIONS {
         return Err("This conversation has had 12 questions. Start a new one.".into());
     }
@@ -600,44 +666,21 @@ async fn prepare(
     }
 
     let id = next_id().to_string();
-    let titles = visible.sections();
-    let sections = scope
-        .sections
-        .iter()
-        .filter_map(|(alias, id)| {
-            let found = titles.iter().find(|s| &s.0 == id)?;
-            Some(Named {
-                id: alias.clone(),
-                title: found.1.clone(),
-            })
-        })
-        .collect();
-    let readable = scope
-        .folders
-        .iter()
-        .map(|f| Readable {
-            id: f.id.clone(),
-            name: f.name.clone(),
-            files: scope::list(&context.guard, &f.path)
-                .into_iter()
-                .map(|e| e.path)
-                .collect(),
-        })
-        .collect();
-    let instructions = INSTRUCTIONS;
     let preview = Preview {
         id: id.clone(),
         choice: choice.clone(),
-        instructions,
         input: input.clone(),
-        sections,
-        folders: readable,
-        estimated_tokens: (instructions.chars().count() + length) / 4,
-        withheld: visible.withheld(),
-        plain,
+        sources: described(
+            &context,
+            &visible,
+            &scope.folders,
+            items.into_iter().map(Some).collect(),
+        ),
+        fresh: first,
     };
     let mut chat = desk.lock();
-    if chat.epoch != epoch || chat.live.as_ref().map(|l| l.id) != continues {
+    let current = chat.live.as_ref().map(|l| l.id);
+    if chat.epoch != epoch || (!fresh && current != continues) {
         return Err(STALE.into());
     }
     chat.pending = Some(Pending {
@@ -1209,6 +1252,7 @@ pub(crate) async fn chat_prepare(
     attachments: Vec<Attachment>,
     folders: Vec<String>,
     choice: Choice,
+    fresh: bool,
 ) -> CmdResult<Preview> {
     let context = context(&app, &state)?;
     prepare(
@@ -1219,8 +1263,20 @@ pub(crate) async fn chat_prepare(
         &attachments,
         &folders,
         choice,
+        fresh,
     )
     .await
+}
+
+#[tauri::command]
+pub(crate) async fn chat_sources(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    sections: Vec<String>,
+    attachments: Vec<Attachment>,
+    folders: Vec<String>,
+) -> CmdResult<Sources> {
+    sources(&context(&app, &state)?, &sections, &attachments, &folders).await
 }
 
 #[tauri::command]

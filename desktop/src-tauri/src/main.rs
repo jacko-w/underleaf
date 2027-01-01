@@ -862,6 +862,7 @@ fn main() {
             ai::chat::chat_remove_folder,
             ai::chat::chat_files,
             ai::chat::chat_excerpt,
+            ai::chat::chat_sources,
             ai::chat::chat_prepare,
             ai::chat::chat_send,
             ai::chat::chat_stop,

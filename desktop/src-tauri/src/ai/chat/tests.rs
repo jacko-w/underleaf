@@ -112,6 +112,7 @@ impl Paper {
             attachments,
             &folders,
             claude("haiku"),
+            false,
         )
         .await
     }
@@ -131,6 +132,7 @@ impl Paper {
             &[],
             &["f1".into()],
             choice,
+            false,
         )
         .await
     }
@@ -261,7 +263,7 @@ fn read_file(path: &str, from: usize, to: usize) -> Value {
 async fn sends_what_was_shown_to_one_process_with_only_the_four_tools() {
     let paper = paper("ok").await;
     let preview = paper.prepare(QUESTION, &[]).await.unwrap();
-    assert!(!preview.plain);
+    assert!(preview.fresh);
     assert!(
         paper.fake.read("starts").is_empty(),
         "preparing runs nothing"
@@ -285,8 +287,8 @@ async fn sends_what_was_shown_to_one_process_with_only_the_four_tools() {
     ] {
         assert!(!input.contains(withheld), "{withheld}: {input}");
     }
-    assert_eq!(preview.sections.len(), 2);
-    assert_eq!(preview.folders[0].files, ["src/bias.py"]);
+    assert_eq!(preview.sources.sections.len(), 2);
+    assert_eq!(preview.sources.folders[0].files[0].path, "src/bias.py");
 
     paper.send_with(&paper.fake.setup, &preview).await.unwrap();
     assert!(
@@ -326,7 +328,7 @@ async fn sends_what_was_shown_to_one_process_with_only_the_four_tools() {
     // A plain follow-up is exactly what was typed, to the same process, once a new process
     // without tools has checked the account.
     let next = paper.ask("And the mask?").await;
-    assert!(next.plain);
+    assert!(!next.fresh);
     assert_eq!(next.input, "And the mask?");
     assert!(
         matches!(paper.last(), Event::Done { .. }),
@@ -347,7 +349,7 @@ async fn sends_what_was_shown_to_one_process_with_only_the_four_tools() {
         to: 2,
     }];
     let third = paper.prepare("This part?", &attached).await.unwrap();
-    assert!(!third.plain);
+    assert!(!third.fresh);
     assert!(third.input.contains("mask = data > 0"));
     assert!(third.input.contains("commit unavailable"));
     assert!(
@@ -582,7 +584,7 @@ async fn less_to_read_kills_the_process_and_forgets_the_conversation() {
 
     let fresh = Fake::new("ok");
     let preview = paper.prepare("Another question", &[]).await.unwrap();
-    assert!(!preview.plain);
+    assert!(preview.fresh);
     paper.send_with(&fresh.setup, &preview).await.unwrap();
     let stdin = fresh.read("stdin");
     assert!(stdin.contains("Another question"));
@@ -724,7 +726,7 @@ async fn stop_interrupts_and_kills_only_if_ignored() {
 
     std::fs::remove_file(paper.fake.root.join("interruptible")).unwrap();
     let next = paper.ask("Carry on").await;
-    assert!(next.plain);
+    assert_eq!(next.input, "Carry on");
     assert!(matches!(paper.last(), Event::Done { .. }));
     let turns = paper.fake.read("turns");
     let turns: Vec<&str> = turns.lines().collect();
@@ -857,4 +859,57 @@ async fn antigravity_has_no_conversation_and_a_changed_choice_sends_nothing() {
     assert_eq!(sent.unwrap_err(), STALE);
     assert!(paper.desk.lock().pending.is_none());
     assert_eq!(paper.fake.read("starts"), "");
+}
+
+#[tokio::test]
+async fn shows_what_is_chosen_and_starts_over_only_when_sent() {
+    let paper = paper("ok").await;
+    let context = paper.context();
+    let sections: Vec<String> =
+        Visible::load(&context.history, &paper.project, "main.tex", Use::Ai, None)
+            .await
+            .unwrap()
+            .sections()
+            .into_iter()
+            .map(|s| s.0)
+            .collect();
+    let excerpt = Attachment::Excerpt {
+        folder: "f1".into(),
+        path: "src/bias.py".into(),
+        from: 1,
+        to: 2,
+    };
+    let gone = Attachment::Thread {
+        id: "unknown".into(),
+    };
+    let shown = sources(&context, &sections, &[excerpt, gone], &["f1".into()])
+        .await
+        .unwrap();
+    let titles: Vec<&str> = shown.sections.iter().map(|s| s.title.as_str()).collect();
+    assert_eq!(titles, ["Methods", "Notes"]);
+    assert!(shown.sections[1].text.contains("Visible notes."));
+    assert!(!format!("{shown:?}").contains("ORCHID"));
+    assert_eq!(shown.folders[0].files[0].path, "src/bias.py");
+    assert!(shown.attached[0].is_some() && shown.attached[1].is_none());
+    assert!(paper.desk.lock().pending.is_none(), "nothing to send");
+
+    paper.ask(QUESTION).await;
+    let first = paper.desk.lock().live.as_ref().unwrap().id;
+    // Building a message for a new conversation leaves the old one alone until it is sent.
+    let preview = prepare(
+        paper.desk,
+        paper.context(),
+        "Again, from the start",
+        &[],
+        &[],
+        &[],
+        claude("opus"),
+        true,
+    )
+    .await
+    .unwrap();
+    assert!(preview.fresh && preview.input.ends_with("Again, from the start"));
+    assert_eq!(paper.desk.lock().live.as_ref().unwrap().id, first);
+    paper.send_with(&paper.fake.setup, &preview).await.unwrap();
+    assert_ne!(paper.desk.lock().live.as_ref().unwrap().id, first);
 }
