@@ -393,6 +393,7 @@ await page.addInitScript(() => {
       }
       if (cmd === "overleaf_review") {
         if (window.__offline) throw { kind: "timeout" };
+        if (window.__review) return window.__cached = structuredClone(window.__review);
         const thread = { threadId: "thread", path: "main.tex", line: 13, column: 7, selectedText: "world", resolved: false, messages: [] };
         thread.messages.push({ id: "note", content: "Could we define this term?", user: { name: "Sam" } });
         const comments = [thread];
@@ -879,29 +880,114 @@ console.log("ok  files, figures and the visual view");
 // Review at the smallest window.
 await page.setViewportSize({ width: 900, height: 600 });
 await page.evaluate(() => { window.__twoThreads = true; });
+const tile = text => page.locator(".review-tile", { hasText: text });
+const filterTo = async name => {
+  await page.getByTitle("Choose what to show").click();
+  await popover.locator("[role^=menuitem]").filter({ hasText: name }).click();
+};
 await open("Review", "review");
-await page.getByText("Could we define this term?").waitFor();
+await tile("Could we define this term?").waitFor();
+await tile("Check the greeting.").waitFor();
+ensure(await page.locator(".review-tile").count() === 2, "Review does not list every open comment");
 await circle("Review").locator(".badge").getByText("2").waitFor();
 await shot("layers-compact");
-await page.getByTitle("Next thread").click();
-await page.getByText("Check the greeting.").waitFor();
-await page.getByTitle("Previous thread").click();
-await page.getByText("Could we define this term?").waitFor();
+ensure(await page.locator(".reviewing .commented").count() === 2, "opening Review did not highlight both comments");
+await tile("Could we define this term?").locator(".jump").click();
+await page.locator(".commented.selected").getByText("world").waitFor();
+ensure(await page.evaluate(() => window.getSelection().isCollapsed), "selecting a comment selected its text");
+
+// Selecting text offers Comment. The draft outlives its panel, and nothing is sent.
+const greeting = await box(page.locator(".cm-line", { hasText: "Hello world" }).first());
+await page.mouse.move(greeting.left + 200, greeting.top + 12);
+await page.mouse.down();
+await page.mouse.move(greeting.left + 300, greeting.top + 12, { steps: 6 });
+await page.mouse.up();
 await page.locator(".comment-selection").click();
-await decision.getByRole("textbox").fill("Kept while I look something up");
+await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Add a comment");
+await page.keyboard.type("Kept while I look something up");
+await page.waitForTimeout(600); // drafts are saved after 400 ms
+ensure(reviewDraft?.includes("Kept while I look something up"), "an unsent comment was not saved");
+await open("Files", "files");
+await open("Review", "review");
+ensure(await page.getByLabel("Add a comment").inputValue() === "Kept while I look something up", "replacing Review lost a draft");
+await page.getByRole("button", { name: "Post…" }).click();
+await decision.getByText("Post comment to Overleaf?").waitFor();
 await page.keyboard.press("Escape");
 await decision.waitFor({ state: "detached" });
-await page.waitForTimeout(600); // drafts are saved after 400 ms
-ensure(reviewDraft?.includes("Kept while I look something up"), "Escape lost an unsent comment");
+await page.getByRole("button", { name: "Discard" }).click();
+ensure(!await page.getByLabel("Add a comment").count(), "Discard kept the draft");
 await circle("Review").click();
 await layer("review").waitFor({ state: "detached" });
 await page.locator(".commented").filter({ hasText: "Hello" }).click();
-await page.getByText("Check the greeting.").waitFor();
-await page.evaluate(() => { window.__twoThreads = false; });
+await page.locator(".review-tile.selected", { hasText: "Check the greeting." }).waitFor();
+await settled();
+
+// A busier review: overlapping, unplaced, resolved and in another file, with both kinds of change.
+await page.evaluate(() => {
+  const line = "Hello world, this is a line of text to select with the mouse.";
+  const at = (text, more) => ({ docId: "doc", path: "main.tex", position: 0, line: 13, column: line.indexOf(text) + 1,
+    context: { startLine: 13, endLine: 13, before: [], line, after: [] }, ...more });
+  const thread = (threadId, text, content, more) => ({ threadId, selectedText: text, resolved: false, ...at(text),
+    messages: [{ id: threadId, content, user: { name: "Mira Chen" }, timestamp: 1783500700000 }], ...more });
+  const method = "The method is simple: write locally, compile locally.";
+  window.__review = { projectId: "sample", cacheFailed: false, refreshed: Date.now(), comments: [
+    thread("one", "Hello world", "First of two."), thread("two", "world, this", "Second of two."),
+    thread("lost", "gone", "Nowhere to go.", { context: { startLine: 1, endLine: 1, before: [], line: "A line that is gone.", after: [] } }),
+    thread("far", "write locally", "In another file.", { path: "chapters/method.tex", line: 2, column: 23,
+      context: { startLine: 2, endLine: 2, before: [], line: method, after: [] } }),
+    thread("done", "mouse", "Already settled.", { resolved: true }),
+  ], changes: [
+    { id: "in", kind: "insert", text: "to select", author: { name: "Owen Webb" }, ...at("to select") },
+    { id: "out", kind: "delete", text: "long ", author: { name: "Owen Webb" }, ...at("line of") },
+  ] };
+  window.__actions = [];
+});
 await page.getByTitle("Review actions").click();
-await popover.getByRole("menuitem", { name: /Resolved/ }).click();
-await page.getByText("No resolved comments.").waitFor();
+await popover.getByRole("menuitem", { name: "Refresh" }).click();
+await tile("Nowhere to go.").getByText("Unplaced").waitFor();
+await circle("Review").locator(".badge").getByText("4").waitFor();
+ensure(await page.locator(".review-tile").count() === 4, "the count and the list differ");
+ensure(await page.locator(".review-insertion").count() && await page.locator(".review-deletion").count() === 1, "changes are not marked");
+// Option-Enter goes through the comments that overlap at the caret.
+const world = await box(page.locator(".commented .commented").first());
+await page.mouse.click((world.left + world.right) / 2, world.top + 8);
+const chosen = () => page.locator(".review-tile.selected").innerText();
+const overlapping = new Set([await chosen()]);
+await page.keyboard.press("Alt+Enter");
+await settled();
+overlapping.add(await chosen());
+ensure(overlapping.size === 2, "Option-Enter did not reach the overlapping comment");
+await tile("In another file.").locator(".jump").click();
+await page.locator(".commented.selected").getByText("write locally").waitFor();
+await page.getByTitle("Review actions").click();
+await popover.getByRole("menuitem", { name: "Return to main.tex" }).click();
+await page.locator(".commented").first().waitFor();
+await filterTo(/Changes · 2/);
+await tile("Deletion").locator(".jump").click();
+await tile("Deletion").getByRole("button", { name: "Accept" }).click();
+await decision.getByRole("button", { name: "Cancel" }).click();
+await filterTo(/Resolved · 1/);
+await tile("Already settled.").locator(".jump").click();
+await tile("Already settled.").getByRole("button", { name: "Reopen" }).waitFor();
+await filterTo(/Open · 4/);
+await page.getByTitle("Review actions").click();
+await popover.getByRole("menuitem", { name: "One at a time" }).click();
+ensure(await page.locator(".review-tile").count() === 1, "One at a time shows more than one");
+await page.getByTitle("Next", { exact: true }).click();
+await page.getByTitle("Review actions").click();
+await popover.getByRole("menuitem", { name: "Show all" }).click();
+ensure(await page.evaluate(() => !window.__actions.length), "looking at reviews wrote to Overleaf");
+await page.evaluate(() => { window.__twoThreads = false; window.__review = undefined; });
 await page.keyboard.press("Shift+Escape");
+await layer("review").waitFor({ state: "detached" });
+console.log("ok  review lists, marks, drafts and filters without writing");
+
+// The last visible line fades, and the caret line always scrolls clear of the fade.
+await source.focus();
+await page.keyboard.press("Meta+ArrowUp");
+for (let i = 0; i < 24; i++) await page.keyboard.press("ArrowDown");
+await page.waitForTimeout(100);
+ensure((await box(page.locator(".cm-cursor-primary"))).bottom <= (await box(page.locator(".manuscript"))).bottom - 40, "the caret is under the fade");
 
 // A failed compile says so at the foot of the page, and leads to its log.
 failCompile = true;
@@ -1006,18 +1092,23 @@ const editor = await page.locator(".cm-editor").first().boundingBox();
 if (panel.x + panel.width > editor.x) throw new Error("review panel should sit left of the editor");
 const dialog = page.getByRole("dialog");
 const confirm = (name) => dialog.getByRole("button", { name, exact: true }).click();
-await page.getByRole("button", { name: "Comment on selection" }).click();
+await page.getByTitle("Comment on selection").click();
+await page.getByLabel("Add a comment").fill("Sample comment");
+await page.getByRole("button", { name: "Post…" }).click();
 await confirm("Cancel");
 if (await page.evaluate(() => window.__actions.length)) throw new Error("cancel posted a comment");
-await page.getByRole("button", { name: "Comment on selection" }).click();
-await dialog.getByRole("textbox").fill("Sample comment");
+await page.getByRole("button", { name: "Post…" }).click();
 await confirm("Post comment");
 await dialog.waitFor({ state: "hidden" });
 const posted = await page.evaluate(() => window.__actions[0]);
-if (posted.text !== selected || posted.path !== "main.tex") throw new Error("wrong comment selection");
+if (posted.text !== selected || posted.path !== "main.tex" || posted.body !== "Sample comment") throw new Error("wrong comment selection");
+await page.getByLabel("Add a comment").waitFor({ state: "detached" });
 await page.evaluate(() => { window.__expired = true; });
-await page.getByRole("button", { name: "Reply", exact: true }).click();
-await dialog.getByRole("textbox").fill("Sample reply");
+const noted = page.locator(".review-tile", { hasText: "Could we define this term?" });
+await noted.locator(".jump").click();
+await noted.getByRole("button", { name: "Reply", exact: true }).click();
+await noted.getByRole("textbox").fill("Sample reply");
+await noted.getByRole("button", { name: "Post…" }).click();
 await confirm("Post reply");
 await confirm("Sign in");
 await dialog.getByRole("button", { name: "Post reply" }).waitFor();
@@ -1026,20 +1117,20 @@ await confirm("Post reply");
 await dialog.waitFor({ state: "hidden" });
 const reply = await page.evaluate(() => window.__actions[2]);
 if (reply.id !== "thread" || reply.body !== "Sample reply") throw new Error("reply draft lost");
-await page.getByTitle("Close review").click();
+await page.getByTitle("Review", { exact: true }).click();
 console.log("ok  comment selection, cancellation and reply after sign-in");
 
 await page.evaluate(() => { window.__offline = true; });
 await page.getByTitle("Review", { exact: true }).click();
-await page.getByText("Read-only · Last refreshed", { exact: false }).waitFor();
-await page.getByText("Could we define this term?").waitFor();
-if (await page.getByRole("button", { name: "Reply", exact: true }).isEnabled()) throw new Error("offline reply enabled");
-await page.getByText("Updated on Overleaf").first().waitFor({ state: "hidden" });
+await page.getByText("Read-only · Last checked", { exact: false }).waitFor();
+await noted.locator(".jump").click();
+if (await noted.getByRole("button", { name: /^(Reply|Resolve)$/ }).count()) throw new Error("offline review can be changed");
 await shot("cached-review");
 await page.evaluate(() => { window.__offline = false; });
-await page.getByTitle("Refresh reviews").click();
-await page.getByText("Read-only · Last refreshed", { exact: false }).waitFor({ state: "hidden" });
-await page.getByTitle("Close review").click();
+await page.getByRole("button", { name: "Try again" }).click();
+await page.getByText("Read-only · Last checked", { exact: false }).waitFor({ state: "hidden" });
+await noted.getByRole("button", { name: "Resolve" }).waitFor();
+await page.getByTitle("Review", { exact: true }).click();
 await page.getByTitle("Version history", { exact: true }).click();
 await dialog.getByText("Saved review", { exact: false }).click();
 await dialog.getByText("Which regions did you include?", { exact: false }).waitFor();

@@ -1,7 +1,7 @@
 // Project lifecycle: recent projects, per-project settings, opening and closing projects.
 import { resetChat } from "./chat";
 import { resetVerify } from "./verify";
-import { overleaf } from "./overleaf";
+import { loadSavedReview, resetReview } from "./reviews";
 import { flushReviewDrafts, loadReviewDrafts, moveDrafts, resetReviewDrafts } from "./drafts";
 import { resetDesk } from "./desk";
 import { refreshIncognito } from "./incognito";
@@ -191,14 +191,7 @@ async function switchProject(open: () => Promise<ProjectInfo>) {
 }
 
 async function loadProject(info: ProjectInfo) {
-  if (info.overleafName) {
-    const project = state.info;
-    void overleaf.cachedReview().then(review => {
-      if (!review || state.info !== project || !state.reviewCached) return;
-      state.reviewMarks = [...review.comments.filter(t => !t.resolved), ...review.changes];
-    }).catch(() => null);
-  }
-
+  if (info.overleafName) void loadSavedReview();
   void loadReviewDrafts();
   loadingProject = true;
   // Settings live in the project; older versions kept them in the WebView's storage.
@@ -272,6 +265,7 @@ function resetProjectState() {
   clearFileCaches();
   cancelAutoCompile();
   resetReviewDrafts();
+  resetReview();
   Object.assign(state, {
     info: null,
     tree: [],
@@ -298,12 +292,7 @@ function resetProjectState() {
   resetDesk();
   resetVerify();
   resetChat();
-  state.ui.commentSelection = null;
   state.ui.pdfFind = false;
-  state.reviewCached = true;
-  state.reviewMarks = [];
-  state.reviewSnapshot = null;
-  state.selectedReview = "";
 }
 
 /** Returns to the dashboard; false if unsaved edits keep the project open. */

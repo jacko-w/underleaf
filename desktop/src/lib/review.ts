@@ -8,12 +8,70 @@ export function draftKey(project: string, action: ReviewAction) {
     : JSON.stringify([project, action.kind, action.id]);
 }
 
+/** A comment that has not been posted, as its draft key describes it. */
+export interface NewComment { key: string; path: string; position: number; text: string }
+
+/** Every unposted comment for a project, including those begun before its id was known. */
+export function newComments(keys: Iterable<string>, project: string | undefined): NewComment[] {
+  return [...new Set(keys)].flatMap(key => {
+    try {
+      const [owner, kind, path, position, text] = JSON.parse(key);
+      if (kind !== "add" || (owner && project && owner !== project)) return [];
+      return [{ key, path, position, text }];
+    } catch {
+      return [];
+    }
+  });
+}
+
+/** Where a new comment belongs now: where it was, or the only other place with the same text. */
+export function placeDraft(draft: Pick<NewComment, "position" | "text">, source: string) {
+  if (source.startsWith(draft.text, draft.position)) return draft.position;
+  const at = source.indexOf(draft.text);
+  return at >= 0 && at === source.lastIndexOf(draft.text) ? at : null;
+}
+
 export function reviewKey(item: ReviewItem) {
   return "threadId" in item ? "thread:" + item.threadId : "change:" + item.id;
 }
 
 export function authorName(user: TrackedChange["author"] | null) {
   return user?.name || [user?.first_name, user?.last_name].filter(Boolean).join(" ") || "Reviewer";
+}
+
+export function initials(name: string) {
+  return name.trim().split(/\s+/).slice(0, 2).map(word => [...word][0]).join("").toUpperCase();
+}
+
+/** One of twelve hues, always the same for a name. */
+export function authorHue(name: string) {
+  return [...name].reduce((sum, char) => (sum * 31 + char.codePointAt(0)!) >>> 0, 7) % 12 * 30;
+}
+
+function parseTime(time: number | string | null | undefined) {
+  if (time == null || time === "") return null;
+  const at = new Date(Number.isNaN(Number(time)) ? time : Number(time));
+  return Number.isNaN(at.getTime()) ? null : at;
+}
+
+/** The time today, or the date before that. */
+export function shortTime(time: number | string | null | undefined, now = Date.now()) {
+  const at = parseTime(time);
+  const today = new Date(now);
+  if (!at) return "";
+  if (at.toDateString() === today.toDateString()) return at.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  const year = at.getFullYear() === today.getFullYear() ? undefined : "numeric";
+  return at.toLocaleDateString(undefined, { day: "numeric", month: "short", year });
+}
+export const fullTime = (time: number | string | null | undefined) => parseTime(time)?.toLocaleString();
+
+export function age(at: number, now = Date.now()) {
+  const minutes = Math.floor((now - at) / 60_000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)} h ago`;
+  const days = Math.floor(minutes / 60 / 24);
+  return days === 1 ? "1 day ago" : `${days} days ago`;
 }
 
 // Maps each line string to its unique 0-based index, or -1 if it appears more than once.
@@ -67,7 +125,10 @@ function locate(item: ReviewItem, lines: string[], lineIndex: Map<string, number
   return { line, column, length: selection.length };
 }
 
-export function reviewPassages(items: ReviewItem[], path: string | null, source: string, cached: boolean) {
+/** A mark in the open file. A deletion is a point. */
+export interface Passage { key: string; kind: "comment" | "insert" | "delete"; from: number; to: number }
+
+export function reviewPassages(items: ReviewItem[], path: string | null, source: string, cached: boolean): Passage[] {
   if (!path) return [];
   const relevant = items.filter(item => item.path === path);
   if (!relevant.length) return [];
@@ -76,7 +137,7 @@ export function reviewPassages(items: ReviewItem[], path: string | null, source:
   const starts = new Array<number>(lines.length + 1);
   starts[0] = 0;
   for (let i = 0; i < lines.length; i++) starts[i + 1] = starts[i] + lines[i].length + 1;
-  const out: { key: string; kind: "comment" | "insert" | "delete"; from: number; to: number }[] = [];
+  const out: Passage[] = [];
   for (const item of relevant) {
     const target = locate(item, lines, lineIndex, cached);
     if (!target) continue;

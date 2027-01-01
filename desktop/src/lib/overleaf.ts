@@ -39,7 +39,7 @@ export interface CommentThread extends ReviewLocation {
   threadId: string;
   selectedText: string;
   resolved: boolean;
-  messages: { id: string; content: string; user: Author | null }[];
+  messages: { id: string; content: string; user: Author | null; timestamp?: number | string | null }[];
 }
 
 export interface TrackedChange extends ReviewLocation {
@@ -47,6 +47,7 @@ export interface TrackedChange extends ReviewLocation {
   kind: "insert" | "delete";
   text: string;
   author: Author;
+  timestamp?: string | null;
 }
 
 export interface Review {
