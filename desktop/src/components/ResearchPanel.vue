@@ -1,9 +1,9 @@
 <script setup lang="ts">
 // Ask: a read-only conversation with the chosen AI tool. Nothing is sent without a click, and nothing
 // here writes to the manuscript.
-import { computed, h, nextTick, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 import {
-  chat, newConversation, refresh, research, send, startsNew, stop, touch,
+  chat, include, newConversation, refresh, research, send, startsNew, stop, touch,
   type Excerpt, type Row, type Target,
 } from "../lib/chat";
 import { closeTool, openSettings } from "../lib/desk";
@@ -13,6 +13,7 @@ import { closePopover } from "../lib/overlay";
 import { choiceProblem, loadProviders, PROVIDERS, providers, type Choice } from "../lib/providers";
 import { settings } from "../lib/settings";
 import { flushSave, gotoLocation, state } from "../lib/store";
+import Answer from "./Answer.vue";
 import AskSources from "./AskSources.vue";
 import Icon from "./Icon.vue";
 import Panel from "./Panel.vue";
@@ -22,6 +23,7 @@ const compact = useHost().kind === "panel";
 const panel = ref<InstanceType<typeof Panel>>();
 const composer = ref<HTMLElement>();
 const field = ref<HTMLTextAreaElement>();
+const step = ref<InstanceType<typeof AskSources>>();
 
 const choice = computed(() => settings.aiChoice.research);
 const provider = computed(() => PROVIDERS[choice.value.provider]);
@@ -35,15 +37,27 @@ const ready = computed(() => !!providers.list && !problem.value && !!chat.shown 
 const sources = computed(() => {
   const shown = chat.shown;
   const n = (shown?.sections.length ?? 0) + (shown?.folders.length ?? 0) + chat.attachments.length;
-  return { label: n ? `${n} ${n === 1 ? "source" : "sources"}` : "Sources", names: [
+  return { count: n, label: n ? `${n} ${n === 1 ? "source" : "sources"}` : "No sources", names: [
     ...shown?.sections.map(s => s.title) ?? [], ...shown?.folders.map(f => f.name) ?? [],
     ...chat.attachments.map(a => a.label),
   ].join(", ") };
 });
 
+/** The open file, while it is the obvious thing to ask about and nothing is chosen. */
+const offer = computed(() => {
+  const path = state.openPath;
+  const empty = !chat.turns.length && !!chat.shown && !sources.value.count;
+  return empty && path && chat.files.includes(path) ? path : null;
+});
+
 async function save() {
   await flushSave();
   if (state.saveState === "error" || state.conflict) throw new Error("Save your changes first.");
+}
+
+function share(path: string) {
+  include(path, save).catch(error => { chat.error = errorMessage(error); });
+  field.value?.focus();
 }
 
 function submit(again?: string) {
@@ -88,21 +102,6 @@ function open(target: Target | null, key: string) {
     .then(excerpt => { quoted.value = { key, excerpt }; })
     .catch(error => { chat.error = errorMessage(error); });
 }
-
-/** `[code/a.py:3-5]` as `a.py · 3–5`, and `[section: Methods]` as `Methods`. */
-const citation = (text: string) => {
-  const inside = text.slice(1, -1).replaceAll("`", "");
-  const section = /^section:\s*(.*)$/i.exec(inside);
-  return section ? section[1] : inside.replace(/^.*\//, "")
-    .replace(/:(\d+)(?:\s*[-–]\s*(\d+))?$/, (_, from, to) => ` ·\u00a0${from}${to && to !== from ? `–${to}` : ""}`);
-};
-
-/** The little Markdown that answers use: headings, bold and code. */
-const Prose = ({ text }: { text: string }) => text.replace(/^#{1,6}[ \t]+(.+)$/gm, "**$1**")
-  .split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/)
-  .map(run => run.startsWith("**") && run.length > 4 ? h("strong", run.slice(2, -2))
-    : run.startsWith("`") && run.length > 2 ? h("code", run.slice(1, -1)) : run);
-Prose.props = ["text"];
 
 type Read = Extract<Row, { kind: "read" }>;
 const reads = (rows: Row[]) => rows.filter((row): row is Read => row.kind === "read");
@@ -172,34 +171,32 @@ onMounted(() => {
 <template>
   <Panel ref="panel" title="Ask" :back="chat.choosing ? 'Sources' : undefined" @back="chat.choosing = false"
     :class="compact ? 'flex min-h-full flex-col' : 'w-[clamp(300px,26vw,410px)] shrink-0 border-r border-divider bg-toolbar text-surface-fg'">
-    <template v-if="!compact" #controls>
-      <header class="flex h-9 shrink-0 items-center gap-1 border-b border-divider px-3 text-[13px]">
+    <template v-if="!compact || chat.choosing" #controls>
+      <button v-if="compact" class="all ml-auto" title="All manuscript sections" @click="step?.toggleAll()">
+        {{ step?.all ? "Clear" : "Select all" }}
+      </button>
+      <header v-else class="flex h-9 shrink-0 items-center gap-2 border-b border-divider px-3 text-[13px]">
         <button v-if="chat.choosing" class="panel-back" @click="chat.choosing = false">
           <Icon name="chevron_left" :size="19" />Sources
         </button>
         <h2 v-else class="font-semibold">Ask</h2>
-        <button class="ml-auto" title="Close Ask" aria-label="Close Ask" @click="closeTool('ask')">
+        <button v-if="chat.choosing" class="all ml-auto" title="All manuscript sections" @click="step?.toggleAll()">
+          {{ step?.all ? "Clear" : "Select all" }}
+        </button>
+        <button :class="{ 'ml-auto': !chat.choosing }" title="Close Ask" aria-label="Close Ask" @click="closeTool('ask')">
           <Icon name="close" :size="18" />
         </button>
       </header>
     </template>
 
-    <AskSources v-if="chat.choosing" :class="{ 'p-3': !compact }" />
+    <AskSources v-if="chat.choosing" ref="step" :class="{ 'p-3': !compact }" />
 
     <div v-else class="flex min-h-full flex-1 flex-col justify-end px-2.5 pt-1.5 text-[13.5px] leading-[1.55] [overflow-wrap:anywhere]">
       <section v-for="(turn, t) in chat.turns" :key="t" class="mt-7 first:mt-0">
         <p class="font-semibold whitespace-pre-wrap">{{ turn.question }}</p>
         <template v-for="(row, r) in turn.rows" :key="r">
-          <p v-if="row.kind === 'text'" class="mt-3 whitespace-pre-wrap">
-            <template v-for="(part, s) in row.segments ?? [{ text: row.text, cite: null }]" :key="s">
-              <!-- A link, which wraps with the sentence; a button would not. -->
-              <a v-if="part.cite?.target" href="#" class="cite" :title="`Open ${part.text.slice(1, -1)}`"
-                @click.prevent="open(part.cite.target, `${t}:${r}:${s}`)">{{ `${citation(part.text)}\u2060↗` }}</a>
-              <span v-else-if="part.cite" class="text-surface-muted" :title="part.cite.verified ? undefined : `${provider.name} did not read this`">{{
-                citation(part.text) }}<span v-if="!part.cite.verified" class="text-danger">&nbsp;(not verified)</span></span>
-              <Prose v-else :text="part.text" />
-            </template>
-          </p>
+          <Answer v-if="row.kind === 'text'" class="mt-3" :segments="row.segments ?? [{ text: row.text, cite: null }]"
+            :provider="provider.name" @open="(target, at) => open(target, `${t}:${r}:${at}`)" />
         </template>
         <details v-if="turn.done && reads(turn.rows).length" class="mt-2 text-[12px] text-surface-muted">
           <summary class="cursor-pointer">{{ summary(reads(turn.rows)) }}</summary>
@@ -231,9 +228,14 @@ onMounted(() => {
       <div ref="composer" class="ask-composer" tabindex="-1" :class="{ 'px-3 pb-3': !compact }"
         @focus.self="composer?.querySelector<HTMLElement>('[aria-haspopup=menu]')?.focus()">
         <div class="flex flex-col gap-2 text-[12.5px] leading-snug">
-          <div v-if="!chat.turns.length && !chat.question" class="px-1 pb-1.5">
-            <p class="text-[19px] leading-[1.3] font-[550] tracking-[-.02em]">Ask about your paper or code</p>
-            <p class="mt-1 text-surface-muted">Answers can’t edit your files.</p>
+          <div v-if="!chat.turns.length && (!chat.question || offer)" class="px-1 pb-1.5">
+            <template v-if="!chat.question">
+              <p class="text-[19px] leading-[1.3] font-[550] tracking-[-.02em]">Ask about your paper or code</p>
+              <p class="mt-1 text-surface-muted">Answers can’t edit your files.</p>
+            </template>
+            <button v-if="offer" class="include" :title="`Share all sections of ${offer}`" @click="share(offer)">
+              <Icon name="add" :size="16" /><span class="truncate">Include {{ offer.split("/").at(-1) }}</span>
+            </button>
           </div>
           <p v-if="providers.error" role="alert" class="px-1 text-danger">
             {{ providers.error }} <button class="action" @click="loadProviders(true)">Try again</button>
@@ -264,7 +266,7 @@ onMounted(() => {
         </div>
         <div class="ask-context">
           <button class="sources" :title="sources.names ? `Sources: ${sources.names}` : 'Sources'"
-            :aria-label="sources.label === 'Sources' ? 'Sources' : `Sources · ${sources.label}`" @click="chat.choosing = true">
+            :aria-label="`Sources · ${sources.label}`" @click="chat.choosing = true">
             <Icon name="attach_file" :size="15" />{{ sources.label }}
           </button>
           <ProviderPicker :choice="choice" place="research" :disabled="busy" :above="() => composer" @choose="choose" />
@@ -275,15 +277,19 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.cite { font-size:12.5px; font-weight:500; color:var(--action-ink, var(--ol-green)); }
-.cite:hover { text-decoration:underline; }
-:deep(code) { font:12px Menlo, monospace; }
 .excerpt {
   flex:none; max-height:13rem; margin-top:8px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere;
   border-radius:10px; padding:8px; background:var(--surface-hover); font:11.5px/1.5 Menlo, monospace;
 }
 .action { display:inline-flex; align-items:center; font-weight:600; color:var(--action-ink, var(--ol-green)); }
 .action:hover { text-decoration:underline; }
+.all { flex:none; border-radius:8px; padding:4px 6px; font-size:12.5px; color:var(--surface-muted); }
+.all:hover { color:var(--surface-fg); }
+.include {
+  display:inline-flex; max-width:100%; align-items:center; gap:5px; height:32px; margin-top:10px; padding:0 13px 0 10px;
+  border-radius:999px; background:var(--field); font-size:13px; font-weight:600; color:var(--action-ink, var(--ol-green));
+}
+.include:hover { background:var(--selected, var(--field)); }
 .ask-composer { outline:none; container-type:inline-size; }
 .message {
   display:flex; align-items:flex-end; gap:4px; margin-top:8px; padding:6px; border-radius:20px;
@@ -314,7 +320,7 @@ onMounted(() => {
   .sources .material-symbols-outlined { display:none; }
 }
 @container (max-width:287px) {
-  .ask-context { gap:6px; padding-left:0; }
+  .ask-context { gap:4px; padding-left:0; }
   .ask-context .sources, .ask-context :deep(.quiet-picker) { font-size:11.5px; gap:1px; }
 }
 </style>

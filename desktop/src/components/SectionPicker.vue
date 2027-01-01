@@ -9,10 +9,10 @@ import Btn from "./Btn.vue";
 
 const props = defineProps<{
   use: Use;
-  /** A file's name ticks everything in it. */
-  files?: boolean;
+  /** A tree under its files, whose names tick everything in them. Whoever asks for it offers `toggleAll`. */
+  tree?: boolean;
 }>();
-defineSlots<{ row?(props: { row: SectionRow }): unknown }>();
+defineSlots<{ meta?(props: { row: SectionRow }): unknown; row?(props: { row: SectionRow }): unknown }>();
 const emit = defineEmits<{ change: [selected: number, ids: string[]] }>();
 
 const outline = ref<Outline>();
@@ -65,6 +65,13 @@ function tickFile(path: string, event: Event) {
   void save(next);
 }
 
+const everything = computed(() => rows.value.filter(r => !r.blocked).map(r => r.id));
+const all = computed(() => everything.value.length > 0 && everything.value.every(id => selected.value.has(id)));
+const toggleAll = () => save(new Set(all.value ? [] : everything.value));
+defineExpose({ all, toggleAll });
+/** In a tree, sections sit a step in from their file's name. */
+const inset = (row: SectionRow) => (props.tree ? 22 : 0) + (row.front ? 0 : (row.level - indent.value) * 16);
+
 function tick(index: number, event: Event) {
   // Keep showing the saved selection until the new one is stored.
   const box = event.target as HTMLInputElement;
@@ -82,29 +89,30 @@ onMounted(load);
     <p v-if="failed" role="alert" class="text-danger">{{ failed }}</p>
     <p v-else-if="!outline" class="text-surface-muted">Reading the document…</p>
     <template v-else>
-      <div class="flex gap-2">
-        <Btn :disabled="busy" @click="save(new Set(rows.filter(r => !r.blocked).map(r => r.id)))">Select all</Btn>
+      <div v-if="!tree" class="flex gap-2">
+        <Btn :disabled="busy" @click="save(new Set(everything))">Select all</Btn>
         <Btn :disabled="busy" @click="save(new Set())">Clear</Btn>
       </div>
       <p v-for="warning in outline.warnings" :key="warning" class="text-surface-muted">{{ warning }}</p>
       <ul aria-label="Sections" class="min-h-0 overflow-auto">
         <li v-for="(row, i) in rows" :key="row.id">
           <template v-if="row.path !== rows[i - 1]?.path">
-            <label v-if="files" class="mt-2 flex items-center gap-2 py-0.5 font-semibold">
+            <label v-if="tree" class="flex items-center gap-2 py-0.5 font-semibold" :class="{ 'mt-2': i }">
               <input type="checkbox" :disabled="busy || !inFile(row.path).length" :checked="whole(row.path)"
                 :indeterminate="partly(row.path)" @change="tickFile(row.path, $event)" />
               <span class="min-w-0 truncate">{{ row.path }}</span>
             </label>
             <p v-else class="mt-2 font-mono text-[11px] text-surface-muted">{{ row.path }}</p>
           </template>
-          <label class="flex items-center gap-2 py-0.5" :style="{ paddingLeft: `${row.front ? 0 : (row.level - indent) * 16}px` }">
+          <label class="flex items-center gap-2 py-0.5" :style="{ paddingLeft: `${inset(row)}px` }">
             <input type="checkbox" :disabled="busy || row.blocked" :checked="checkState(rows, i, selected).checked"
               :indeterminate="checkState(rows, i, selected).mixed" @change="tick(i, $event)" />
             <span class="min-w-0 truncate">{{ row.title }}</span>
             <span v-if="row.state === 'changed'" class="shrink-0 text-danger">Outline changed. Select again.</span>
             <span v-else-if="row.blocked" class="shrink-0 text-surface-muted">Uses a macro that starts sections or loads files.</span>
+            <slot name="meta" :row="row" />
           </label>
-          <slot name="row" :row="row" />
+          <div v-if="$slots.row" :style="{ paddingLeft: `${inset(row) + 22}px` }"><slot name="row" :row="row" /></div>
         </li>
       </ul>
     </template>

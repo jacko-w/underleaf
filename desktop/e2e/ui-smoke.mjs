@@ -1669,6 +1669,7 @@ if (!process.env.DOCS) {
 
 // Ask: nothing goes before Send, one click sends once, and only what is chosen.
 if (!process.env.DOCS) {
+  exportSelection.clear();
   await page.getByTitle("Ask", { exact: true }).click();
   const ask = page.getByRole("complementary", { name: "Ask" });
   await ask.getByText("Ask about your paper or code").waitFor();
@@ -1677,13 +1678,20 @@ if (!process.env.DOCS) {
   const send = ask.getByRole("button", { name: "Send" });
   if (!(await send.isDisabled())) throw new Error("Ask can send nothing");
 
+  await ask.getByRole("button", { name: "Sources · No sources" }).waitFor();
+  // One click shares the open file, and sends nothing.
+  await ask.getByRole("button", { name: "Include main.tex" }).click();
+  await ask.getByRole("button", { name: "Sources · 1 source" }).waitFor();
+  if ((await asked()).length) throw new Error("including a file sent something");
   await ask.getByRole("button", { name: /^Sources/ }).click();
-  const file = ask.getByRole("checkbox", { name: "main.tex" });
-  await file.click();
-  await ask.getByRole("button", { name: /^Introduction, / }).waitFor();
+  await ask.getByRole("button", { name: "Text of Introduction" }).waitFor();
+  const [file, section] = [
+    await ask.getByRole("checkbox", { name: "main.tex" }).boundingBox(),
+    await ask.getByRole("checkbox", { name: /^Introduction/ }).boundingBox(),
+  ];
+  if (section.x <= file.x) throw new Error("a section is not indented under its file");
   await shot("ask-sources");
   await ask.getByRole("button", { name: "Sources", exact: true }).click();
-  await ask.getByRole("button", { name: "Sources · 1 source" }).waitFor();
 
   const question = ask.getByRole("textbox", { name: "Question" });
   await question.fill("What does the introduction claim?");

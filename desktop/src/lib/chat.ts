@@ -112,6 +112,8 @@ function empty() {
     folders: [] as string[],
     /** The sections AI may read, as saved. */
     sections: [] as string[],
+    /** The files with a section it could be given. */
+    files: [] as string[],
     /** The sources on screen. A message is only sent while it would give exactly these. */
     shown: null as Sources | null,
     /** What the conversation was started with. */
@@ -190,7 +192,18 @@ export function chooseSections(ids: string[]) {
 
 export async function visibleSections() {
   const outline = await visibility.outline("ai");
+  chat.files = [...new Set(outline.sections.filter(s => !s.blocked).map(s => s.path))];
   return outline.sections.filter(s => s.state === "visible").map(s => s.id);
+}
+
+/** The author's one click that lets AI read every section of a file. Nothing is sent. */
+export async function include(path: string, save: () => Promise<unknown>) {
+  await save();
+  const outline = await visibility.outline("ai");
+  const ids = outline.sections.filter(s => s.state === "visible" || (s.path === path && !s.blocked)).map(s => s.id);
+  await visibility.set("ai", ids, outline.revision);
+  chooseSections(ids);
+  await refresh();
 }
 
 /** Reads the chosen sources for the screen. Nothing is sent. */
