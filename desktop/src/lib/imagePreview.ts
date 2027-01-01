@@ -1,8 +1,16 @@
 import { shallowRef } from "vue";
 import { ipc } from "./ipc";
+import { openTool } from "./desk";
 import { extension } from "./state";
 
-export const imagePreview = shallowRef<{ path: string; edit?: () => void } | null>(null);
+interface Figure { path: string; edit?: () => void }
+export const imagePreview = shallowRef<Figure | null>(null);
+
+/** Opens an image beside the text, with a way to its source if it came from there. */
+export function showFigure(figure: Figure) {
+  imagePreview.value = figure;
+  openTool("figure");
+}
 
 export async function imageUrl(path: string) {
   const ext = extension(path);

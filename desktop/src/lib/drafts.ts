@@ -1,8 +1,28 @@
+// What someone has typed but not used yet.
+//
+// useDraft() keeps a field through anything that unmounts its view: another tool on that side, Clear
+// desk, a change of layout. It lasts until the app closes.
+//
 // Unsent comments and replies survive a relaunch. They are stored with the project's local
 // history, and only ever posted from the review dialog.
 import { invoke } from "@tauri-apps/api/core";
-import { watch } from "vue";
+import { ref, watch, type Ref } from "vue";
 import { notify, state } from "./state";
+
+const kept = new Map<string, Ref>();
+
+/** A ref that outlives its component, kept for the open project under `key`. */
+export function useDraft<T>(key: string, initial: () => T): Ref<T> {
+  const id = `${state.info?.root ?? ""}\n${key}`;
+  let draft = kept.get(id);
+  if (!draft) kept.set(id, (draft = ref(initial())));
+  return draft as Ref<T>;
+}
+
+/** Forgets a draft once it has been used or discarded. The next useDraft() starts again. */
+export function dropDraft(key: string) {
+  kept.delete(`${state.info?.root ?? ""}\n${key}`);
+}
 
 /** The project whose saved drafts are loaded; nothing is written before that. */
 let loaded: string | null = null;
@@ -47,7 +67,13 @@ export async function loadReviewDrafts() {
 }
 
 /** The open project was renamed: its drafts move with it. */
-export function moveReviewDrafts() {
+export function moveDrafts(from: string) {
+  const to = state.info?.root;
+  for (const [id, draft] of [...kept]) {
+    if (!to || !id.startsWith(from + "\n")) continue;
+    kept.delete(id);
+    kept.set(to + id.slice(from.length), draft);
+  }
   if (!loaded || !state.info) return;
   loaded = state.info.root;
   schedule();

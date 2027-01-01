@@ -1,6 +1,6 @@
 import { StateField, type EditorState, type Range } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
-import { imagePreview, imageUrl } from "./imagePreview";
+import { imageUrl, showFigure } from "./imagePreview";
 import { findNode, fileKind } from "./state";
 import katex from "katex";
 
@@ -23,14 +23,14 @@ class Figure extends WidgetType {
     image.tabIndex = 0;
     image.setAttribute("role", "button");
     const inspect = () => {
-      imagePreview.value = {
+      showFigure({
         path: this.path,
         edit: () => {
           if (!image.isConnected) return;
           view.dispatch({ selection: { anchor: view.posAtDOM(image) } });
           view.focus();
         },
-      };
+      });
     };
     image.addEventListener("click", inspect);
     image.addEventListener("keydown", event => {

@@ -1,14 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
 import type { FileNode } from "../lib/ipc";
-import { imagePreview } from "../lib/imagePreview";
+import { showFigure } from "../lib/imagePreview";
 import { fileKind, openFile, renamePath, state } from "../lib/store";
 import { dirname } from "../lib/latex";
 import { iconForFile } from "./fileIcons";
 import Icon from "./Icon.vue";
 
 defineOptions({ name: "FileTreeItem" });
-defineSlots<{ default(props: { node: FileNode }): unknown }>();
 
 const props = defineProps<{ node: FileNode; depth: number; renaming: string | null; compact?: boolean }>();
 const emit = defineEmits<{
@@ -28,7 +27,7 @@ const dragOver = ref(false);
 
 function onClick() {
   if (!props.node.isDir && fileKind(props.node.path) === "image") {
-    imagePreview.value = { path: props.node.path };
+    showFigure({ path: props.node.path });
     return;
   }
   state.selectedPath = props.node.path;
@@ -82,6 +81,7 @@ function onDrop(e: DragEvent) {
       class="group flex h-7 cursor-pointer items-center gap-1 pr-2 text-[13px]"
       :class="[
         selected ? 'bg-sidebar-selected text-sidebar-selected-fg' : 'hover:bg-sidebar-hover',
+        { 'rounded-[10px]': compact },
         dragOver ? 'outline-2 -outline-offset-2 outline-accent' : '',
       ]"
       :style="{ paddingLeft: `${8 + depth * 16}px` }"
@@ -108,7 +108,7 @@ function onDrop(e: DragEvent) {
         v-if="isRenaming"
         ref="renameInput"
         v-model="renameValue"
-        class="ml-1 min-w-0 flex-1 rounded border border-accent bg-surface px-1 text-[13px] text-surface-fg outline-none"
+        class="ml-1 h-6 min-w-0 flex-1 rounded-md border border-accent bg-surface px-1 text-[13px] text-surface-fg"
         @click.stop
         @keydown.enter.stop.prevent="commitRename"
         @keydown.esc.stop.prevent="emit('endRename')"
@@ -121,7 +121,6 @@ function onDrop(e: DragEvent) {
         <Icon name="more_horiz" :size="16" />
       </button>
     </div>
-    <slot :node="node" />
     <ul v-if="node.isDir && expanded">
       <FileTreeItem
         v-for="child in node.children"
@@ -134,9 +133,7 @@ function onDrop(e: DragEvent) {
         @start-rename="(p) => emit('startRename', p)"
         @end-rename="emit('endRename')"
         @drop="(f, t) => emit('drop', f, t)"
-      >
-        <template #default="item"><slot v-bind="item" /></template>
-      </FileTreeItem>
+      />
     </ul>
   </li>
 </template>

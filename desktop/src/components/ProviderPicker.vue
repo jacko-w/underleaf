@@ -34,7 +34,7 @@ onMounted(() => void loadProviders());
 </script>
 
 <template>
-  <Dropdown width="18rem">
+  <Dropdown label="AI provider" :width="260">
     <template #trigger="{ toggle }">
       <button type="button" class="picker" title="Provider, model and effort" :disabled="disabled" @click="toggle">
         <span class="truncate">{{ label }}</span>

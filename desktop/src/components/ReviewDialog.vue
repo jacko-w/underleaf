@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { draftKey } from "../lib/review";
 import { state } from "../lib/state";
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { overleaf, type OverleafError, type ReviewAction } from "../lib/overleaf";
 import Btn from "./Btn.vue";
-import Modal from "./Modal.vue";
+import Decision from "./Decision.vue";
 
 const props = defineProps<{ action: ReviewAction; quote: string; change?: "insert" | "delete"; projectId: string }>();
 const emit = defineEmits<{ close: []; submitted: [action: ReviewAction] }>();
@@ -35,7 +35,6 @@ function cancel() {
 }
 const sending = ref(false);
 const error = ref<OverleafError>();
-onMounted(() => input.value?.focus());
 
 async function submit() {
   if (paused.value || sending.value || (writing && !body.value.trim())) return;
@@ -60,9 +59,9 @@ async function submit() {
 </script>
 
 <template>
-  <Modal layer :title="paused ? 'Draft for later' : label + ' on Overleaf'" @close="!sending && emit('close')">
-    <div class="space-y-3 px-5 py-4 text-[14px]">
-      <blockquote class="max-h-36 overflow-auto border-l-2 border-accent pl-3 font-mono text-[13px] whitespace-pre-wrap [overflow-wrap:anywhere]">{{ quote }}</blockquote>
+  <Decision :title="paused ? 'Draft for later' : label + ' on Overleaf'" :width="460" @turn="input?.focus()" @close="!sending && emit('close')">
+    <div class="mt-3 space-y-3 text-[14px]">
+      <blockquote class="max-h-36 overflow-auto text-surface-muted whitespace-pre-wrap [overflow-wrap:anywhere]">{{ quote }}</blockquote>
       <textarea
         v-if="writing"
         ref="input"
@@ -71,7 +70,7 @@ async function submit() {
         rows="4"
         :aria-label="action.kind === 'add' ? 'Comment' : 'Reply'"
         :placeholder="action.kind === 'add' ? 'Write a comment…' : 'Write a reply…'"
-        class="w-full rounded-xl bg-sidebar-hover p-3 focus:outline-1 focus:outline-current"
+        class="w-full"
         @keydown.meta.enter.stop
         @keydown.ctrl.enter.stop
       />
@@ -88,12 +87,12 @@ async function submit() {
         <span v-else>Couldn’t confirm the update. Check Overleaf before trying again.</span>
       </div>
     </div>
-    <template #footer>
+    <template #actions>
       <Btn :disabled="sending" @click="cancel">{{ writing && body.trim() ? "Discard draft" : "Cancel" }}</Btn>
       <Btn v-if="paused && writing" variant="primary" :disabled="!body.trim()" @click="emit('close')">Keep draft</Btn>
       <Btn v-else-if="!paused" :variant="action.kind === 'reject' ? 'danger' : 'primary'" :disabled="sending || (writing && !body.trim())" @click="submit">
         {{ sending ? "Please wait…" : error?.kind === "signInRequired" ? "Sign in" : label }}
       </Btn>
     </template>
-  </Modal>
+  </Decision>
 </template>

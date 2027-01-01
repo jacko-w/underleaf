@@ -1,11 +1,5 @@
 import { readGroup, stripComment, type BibEntry } from "./latex";
 
-export const writingTools = {
-  symbols: "Symbols", equations: "Equations", citations: "Citations", figures: "Figures", references: "References",
-  tables: "Tables",
-} as const;
-export type WritingTool = keyof typeof writingTools;
-
 const groups = {
   Greek: "αalpha βbeta γgamma δdelta ϵepsilon εvarepsilon ζzeta ηeta θtheta ϑvartheta ιiota κkappa λlambda μmu νnu ξxi πpi ρrho σsigma τtau υupsilon ϕphi φvarphi χchi ψpsi ωomega ΓGamma ΔDelta ΘTheta ΛLambda ΞXi ΠPi ΣSigma ΥUpsilon ΦPhi ΨPsi ΩOmega",
   Operators: "±pm ∓mp ×times ÷div ⋅cdot ∗ast ∘circ ∑sum ∏prod ∫int ∮oint ∂partial ∇nabla ∞infty",

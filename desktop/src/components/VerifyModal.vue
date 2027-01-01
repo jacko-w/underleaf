@@ -2,6 +2,7 @@
 // Build/Verify paper: links to results, and a check of chosen sections against them.
 import { computed, onMounted, ref, watch } from "vue";
 import { research, type Attached, type Attachment, type Folder } from "../lib/chat";
+import { openSettings } from "../lib/desk";
 import { errorMessage } from "../lib/ipc";
 import { choiceProblem, PROVIDERS, providers, type Choice } from "../lib/providers";
 import { settings } from "../lib/settings";
@@ -11,7 +12,7 @@ import AttachmentPicker from "./AttachmentPicker.vue";
 import Btn from "./Btn.vue";
 import Icon from "./Icon.vue";
 import LinkedResults from "./LinkedResults.vue";
-import Modal from "./Modal.vue";
+import Panel from "./Panel.vue";
 import ProviderPicker from "./ProviderPicker.vue";
 import SectionPicker from "./SectionPicker.vue";
 import VerifyRun from "./VerifyRun.vue";
@@ -70,11 +71,6 @@ function anyway() {
   void request.value?.preview();
 }
 
-function openSettings() {
-  state.ui.settingsTab = "ai";
-  state.ui.settingsOpen = true;
-}
-
 onMounted(async () => {
   try {
     folders.value = await research.folders();
@@ -85,12 +81,12 @@ onMounted(async () => {
 </script>
 
 <template>
-  <Modal layer own-scroll title="Build/Verify paper" width="42rem" @close="state.ui.verifyOpen = false">
-    <div class="flex gap-1 px-5 pb-2 text-[13px]" role="tablist">
+  <Panel title="Verify paper" width="42rem">
+    <template #controls><div class="flex gap-1 text-[13px]" role="tablist">
       <button role="tab" class="tab" :aria-selected="tab === 'verify'" @click="tab = 'verify'">Verify</button>
       <button role="tab" class="tab" :aria-selected="tab === 'links'" @click="tab = 'links'">Linked results</button>
-    </div>
-    <div class="min-h-0 overflow-y-auto px-5 pb-5 text-[13px]">
+    </div></template>
+    <div class="text-[13px]">
       <LinkedResults v-if="tab === 'links'" />
       <!-- Kept while the other tab shows, so a request in progress is not stopped. -->
       <div v-show="tab === 'verify'" class="flex flex-col gap-3">
@@ -108,7 +104,7 @@ onMounted(async () => {
         </ul>
         <div v-if="problem" class="flex flex-col items-start gap-2">
           <p role="alert" class="text-danger">{{ problem }}</p>
-          <Btn @click="openSettings">Open Settings</Btn>
+          <Btn @click="openSettings('ai')">Open Settings</Btn>
         </div>
         <div class="flex flex-wrap items-center gap-2">
           <ProviderPicker :choice="choice" place="verify" :disabled="building || request?.running" @choose="choose" />
@@ -131,10 +127,10 @@ onMounted(async () => {
         <VerifyRun ref="request" place="paper" :sections="sections" :attachments="values" />
       </div>
     </div>
-  </Modal>
+  </Panel>
 </template>
 
 <style scoped>
-.tab { padding:4px 11px; border-radius:9px; }
+.tab { padding:4px 12px; border-radius:16px; }
 .tab[aria-selected=true] { background:var(--sidebar-hover); font-weight:600; }
 </style>

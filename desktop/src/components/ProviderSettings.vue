@@ -1,21 +1,23 @@
 <script setup lang="ts">
 // The author's own AI command-line tools: whether each can be used, and signing in and out.
 // Checking them sends no prompt.
-import { onMounted, ref } from "vue";
+import { onMounted } from "vue";
 import { newConversation } from "../lib/chat";
+import { decide } from "../lib/overlay";
 import {
   cancelSignIn, loadProviders, providerPage, PROVIDERS, providers, signIn, signOut, type ProviderId,
 } from "../lib/providers";
 import Btn from "./Btn.vue";
-import ConfirmModal from "./ConfirmModal.vue";
 import SettingRow from "./SettingRow.vue";
 
-const leaving = ref<ProviderId>();
-
-async function leave() {
-  const provider = leaving.value;
-  leaving.value = undefined;
-  if (!provider) return;
+async function leave(provider: ProviderId) {
+  const ok = await decide({
+    title: `Sign out of ${PROVIDERS[provider].tool}?`,
+    message: "This also signs you out in Terminal, and in T3 Code if it shares this sign-in.",
+    confirm: "Sign out",
+    danger: true,
+  });
+  if (!ok) return;
   // The conversation belongs to the account that is going.
   newConversation();
   await signOut(provider);
@@ -36,7 +38,7 @@ onMounted(() => void loadProviders());
     <p v-if="providers.signInError" role="alert" class="py-2 text-[13px] text-danger">{{ providers.signInError }}</p>
 
     <section v-for="info in providers.list" :key="info.provider" :aria-label="PROVIDERS[info.provider].tool"
-      class="border-b border-surface-border py-2">
+      class="py-2">
       <h3 class="text-[14px] font-semibold">{{ PROVIDERS[info.provider].tool }}</h3>
       <div v-if="!info.installed" class="row">
         <span>Not installed</span>
@@ -50,7 +52,7 @@ onMounted(() => void loadProviders());
           <span>Signed in</span>
           <span class="flex items-center gap-2 text-[13px]">
             {{ info.signedIn ? "Yes" : "No" }}
-            <Btn v-if="info.signedIn" :disabled="!!providers.signingIn" @click="leaving = info.provider">Sign out</Btn>
+            <Btn v-if="info.signedIn" :disabled="!!providers.signingIn" @click="leave(info.provider)">Sign out</Btn>
             <Btn v-else-if="providers.signingIn !== info.provider" variant="primary"
               :disabled="!!providers.signingIn" @click="enter(info.provider)">Sign in</Btn>
           </span>
@@ -74,9 +76,6 @@ onMounted(() => void loadProviders());
     <p class="py-3 text-[12px] text-surface-muted">
       Text is sent only when you click Send, to the provider you chose. It uses your own plan.
     </p>
-    <ConfirmModal v-if="leaving" :title="`Sign out of ${PROVIDERS[leaving].tool}?`" confirm-label="Sign out" danger
-      message="This also signs you out in Terminal, and in T3 Code if it shares this sign-in."
-      @close="leaving = undefined" @confirm="leave" />
   </div>
 </template>
 

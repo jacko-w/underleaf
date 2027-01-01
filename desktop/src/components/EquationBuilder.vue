@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import { computed, nextTick, onActivated, ref } from "vue";
 import katex from "katex";
+import { useDraft } from "../lib/drafts";
 import type { MathStyle } from "../lib/writing";
 import Btn from "./Btn.vue";
 
 const props = defineProps<{ initial: string; inside: boolean }>();
 const emit = defineEmits<{ insert: [tex: string, style: MathStyle] }>();
 const field = ref<HTMLTextAreaElement>();
-const formula = ref(props.initial);
-const style = ref<MathStyle>(props.inside ? "bare" : "display");
+const formula = useDraft("equation", () => props.initial);
+if (!formula.value.trim()) formula.value = props.initial;
+const style = useDraft<MathStyle>("equation style", () => "display");
 const templates = {
   Fraction: "\\frac{#a}{b}",
   Root: "\\sqrt{#x}",
@@ -46,7 +48,8 @@ const preview = computed(() => {
 });
 
 function submit() {
-  if (formula.value.trim()) emit("insert", formula.value.trim(), style.value);
+  if (!formula.value.trim()) return;
+  emit("insert", formula.value.trim(), style.value);
 }
 onActivated(() => field.value?.focus());
 </script>

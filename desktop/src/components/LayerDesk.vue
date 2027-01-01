@@ -1,159 +1,112 @@
 <script setup lang="ts">
+// The tools around the page: two rails of shortcuts, a panel on each side, the theme switch and
+// Clear desk. What is open is in lib/desk.ts and where it goes in lib/layers.ts.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { defaults, loadShortcuts, moveTool, needsOverleaf, panelPosition, pitch, sides, toolIds, tools, workspace, type Side, type Tool } from "../lib/layers";
-import { readStored, writeStored } from "../lib/storage";
-import { editorBridge, state } from "../lib/store";
-import { writingTools, type WritingTool } from "../lib/writing";
+import {
+  available, clearDesk, closeTool, desk, frame, isOpen, resetPrefs, resizeDesk, savePrefs, setBadge, setPlace, showSource, toggleTool,
+} from "../lib/desk";
+import {
+  defaults, moveTool, panelBox, pitch, rail, sides, toolIds, tools, type Side, type Tool,
+} from "../lib/layers";
+import { useMotion } from "../lib/motion";
 import { mountGlass } from "../lib/nativeGlass";
+import { onEscape, popover } from "../lib/overlay";
 import { isDarkUi, settings } from "../lib/settings";
-import { imagePreview } from "../lib/imagePreview";
-import LayerShell from "./LayerShell.vue";
-import Icon from "./Icon.vue";
+import { state } from "../lib/store";
+import { windowControls } from "../lib/windowControls";
 import Dropdown from "./Dropdown.vue";
+import Icon from "./Icon.vue";
+import LayerShell from "./LayerShell.vue";
 import MenuItem from "./MenuItem.vue";
-import WordCount from "./WordCount.vue";
-import PdfPane from "./PdfPane.vue";
-import ResearchPanel from "./ResearchPanel.vue";
-import ReviewPanel from "./ReviewPanel.vue";
-import Sidebar from "./Sidebar.vue";
+import ToolHost from "./ToolHost.vue";
 
-const emit = defineEmits<{ position: [left: number, width: number] }>();
+useMotion();
+function resize() {
+  resizeDesk(window.innerWidth, window.innerHeight);
+}
+resize();
+
+const nextTheme = computed(() => isDarkUi() ? "light" : "dark");
+const themeLabel = computed(() => `Switch to ${nextTheme.value} mode`);
+
 const transparency = matchMedia("(prefers-reduced-transparency: reduce)");
 const opaque = ref(transparency.matches);
 function updateTransparency() {
   opaque.value = transparency.matches;
 }
-const nextTheme = computed(() => isDarkUi() ? "light" : "dark");
-const themeLabel = computed(() => `Switch to ${nextTheme.value} mode`);
-const deskElement = ref<HTMLElement>();
-const glass = computed(() => settings.liquidGlass && !opaque.value);
-watch([deskElement, glass], ([element, enabled], _, cleanup) => {
-  if (element && enabled) cleanup(mountGlass(element));
+const element = ref<HTMLElement>();
+watch([element, () => !!state.info && settings.liquidGlass && !opaque.value], ([el, glass], _, cleanup) => {
+  if (el && glass) cleanup(mountGlass(el, el.parentElement!));
 }, { flush: "post" });
 
-const prefs = ref(loadShortcuts(readStored("layers")));
+// ---------------------------------------------------------------------------
+// Rails
+// ---------------------------------------------------------------------------
+
+const columns = computed(() => sides.map(side => {
+  const ids = state.info ? desk.prefs[side].filter(available) : [];
+  // A tool opened without a shortcut has a circle for as long as it is open.
+  const shown = frame.value[side]?.tool;
+  if (shown && !ids.includes(shown) && drag.value?.tool !== shown) ids.push(shown);
+  return { side, ids, ...rail(side, ids.length, frame.value, desk.height, desk.prefs.heights[side]) };
+}));
+const column = (side: Side) => columns.value.find(c => c.side === side)!;
+
+const addable = computed(() => toolIds.filter(id =>
+  !tools[id].fixed && available(id) && !desk.prefs.left.includes(id) && !desk.prefs.right.includes(id)));
+const changed = computed(() => JSON.stringify(desk.prefs) !== JSON.stringify(defaults()));
+const unusable = (id: Tool) => !!tools[id].view && state.openKind !== "text";
+
+function pin(id: Tool) {
+  savePrefs(moveTool(desk.prefs, id, tools[id].side));
+}
+function unpin(id: Tool) {
+  closeTool(id);
+  savePrefs(moveTool(desk.prefs, id, "hidden"));
+}
+
+// An unread count comes from the last review seen, online or not.
+watch(() => state.reviewMarks.filter(item => "messages" in item).length, count =>
+  setBadge("review", count, count === 1 ? "1 open comment" : `${count} open comments`), { immediate: true });
+function circleLabel(id: Tool) {
+  const badge = desk.badges[id];
+  return badge ? `${tools[id].label}, ${badge.label}` : tools[id].label;
+}
+
+// ---------------------------------------------------------------------------
+// Dragging
+// ---------------------------------------------------------------------------
+
 const bin = ref<HTMLElement>();
 let hold: number | undefined;
-const size = ref({ width: window.innerWidth, height: window.innerHeight });
-const linked = computed(() => !!state.info?.overleafName);
-const ui = state.ui;
-const order = ref<Tool[]>([]);
-const previewLoaded = ref(false);
-const present = ref(new Set<Tool>());
-const history = ref<{ id: Tool; before: Tool[] }[]>([]);
-const priority = computed(() => history.value.at(-1)?.id);
-const desk = computed(() => workspace(size.value.width, size.value.height, prefs.value, order.value, linked.value, priority.value));
-watch(desk, ({ left, page }) => emit("position", left, page), { immediate: true });
-
-function setOpen(id: Tool, open: boolean) {
-  if (id === "words") ui.wordCountOpen = open;
-  if (id === "files") ui.sidebarCollapsed = !open;
-  if (id === "review") ui.showReview = open;
-  if (id === "research") ui.researchOpen = open;
-  if (id === "pdf") {
-    ui.layout = open ? "split" : "editor";
-    if (!open) ui.showLogs = false;
-  }
-}
-
-function restore() {
-  const last = history.value.pop();
-  for (const id of last?.before ?? []) setOpen(id, true);
-}
-
-function close(id: Tool) {
-  if (priority.value === id) restore();
-  history.value = history.value.filter(step => step.id !== id);
-  for (const step of history.value) step.before = step.before.filter(t => t !== id);
-  setOpen(id, false);
-}
-
-function toggle(id: Tool) {
-  if (id in writingTools) ui.writingTool = id as WritingTool;
-  else if (id === "table") ui.writingTool = "tables";
-  else if (id === "grammar") ui.grammarOpen = true;
-  else if (id === "incognito") ui.incognitoOpen = true;
-  else if (order.value.includes(id)) close(id);
-  else setOpen(id, true);
-}
-
-// The native View menu and existing panels also drive these flags.
-watch(() => [!ui.sidebarCollapsed, ui.showReview && linked.value, ui.layout !== "editor", ui.wordCountOpen, ui.researchOpen], flags => {
-  const active = (["files", "review", "pdf", "words", "research"] as Tool[]).filter((_, i) => flags[i]);
-  for (const id of active) present.value.add(id);
-  if (active.includes("pdf")) previewLoaded.value = true;
-  const previous = order.value;
-  order.value = [...previous.filter(id => active.includes(id)), ...active.filter(id => !previous.includes(id))];
-  if (priority.value && !active.includes(priority.value)) restore();
-}, { immediate: true });
-watch(() => ui.showLogs, show => { if (show) setOpen("pdf", true); });
-watch(() => state.highlightVersion, () => setOpen("pdf", true));
-
-function arrange(id: Tool) {
-  if (priority.value === id) return restore();
-  const before: Tool[] = [];
-  history.value.push({ id, before });
-  const col = desk.value.columns.find(c => c.ids.includes(id))!;
-  for (const other of order.value) {
-    if (other === id) continue;
-    const panel = desk.value.columns.find(c => c.ids.includes(other))!;
-    if (col === panel || panel.outside !== other) {
-      before.push(other);
-      setOpen(other, false);
-    }
-  }
-}
-
-function clear() {
-  window.dispatchEvent(new Event("clear-layers"));
-  history.value = [];
-  for (const id of order.value) setOpen(id, false);
-  editorBridge.focus?.();
-}
-
-function save() {
-  writeStored("layers", JSON.stringify(prefs.value));
-}
-
-function pinned(id: Tool) {
-  return sides.some(side => prefs.value[side].includes(id));
-}
-
-function choose(id: Tool, value: Side | "hidden") {
-  if (value === "hidden") {
-    close(id);
-    present.value.delete(id);
-  }
-  prefs.value = moveTool(prefs.value, id, value);
-  save();
-}
-
+let offEscape = () => {};
 const drag = ref<{
   tool?: Tool; side: Side; startX: number; startY: number; x: number; y: number;
-  both: boolean; moving: boolean; held: boolean; removing: boolean; initial: typeof prefs.value;
+  both: boolean; moving: boolean; held: boolean; removing: boolean; initial: typeof desk.prefs;
 }>();
+
 function start(e: PointerEvent, side: Side, tool?: Tool) {
-  if (e.button !== 0 || drag.value || !e.isPrimary) return;
+  if (e.button !== 0 || drag.value || !e.isPrimary || (tool && !desk.prefs[side].includes(tool))) return;
   (e.currentTarget as HTMLElement).parentElement!.setPointerCapture(e.pointerId);
   drag.value = { tool, side, startX: e.clientX, startY: e.clientY, x: e.clientX, y: e.clientY,
-    both: e.shiftKey, moving: false, held: false, removing: false, initial: prefs.value };
+    both: e.shiftKey, moving: false, held: false, removing: false, initial: desk.prefs };
+  offEscape = onEscape(() => finish(true));
   if (tool) hold = window.setTimeout(() => {
     if (drag.value) drag.value.held = true;
   }, 250);
 }
 
-function slide(side: Side, dy: number, both: boolean, initial = prefs.value) {
-  const { width, height } = size.value;
-  const { columns } = workspace(width, height, initial, order.value, linked.value, priority.value);
-  const group = columns.filter(c => both || c.side === side);
-  const other = columns.find(c => c.side !== side)!;
+function slide(side: Side, dy: number, both: boolean, initial = desk.prefs) {
+  const at = (s: Side) => rail(s, column(s).ids.length, frame.value, desk.height, initial.heights[s]);
+  const group = sides.filter(s => both || s === side);
+  const far = side === "left" ? "right" : "left";
   const heights = { ...initial.heights };
-  const delta = Math.max(...group.map(c => 58 - c.y), Math.min(dy, ...group.map(c => c.end - c.y)));
-  for (const c of group) {
-    const y = c.y + delta;
-    heights[c.side] = (!both && other.ids.length && Math.abs(y - other.y) < 8 ? other.y : y) / height;
+  const delta = Math.max(...group.map(s => 74 - at(s).y), Math.min(dy, ...group.map(s => at(s).end - at(s).y)));
+  for (const s of group) {
+    const y = at(s).y + delta;
+    heights[s] = (!both && column(far).ids.length && Math.abs(y - at(far).y) < 8 ? at(far).y : y) / desk.height;
   }
-  prefs.value = { ...initial, heights };
+  desk.prefs = { ...initial, heights };
 }
 
 function move(e: PointerEvent) {
@@ -168,211 +121,203 @@ function move(e: PointerEvent) {
   const rect = bin.value?.getBoundingClientRect();
   d.removing = !!rect && d.x >= rect.left && d.x <= rect.right && d.y >= rect.top && d.y <= rect.bottom;
   if (d.removing) {
-    prefs.value = d.initial;
+    desk.prefs = d.initial;
     return;
   }
-  const { left, page, columns } = desk.value;
-  const col = columns[e.clientX < left + page / 2 ? 0 : 1];
+  const col = column(e.clientX < frame.value.start + frame.value.span / 2 ? "left" : "right");
   const row = Math.max(0, Math.round((e.clientY - col.y) / pitch));
   const visible = col.ids.filter(id => id !== d.tool);
   const index = d.initial[col.side].filter(id => id !== d.tool).indexOf(visible[row]);
-  prefs.value = moveTool(d.initial, d.tool, col.side, index < 0 ? undefined : index);
+  desk.prefs = moveTool(d.initial, d.tool, col.side, index < 0 ? undefined : index);
 }
 
 function finish(cancel = false) {
   const d = drag.value;
   clearTimeout(hold);
+  offEscape();
   drag.value = undefined;
   if (!d) return;
-  if (cancel) prefs.value = d.initial;
-  else if (d.tool && d.removing) choose(d.tool, "hidden");
-  else if (d.moving) save();
-  else if (d.tool && !d.held) toggle(d.tool);
+  if (cancel) desk.prefs = d.initial;
+  else if (d.tool && d.removing) unpin(d.tool);
+  else if (d.moving) savePrefs();
+  else if (d.tool && !d.held) toggleTool(d.tool);
+}
+const showBin = computed(() => drag.value?.tool && (drag.value.held || drag.value.moving));
+
+// A click that did not come through the drag: from the keyboard, or on a circle that can't move.
+function click(e: MouseEvent, id: Tool, side: Side) {
+  if (!e.detail || !desk.prefs[side].includes(id)) toggleTool(id);
 }
 
-function key(e: KeyboardEvent) {
-  if (e.key !== "Escape" || e.defaultPrevented || document.querySelector('[aria-modal=true], [role="menu"]')) return;
-  if (drag.value) return finish(true);
-  if (e.shiftKey) return clear();
-  if (document.querySelector('[role="dialog"]')) return;
-  const top = order.value.at(-1);
-  if (top && !document.querySelector(".cm-tooltip-autocomplete, .cm-search")) close(top);
-}
-function resize() {
-  size.value = { width: window.innerWidth, height: window.innerHeight };
-}
+// ---------------------------------------------------------------------------
+// Panels
+// ---------------------------------------------------------------------------
+
+/** The PDF stays mounted once it has been seen, and so keeps its page. */
+const proof = ref<{ root: string; side: Side; width: number }>();
+watch(frame, ({ left, right, lw, rw }) => {
+  const side = left?.tool === "pdf" ? "left" : right?.tool === "pdf" ? "right" : undefined;
+  if (side && state.info) proof.value = { root: state.info.root, side, width: side === "left" ? lw : rw };
+}, { immediate: true });
+
+const circles: Partial<Record<Tool, number>> = {};
+const panels = computed(() => {
+  const open = sides.flatMap(side => {
+    const drawn = frame.value[side];
+    if (!drawn) return [];
+    const { tool, grown, leaving, covering } = drawn;
+    const { ids, y } = column(side);
+    const row = ids.indexOf(tool);
+    // While its circle is being dragged the panel stays where it was.
+    if (row >= 0) circles[tool] = y + row * pitch;
+    return [{
+      tool, side, grown, leaving, hidden: false, ...panelBox(frame.value, side),
+      circle: circles[tool] ?? y, mirrored: (side === "left") !== covering,
+    }];
+  });
+  const kept = proof.value;
+  if (kept && kept.root === state.info?.root && !open.some(p => p.tool === "pdf")) {
+    open.push({
+      tool: "pdf", side: kept.side, grown: 1, leaving: false, hidden: true, x: 0, width: kept.width,
+      circle: 200, mirrored: false,
+    });
+  }
+  return open;
+});
+// Tabs of one view stay mounted, and nothing outlives its project.
+const panelKey = (id: Tool, side: Side) => `${state.info?.root ?? ""}:${tools[id].view ? tools[id].view + side : id}`;
+
 onMounted(() => {
   transparency.addEventListener("change", updateTransparency);
   window.addEventListener("resize", resize);
-  window.addEventListener("keydown", key);
 });
 onBeforeUnmount(() => {
   clearTimeout(hold);
+  offEscape();
   transparency.removeEventListener("change", updateTransparency);
   window.removeEventListener("resize", resize);
-  window.removeEventListener("keydown", key);
 });
-
-// Keep a dismissed PDF mounted so returning to it preserves the reading position.
-const panels = computed(() => desk.value.columns.flatMap(col => col.ids
-  .filter(id => present.value.has(id) || (id === "pdf" && previewLoaded.value))
-  .map(id => ({ id, ...panelPosition(col, id, size.value.height, id === priority.value) })),
-));
-const addPoint = computed(() => {
-  const col = desk.value.columns[0];
-  return { x: col.x, y: col.y + col.ids.length * pitch };
-});
-const showBin = computed(() => drag.value?.tool && (drag.value.held || drag.value.moving));
 </script>
 
 <template>
-  <div ref="deskElement" class="desk" :class="{ moving: drag?.moving, glass }"
+  <div ref="element" class="desk" :class="{ moving: drag?.moving }"
     @pointermove="move" @pointerup="$event.isPrimary && finish()" @pointercancel="finish(true)" @lostpointercapture="finish(true)">
-    <template v-for="col in desk.columns" :key="col.side">
-      <button v-if="col.ids.length" class="grip" :style="{ left: col.x+'px', top: col.y-36+'px' }"
-        :title="'Move '+col.side+' shortcuts · Shift moves both'"
+    <LayerShell v-for="p in panels" :key="panelKey(p.tool, p.side)" v-bind="p" :height="desk.height">
+      <ToolHost :id="p.tool" kind="panel" :side="p.side" />
+    </LayerShell>
+
+    <template v-for="col in columns" :key="col.side">
+      <button v-if="col.ids.length && state.info" class="grip" :style="{ left: col.x+'px', top: col.y-36+'px' }"
+        :title="'Move '+col.side+' shortcuts · Shift moves both'" :aria-label="'Move '+col.side+' shortcuts'"
         @pointerdown="start($event, col.side)"
-        @keydown.up.prevent="slide(col.side, -16, $event.shiftKey); save()"
-        @keydown.down.prevent="slide(col.side, 16, $event.shiftKey); save()" />
-      <button v-for="(id, i) in col.ids" :key="id" class="point"
-        :class="{ target: drag?.moving && drag.tool === id, joined: present.has(id) }"
+        @keydown.up.prevent="slide(col.side, -16, $event.shiftKey); savePrefs()"
+        @keydown.down.prevent="slide(col.side, 16, $event.shiftKey); savePrefs()" />
+      <button v-for="(id, i) in col.ids" :key="id" :ref="setPlace(`circle:${id}`)" class="point"
+        :class="{ target: drag?.moving && drag.tool === id, joined: frame[col.side]?.tool === id,
+          on: popover?.base.tool === id || (id === 'incognito' && state.incognito) }"
+        :data-glass="frame[col.side]?.tool === id ? undefined : ''"
         :style="{ left: col.x+'px', top: col.y+i*pitch+'px' }"
-        :title="tools[id].label" :aria-label="tools[id].label" :aria-expanded="order.includes(id)"
-        :disabled="(id === 'table' || id in writingTools) && state.openKind !== 'text'"
-        @pointerdown="start($event, col.side, id)" @click="!$event.detail && toggle(id)">
-        <Icon :name="tools[id].icon" :fill="order.includes(id)" />
+        :title="(isOpen(id) ? 'Close ' : '')+tools[id].label" :aria-label="circleLabel(id)" :aria-expanded="isOpen(id)"
+        :disabled="unusable(id) && !isOpen(id)"
+        @pointerdown="start($event, col.side, id)" @click="click($event, id, col.side)"
+        @keydown.delete.prevent="unpin(id)">
+        <Icon :name="tools[id].icon" :fill="isOpen(id)" :size="21" />
+        <span v-if="desk.badges[id]" class="badge" aria-hidden="true">{{ desk.badges[id]!.count > 99 ? "99+" : desk.badges[id]!.count }}</span>
       </button>
     </template>
     <div v-if="drag?.moving && drag.tool" class="point ghost" :style="{ left: drag.x+'px', top: drag.y+'px' }">
-      <Icon :name="tools[drag.tool].icon" />
+      <Icon :name="tools[drag.tool].icon" :size="21" />
     </div>
 
-    <LayerShell v-for="p in panels" :key="p.id" :panel="p" :height="size.height"
-      :open="order.includes(p.id)" :data-layer="p.id"
-      :style="{ zIndex: 10 + order.indexOf(p.id), visibility: present.has(p.id) ? 'visible' : 'hidden' }"
-      @folded="present.delete(p.id)">
-      <div v-if="p.id === 'words'" class="counts">
-        <header class="flex items-center justify-between px-5 pt-3 font-semibold">
-          Word count
-          <button title="Close word count" @click="close('words')"><Icon name="close" :size="16" /></button>
-        </header>
-        <WordCount />
-      </div>
-      <component v-else :is="p.id === 'files' ? Sidebar : p.id === 'review' ? ReviewPanel : p.id === 'research' ? ResearchPanel : PdfPane"
-        compact :class="p.id === 'files' ? 'tree' : p.id === 'review' || p.id === 'research' ? 'review' : 'preview'" @close="close(p.id)">
-        <button class="priority" :title="priority === p.id ? 'Restore arrangement' : 'Make room for '+tools[p.id].label"
-          :aria-pressed="priority === p.id" @click="arrange(p.id)">
-          <Icon :name="priority === p.id ? 'close_fullscreen' : 'open_in_full'" :size="16" />
-        </button>
-      </component>
-    </LayerShell>
-    <Dropdown class="add-point"
-      :style="{ left: addPoint.x+'px', top: addPoint.y+'px' }" width="13rem">
-      <template #trigger="{ toggle: show, open }">
-        <button class="point" title="Add shortcut" aria-label="Add shortcut" :aria-expanded="open" @click="show">
-          <Icon name="add" />
+    <Dropdown v-if="state.info" class="add" label="Add to desk" :width="228"
+      :style="{ left: columns[0].x+'px', top: columns[0].y+columns[0].ids.length*pitch+'px' }">
+      <template #trigger="{ toggle, open }">
+        <button class="point" :class="{ on: open }" data-glass title="Add to desk" aria-label="Add to desk" aria-haspopup="menu"
+          :aria-expanded="open" @click="showSource(); toggle()">
+          <Icon name="add" :size="21" />
         </button>
       </template>
-      <MenuItem v-for="id in toolIds.filter(t => linked || !needsOverleaf(t))" :key="id"
-        :icon="tools[id].icon" :checked="pinned(id)"
-        @select="choose(id, pinned(id) ? 'hidden' : 'left')">
-        {{ tools[id].label }}
-      </MenuItem>
-      <div class="my-1 border-t border-surface-border" />
-      <MenuItem icon="restart_alt" @select="prefs = defaults(); save()">Reset points</MenuItem>
+      <p class="menu-note">Add to desk</p>
+      <MenuItem v-for="id in addable" :key="id" :icon="tools[id].icon" @select="pin(id)">{{ tools[id].label }}</MenuItem>
+      <template v-if="changed">
+        <div class="menu-gap" />
+        <MenuItem icon="restart_alt" @select="resetPrefs">Reset shortcuts</MenuItem>
+      </template>
     </Dropdown>
-    <button class="point theme-switch" :title="themeLabel" :aria-label="themeLabel"
-      @click="settings.overallTheme = nextTheme">
-      <Icon :name="nextTheme === 'light' ? 'light_mode' : 'dark_mode'" :size="19" />
+
+    <button class="float theme-switch" :title="themeLabel" :aria-label="themeLabel" @click="settings.overallTheme = nextTheme">
+      <Icon :name="nextTheme === 'light' ? 'light_mode' : 'dark_mode'" :size="20" />
     </button>
     <div class="corner">
       <div v-if="drag?.tool" ref="bin" class="bin" :style="{ visibility: showBin ? 'visible' : 'hidden' }" :class="{ removing: drag?.removing }" title="Remove shortcut">
         <Icon name="delete" />
       </div>
-      <button v-if="!imagePreview && !showBin && order.length" title="Clear desk (⇧Esc)" @click="clear">Clear desk</button>
+      <button v-if="!showBin && (desk.left || desk.right || popover)" class="float clear" data-glass-front title="Clear desk (⇧Esc)" @click="clearDesk">Clear desk</button>
     </div>
+    <!-- The title is out of sight under a covering panel, and this must not be. -->
+    <span v-if="state.incognito && !frame.paper" class="local-only" :class="{ beside: windowControls }">Local only</span>
   </div>
 </template>
 
-
 <style scoped>
-.desk { position:absolute; inset:0; pointer-events:none; color:var(--toolbar-fg); }
+.desk { position:absolute; inset:0; z-index:5; pointer-events:none; color:var(--ink); }
 .desk button { pointer-events:auto; }
 .point, .grip {
-  position:absolute; z-index:30; translate:-50% -50%;
-  width:42px; display:grid; place-items:center; touch-action:none;
-  transition:left .28s ease, top .34s cubic-bezier(.2,1.55,.38,1), scale .26s cubic-bezier(.18,1.6,.34,1);
+  position:absolute; z-index:20; translate:-50% -50%; width:42px; display:grid; place-items:center; touch-action:none;
+  color:var(--muted-ink);
 }
-.point { height:42px; background:var(--toolbar); border-radius:50%; cursor:grab; }
-.point:not(.joined):hover { scale:1.07; }
-.point:not(.joined):active { scale:.88; }
-.point.joined { background:transparent; }
-@media (prefers-reduced-motion: no-preference) {
-  .point[aria-expanded=true] :deep(span) { animation:pop .44s ease-out; }
-  .point.joined[aria-expanded=false] :deep(span) { animation:returning .215s ease-in-out; }
+.point {
+  height:42px; border-radius:50%; cursor:grab; color:var(--ink);
+  background:color-mix(in srgb, var(--panel) 92%, transparent);
+  border:1px solid color-mix(in srgb, var(--panel-edge) 78%, var(--panel));
+  box-shadow:inset 0 1px 1px var(--glint), 0 2px 5px #112d2417;
+  -webkit-backdrop-filter:blur(14px); backdrop-filter:blur(14px);
+  transition:scale .2s ease;
 }
-@keyframes returning {
-  0%, 100% { scale:1; }
-  40% { scale:.88; }
-  78% { scale:1.12; }
+.desk.moving .point:not(.ghost) { transition:top .2s ease; }
+.point:not(.joined, .ghost):hover { color:var(--action-ink); border-color:var(--action-ink); }
+.point:not(.joined):active { scale:.94; }
+.point.on { background:var(--selected); color:var(--focus); border-color:var(--focus); }
+.point.joined { background:none; border-color:transparent; box-shadow:none; -webkit-backdrop-filter:none; backdrop-filter:none; color:var(--action-ink); }
+.point:disabled { cursor:default; }
+.point:disabled > :deep(.material-symbols-outlined) { opacity:.45; }
+.badge {
+  position:absolute; top:-5px; right:-4px; min-width:18px; padding:0 4px; border-radius:20px;
+  background:#138654; color:white; box-shadow:0 0 0 2px var(--app-bg);
+  font:650 11px/18px -apple-system, system-ui, sans-serif; text-align:center; font-variant-numeric:tabular-nums;
 }
-@keyframes pop {
-  0% { scale:1; }
-  22% { scale:.82; }
-  56% { scale:1.13; }
-  100% { scale:1; }
-}
-.point:hover { color:var(--action-ink); }
-.point[aria-expanded=true] { color:var(--action-ink); }
 .grip { height:22px; cursor:ns-resize; }
-.grip:before { content:""; width:18px; height:4px; background:currentColor; opacity:.75; border-radius:9px; }
-.grip:hover:before { opacity:1; }
+.grip:before { content:""; width:18px; height:4px; background:currentColor; border-radius:3px; }
+.grip:hover { color:var(--action-ink); }
 .target { outline:1px dashed currentColor; opacity:.45; }
-.ghost { z-index:50; transition:none; background:var(--surface); color:var(--action-ink); box-shadow:var(--glass-rim); }
-.desk.moving * { transition:none; }
-/* Opaque neutral controls remain available if the native material is unavailable. */
-.point:not(.joined, .ghost), .corner button {
-  background:var(--toolbar);
-  box-shadow:inset 0 0 0 1px #81868d;
+.ghost { z-index:50; transition:none; background:var(--popover); color:var(--action-ink); }
+.add { position:absolute; z-index:20; }
+.add .point { cursor:pointer; }
+
+.float {
+  height:40px; border-radius:20px; font-size:13px; color:var(--ink); background:var(--float);
+  box-shadow:inset 0 0 0 1px var(--float-edge), var(--float-shadow);
+  -webkit-backdrop-filter:blur(13px) saturate(130%); backdrop-filter:blur(13px) saturate(130%);
 }
-.native-glass .desk .point:not(.ghost) {
-  background:transparent;
-  box-shadow:var(--glass-rim);
-}
-.native-glass .desk .corner button { background:transparent; color:transparent; box-shadow:var(--glass-rim); }
-.native-glass .layer .tree, .native-glass .layer .review, .native-glass .layer .preview { background:transparent; }
-.tree :deep(.material-symbols-outlined) { color:inherit !important; }
-.priority { display:grid; place-items:center; width:28px; height:28px; border-radius:50%; }
-.priority:hover { background:var(--sidebar-hover); }
-.priority[aria-pressed=true] { background:var(--sidebar-hover); }
-.layer .tree, .layer .review, .layer .preview { width:100%; height:auto; min-height:0; border:none; border-radius:15px; }
-.layer .tree, .layer .review { flex:1 1 auto; }
-.tree :deep(ul), .tree :deep(section), .tree :deep(.flex-1), .review :deep(.overflow-auto) { flex-basis:auto; }
-.tree :deep(section) { height:auto; border:none; }
-.tree :deep(.group) { height:35px; border-radius:10px; }
-.tree :deep(.group[aria-current]) { font-weight:600; }
-.layer .preview { height:100vh; }
-.point.theme-switch {
-  left:32px; bottom:34px; translate:none; width:40px; height:40px; cursor:pointer; z-index:31;
-}
-/* A left-hand PDF can put white paper directly behind the switch. */
-.native-glass .desk .point.theme-switch {
-  background:color-mix(in srgb, var(--surface) 70%, transparent);
-  backdrop-filter:blur(5px);
-}
-.corner { position:absolute; bottom:34px; right:32px; display:flex; gap:7px; z-index:31; }
-.corner button { padding:0 12px; height:40px; color:var(--toolbar-fg); border-radius:24px; font-size:13px;
-  box-shadow:0 2px 10px #10162226, 0 0 0 1px #10162218; }
-.add-point { position:absolute; z-index:40; }
-.add-point .point { cursor:pointer; }
-.counts { overflow:auto; }
+.float:hover { color:var(--action-ink); background:var(--popover); }
+.theme-switch { position:absolute; left:32px; bottom:34px; z-index:31; width:40px; display:grid; place-items:center; }
+.corner { position:absolute; right:32px; bottom:34px; z-index:31; }
+.clear { padding:0 14px; }
 .bin {
   position:absolute; right:0; bottom:0; display:grid; place-items:center; width:56px; height:56px; border-radius:50%;
-  color:#923b35; background:#fff4f1; box-shadow:0 2px 14px #10162222;
+  color:var(--bad); background:var(--popover); border:1px solid var(--popover-edge); box-shadow:var(--popover-shadow);
 }
-.bin.removing { color:white; background:#a43e35; }
-.corner button:hover { background:var(--header-hover); }
+.bin.removing { color:white; background:#af332a; }
+.local-only { position:absolute; z-index:31; left:28px; top:12px; font-size:12px; font-weight:550; color:var(--action-ink); }
+.local-only.beside { top:50px; }
+
+/* AppKit draws the loose circles and Clear desk, so WebKit only keeps their edge and label. */
+.native-glass .point[data-glass]:not(.on) { background:transparent; -webkit-backdrop-filter:none; backdrop-filter:none; }
+.native-front .clear { background:transparent; color:transparent; -webkit-backdrop-filter:none; backdrop-filter:none; }
+@media (prefers-reduced-transparency: reduce) {
+  .point:not(.joined, .on), .float { background:var(--popover); -webkit-backdrop-filter:none; backdrop-filter:none; }
+}
 @media (prefers-reduced-motion: reduce) {
-  .desk .layer, .desk .point, .desk .grip { transition:none; }
+  .desk .point { transition:none; }
 }
 </style>

@@ -454,18 +454,51 @@ await page.keyboard.type("% Sample");
 await page.keyboard.press("Enter");
 await page.getByTitle("Layers", { exact: true }).click();
 if (await page.getByRole("dialog").count()) throw new Error("opening Layers interrupted writing");
-const tool = name => page.locator(".point[title='" + name + "']");
+
+const circle = name => page.locator(`.point[aria-label="${name}"], .point[aria-label^="${name}, "]`);
+const layer = id => page.locator(`[data-layer=${id}]`);
+const popover = page.locator(".popover");
+const decision = page.locator("dialog.decision[open]");
+const clear = page.getByRole("button", { name: "Clear desk" });
+const box = locator => locator.evaluate(el => {
+  const { left, top, right, bottom, width, height } = el.getBoundingClientRect();
+  return { left, top, right, bottom, width, height };
+});
+const near = (a, b, by = 1) => Math.abs(a - b) <= by;
+const ensure = (ok, message) => { if (!ok) throw new Error(message); };
+/** Waits until the desk has stopped moving. */
+async function settled() {
+  await page.evaluate(() => { window.__deskWas = ""; window.__deskSame = 0; });
+  await page.waitForFunction(() => {
+    const now = [...document.querySelectorAll(".manuscript, .layer")].map(el => {
+      const { left, width } = el.getBoundingClientRect();
+      return `${el.dataset.layer}:${left}:${width}:${el.querySelector(".inside")?.style.transform}`;
+    }).join();
+    window.__deskSame = window.__deskWas === now ? window.__deskSame + 1 : 0;
+    window.__deskWas = now;
+    return window.__deskSame > 2;
+  }, null, { polling: 90 });
+}
+const open = async (name, id) => {
+  await circle(name).click();
+  await layer(id).waitFor();
+  await settled();
+};
+
 await menu("theme:dark");
 await page.waitForFunction(() => getComputedStyle(document.querySelector(".cm-editor")).backgroundColor === "rgb(23, 39, 33)");
-await tool("Files").click();
-const gutter = page.locator(".layered .cm-gutters-before");
-if (await gutter.evaluate(el => getComputedStyle(el).borderRightWidth) !== "0px") {
+await open("Files", "files");
+if (await page.locator(".layered .cm-gutters-before").evaluate(el => getComputedStyle(el).borderRightWidth) !== "0px") {
   throw new Error("unexpected divider beside line numbers");
 }
 await shot("forest-files");
-await tool("Files").click();
-await page.locator("[data-layer=files]").waitFor({state:"detached"});
+await circle("Files").click();
+await layer("files").waitFor({ state: "detached" });
+await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Files");
+
+// The Insert tools work at the caret, whichever host they are in.
 async function checkWritingTools() {
+  const writing = page.locator(".writing");
   await source.focus();
   await page.keyboard.press("Meta+ArrowUp");
   const firstLine = page.locator(".cm-line").first();
@@ -486,90 +519,227 @@ async function checkWritingTools() {
   await checkInsertion("$\\approx$");
 
   await menu("insert.equations");
-  const dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: "Fraction" }).click();
-  await dialog.locator("math").waitFor();
-  await dialog.getByLabel("Equation style").selectOption("inline");
-  await dialog.getByRole("button", { name: "Insert equation" }).click();
+  await writing.getByRole("button", { name: "Fraction" }).click();
+  await writing.locator("math").waitFor();
+  await writing.getByLabel("Equation style").selectOption("inline");
+  // What was typed survives another tool taking the side.
+  await menu("build.verify");
+  await writing.waitFor({ state: "detached" });
+  await menu("insert.equations");
+  await writing.locator("math").waitFor();
+  await writing.getByRole("button", { name: "Insert equation" }).click();
   await checkInsertion("$\\frac{a}{b}$");
 
   await menu("insert.citations");
-  await dialog.getByLabel("Search citations").fill("Knuth 1984");
-  await dialog.getByRole("checkbox").check();
-  await dialog.getByLabel("Search citations").fill("Taylor 2024");
-  await dialog.getByRole("checkbox").check();
-  await dialog.getByRole("button", { name: "Insert citation" }).click();
+  await writing.getByLabel("Search citations").fill("Knuth 1984");
+  await writing.getByRole("checkbox").check();
+  await writing.getByLabel("Search citations").fill("Taylor 2024");
+  await writing.getByRole("checkbox").check();
+  await writing.getByRole("button", { name: "Insert citation" }).click();
   await checkInsertion("\\cite{knuth,example}");
 
   await menu("insert.references");
-  await dialog.getByLabel("Search references").fill("eq:gauss");
-  await dialog.getByRole("radio").check();
-  await dialog.getByRole("button", { name: "Insert reference" }).click();
+  await writing.getByLabel("Search references").fill("eq:gauss");
+  await writing.getByRole("radio").check();
+  await writing.getByRole("button", { name: "Insert reference", exact: true }).last().click();
   await checkInsertion("\\eqref{eq:gauss}");
 
   await menu("insert.figures");
-  await dialog.getByTitle("figures/leaf.png").click();
-  await dialog.getByLabel("Caption").fill("Another leaf.");
-  await dialog.getByRole("button", { name: "Insert figure" }).click();
+  await writing.getByTitle("figures/leaf.png").click();
+  await writing.getByLabel("Caption").fill("Another leaf.");
+  await writing.getByRole("button", { name: "Insert figure", exact: true }).last().click();
   await page.locator(".cm-line", { hasText: "fig:leaf-2" }).waitFor();
   await page.keyboard.press("Meta+z");
   if (await firstLine.innerText() !== before) throw new Error("Undo did not remove the figure");
 
   await menu("insert.tables");
-  await dialog.getByLabel("Row 1, column 1").fill("Leaf");
-  await dialog.getByRole("button", { name: "Insert table" }).click();
+  await writing.getByLabel("Row 1, column 1").fill("Leaf");
+  await writing.getByRole("button", { name: "Insert table" }).click();
   const row = page.locator(".cm-line", { hasText: "Leaf &" });
   await row.click();
   await menu("insert.tables");
-  await dialog.getByLabel("Row 1, column 2").fill("Count");
-  await dialog.getByRole("button", { name: "Update table" }).click();
+  await writing.getByRole("button", { name: "Update table" }).waitFor();
+  await writing.getByLabel("Row 1, column 2").fill("Draft");
+  await writing.getByRole("button", { name: "Discard" }).click();
+  if (await writing.getByLabel("Row 1, column 2").inputValue()) throw new Error("Discard kept the table edits");
+  await writing.getByLabel("Row 1, column 2").fill("Count");
+  await writing.getByRole("button", { name: "Update table" }).click();
   await page.locator(".cm-line", { hasText: "Leaf & Count" }).waitFor();
   await page.keyboard.press("Meta+z");
   await row.waitFor();
   if (await page.locator(".cm-line", { hasText: "Leaf & Count" }).count()) throw new Error("Undo did not restore the table");
   await page.keyboard.press("Meta+z");
   if (await firstLine.innerText() !== before) throw new Error("Undo did not remove the table");
+  await page.keyboard.press("Shift+Escape");
+  await writing.waitFor({ state: "detached" });
 }
 await checkWritingTools();
+console.log("ok  insert tools work at the caret and keep their drafts");
 
 // Export: tick a section, check the preview, write into a chosen folder.
-async function checkExport() {
-  await menu("file.export_markdown");
-  const dialog = page.getByRole("dialog", { name: "Export to Markdown" });
-  await dialog.getByText("Outline changed. Select again.").waitFor();
-  await dialog.getByRole("checkbox", { name: "Introduction" }).click();
-  await dialog.getByRole("button", { name: "Preview" }).click();
-  await dialog.getByLabel("Markdown preview").getByText("# Introduction").waitFor();
-  await dialog.getByRole("button", { name: "Choose folder…" }).click();
-  await dialog.waitFor({ state: "detached" });
-  if (exportWrites.join() !== "manuscript.md") throw new Error("unexpected export files: " + exportWrites);
-  console.log("ok  markdown export");
+await menu("file.export_markdown");
+const exported = layer("export");
+await exported.getByText("Outline changed. Select again.").waitFor();
+await exported.getByRole("checkbox", { name: "Introduction" }).click();
+await exported.getByRole("button", { name: "Preview" }).click();
+await exported.getByLabel("Markdown preview").getByText("# Introduction").waitFor();
+await exported.getByRole("button", { name: "Choose folder…" }).click();
+await exported.waitFor({ state: "detached" });
+if (exportWrites.join() !== "manuscript.md") throw new Error("unexpected export files: " + exportWrites);
+console.log("ok  markdown export");
+
+// The writing measure never changes. Panels use the whole height and make room for one another.
+await settled();
+const alone = await box(page.locator(".manuscript"));
+async function checkPanel(id) {
+  const panel = await box(layer(id));
+  ensure(panel.top === 12 && panel.bottom === innerHeight - 12, `${id} does not use the full height`);
+  ensure(near((await box(page.locator(".manuscript"))).width, alone.width, .1), `${id} re-wrapped the text`);
+  return panel;
 }
-await checkExport();
-const initial = await source.boundingBox();
-const plus = page.getByTitle("Add shortcut");
+const innerHeight = 900;
+await open("Review", "review");
+const review = await checkPanel("review");
+ensure(near(review.left, 12), "the left panel is not at the window's edge");
+await open("PDF", "pdf");
+ensure(await layer("review").isVisible(), "a wide window keeps both sides");
+await checkPanel("review");
+const beside = await checkPanel("pdf");
+ensure(near(beside.right, 1440 - 12), "the right panel is not at the window's edge");
+await circle("Review").click();
+await layer("review").waitFor({ state: "detached" });
+await settled();
+ensure((await checkPanel("pdf")).width > beside.width + 50, "the PDF did not widen alone");
+
+// The PDF: rounded pages inside the panel, controls on hover, and its place kept while closed.
+const proof = page.locator("[data-layer=pdf] .overflow-auto").first();
+await page.locator("[data-layer=pdf] .pdf-page canvas").first().waitFor();
+async function checkPdfCorners() {
+  await page.waitForFunction(() => {
+    const panel = document.querySelector("[data-layer=pdf]");
+    const sheet = panel?.querySelector(".pdf-page");
+    if (!sheet) return false;
+    const outer = panel.getBoundingClientRect();
+    const inner = panel.querySelector(".bg-pdf.overflow-auto").getBoundingClientRect();
+    const at = sheet.getBoundingClientRect();
+    return getComputedStyle(sheet).borderRadius === "15px" && Math.abs(inner.left - outer.left - 9) < 1 &&
+      Math.abs(inner.top - outer.top - 9) < 1 && Math.abs(outer.right - inner.right - 9) < 1 &&
+      Math.abs(outer.bottom - inner.bottom - 9) < 1 && Math.abs(at.width - inner.width) < 1;
+  }, null, { timeout: 3000 });
+}
+await checkPdfCorners();
+await proof.evaluate(el => { el.scrollTop = 96; });
+await circle("PDF").click();
+await settled();
+await open("PDF", "pdf");
+if (!await proof.evaluate(el => Math.abs(el.scrollTop - 96) < 2 && el.scrollWidth === el.clientWidth)) {
+  throw new Error("PDF lost the reading position or gained horizontal scroll");
+}
+await page.mouse.move(720, 890);
+const controls = page.getByLabel("PDF controls");
+await page.waitForFunction(() => getComputedStyle(document.querySelector("[aria-label='PDF controls']")).opacity === "0");
+await layer("pdf").hover();
+await controls.getByTitle("PDF actions").click();
+if (await popover.getByRole("menuitem", { name: /Fit to|%/ }).count()) throw new Error("manual zoom in Layers");
+await page.waitForFunction(() => getComputedStyle(document.querySelector("[aria-label='PDF controls']")).opacity === "1");
+await page.keyboard.press("Escape");
+await controls.getByTitle("Enlarge").click();
+await settled();
+ensure(await page.locator(".manuscript").evaluate(el => el.inert && getComputedStyle(el).visibility === "hidden"), "the enlarged PDF left the text reachable");
+await checkPdfCorners();
+await layer("pdf").hover();
+await controls.getByTitle("Beside text").click();
+await settled();
+ensure(await page.locator(".manuscript").isVisible(), "the text did not come back");
+await clear.click();
+await layer("pdf").waitFor({ state: "hidden" });
+console.log("ok  panels share the window, and the PDF keeps its place");
+
+// A narrow window: the PDF takes the page's place, and gives way to the tool it replaced.
+await page.setViewportSize({ width: 1100, height: 900 });
+await settled();
+await source.evaluate(el => { el.focus(); });
+const wraps = await source.evaluate(el => el.clientWidth);
+await open("Review", "review");
+await open("PDF", "pdf");
+ensure(!await layer("review").count(), "a narrow window shows both panels");
+await checkPdfCorners();
+ensure((await box(layer("pdf"))).width === 660, "the covering PDF is not the reading width");
+await page.keyboard.press("Escape");
+await layer("review").waitFor();
+await settled();
+ensure(await source.evaluate(el => el.clientWidth) === wraps, "covering the page re-wrapped the text");
+await page.keyboard.press("Shift+Escape");
+await layer("review").waitFor({ state: "detached" });
+await page.waitForSelector(".cm-content:focus");
+await page.setViewportSize({ width: 1440, height: 900 });
+await settled();
+console.log("ok  a narrow window reads the PDF in the page's place");
+
+// Left panels: first controls beside the window buttons, content beneath, and nothing above it.
+for (const [name, id] of [["Files", "files"], ["Review", "review"], ["Search", "search"], ["Settings", "settings"]]) {
+  await open(name, id);
+  const row = await box(layer(id).locator(".panel-bar"));
+  const panel = await box(layer(id));
+  const inset = process.platform === "darwin" ? 86 : 12;
+  ensure(near((row.top + row.bottom) / 2, 34) && near(row.left - panel.left, inset) && near(panel.right - row.right, 12),
+    `${id} controls are not in the window buttons' row`);
+  ensure(await layer(id).locator(".panel-scroll").evaluate(el => getComputedStyle(el).paddingTop) === "46px", `${id} starts lower`);
+  const theme = await box(page.locator(".theme-switch"));
+  ensure(near(theme.left, 32) && near(theme.bottom, 866), `${id} moved the theme switch`);
+  ensure(await page.evaluate(({ left, top }) => !!document.elementFromPoint(left + 20, top + 20)?.closest(".theme-switch"), theme), `${id} covers the theme switch`);
+}
+// A step has one way back: its button, or Escape.
+await layer("settings").getByRole("button", { name: "Appearance" }).click();
+await layer("settings").locator(".panel-bar").getByRole("button", { name: "Appearance" }).click();
+await layer("settings").getByRole("button", { name: "Editor" }).click();
+await page.keyboard.press("Escape");
+await layer("settings").getByRole("button", { name: "Appearance" }).waitFor();
+await page.keyboard.press("Escape");
+await layer("settings").waitFor({ state: "detached" });
+console.log("ok  first controls, floating corners and steps back");
+
+// One popover: beside its shortcut, over no other, and out of the way of the desk.
+await circle("Grammar").click();
+await popover.getByText("Choose the sections Claude may read.").waitFor();
+const card = await box(popover);
+ensure(card.right < (await box(circle("Grammar"))).left, "the popover covers its shortcut");
+await popover.getByTitle("Provider, model and effort").click();
+await popover.getByRole("menuitem", { name: "Sonnet" }).or(popover.getByRole("menuitemradio", { name: "Sonnet" })).first().waitFor();
+ensure(await popover.count() === 1, "popovers stacked");
+await page.keyboard.press("Escape");
+await popover.getByText("Choose the sections Claude may read.").waitFor();
+await circle("Incognito").click();
+await popover.getByText("Until I turn it off").waitFor();
+ensure(await popover.count() === 1, "popovers stacked");
+await page.keyboard.press("Escape");
+await popover.waitFor({ state: "detached" });
+await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Incognito");
+console.log("ok  one popover, with steps and focus return");
+
+// Shortcuts: add, drag to the bin, and the keyboard.
+const plus = page.getByTitle("Add to desk");
 await plus.click();
-await page.getByRole("menuitem", { name: "Word count" }).click();
-await tool("Word count").click();
-await page.locator("[data-layer=words]").getByText("Total Words:").waitFor();
-if (await page.getByRole("dialog").count()) throw new Error("word count opened a modal");
-await tool("Word count").click();
-await page.locator("[data-layer=words]").waitFor({state: "detached"});
-await tool("Word count").hover();
+await popover.getByRole("menuitem", { name: "Word count" }).click();
+await circle("Word count").click();
+await popover.getByText("Inline equations").waitFor();
+await circle("Word count").click();
+await popover.waitFor({ state: "detached" });
+await circle("Word count").hover();
 await page.mouse.down();
 const bin = page.getByTitle("Remove shortcut");
 await bin.waitFor({ timeout: 2000 });
 const target = await bin.boundingBox();
 await page.mouse.move(target.x + 20, target.y + 20, { steps: 8 });
 await page.mouse.up();
-await tool("Word count").waitFor({ state: "detached", timeout: 2000 });
+await circle("Word count").waitFor({ state: "detached", timeout: 2000 });
 if (await bin.count() || !(await plus.isVisible())) throw new Error("shortcut removal left stale controls");
+
+// Glass: only what floats is native, and panels are opaque.
 await menu("app.settings");
-await page.locator(".tool-layer[aria-modal=false]").waitFor({timeout: 2000});
-await page.getByRole("button", { name: "Appearance" }).click();
+await layer("settings").getByRole("button", { name: "Appearance" }).click();
 const glass = page.getByRole("switch", { name: "Liquid Glass" });
 await glass.click();
-await page.waitForSelector(".desk:not(.glass)");
 if (JSON.parse(await page.evaluate(() => localStorage.getItem("underleaf:settings"))).liquidGlass !== false) {
   throw new Error("glass preference was not saved");
 }
@@ -577,305 +747,203 @@ if (JSON.parse(await page.evaluate(() => localStorage.getItem("underleaf:setting
 await page.evaluate(() => { window.__nativeGlass = true; });
 await glass.click();
 await page.waitForSelector(".native-glass");
-await page.keyboard.press("Escape");
-await page.emulateMedia({ reducedMotion: "reduce" });
-await tool("Files").click();
-const fileLayer = page.locator("[data-layer=files]");
-if (await fileLayer.locator(".contents").evaluate(el => getComputedStyle(el).opacity) !== "1") {
-  throw new Error("Reduce Motion should reveal the complete panel immediately");
-}
 async function checkGlassAlignment() {
   await page.waitForFunction(() => {
-    const controls = document.querySelectorAll(".desk .point, .desk .corner button, .desk .layer:not([inert])");
-    return [...controls].every(el => {
+    const matches = (el, [x, bottom, w, h]) => {
       const rect = el.getBoundingClientRect();
-      // The native origin is at the bottom, regardless of the window title bar.
-      const frames = el.closest(".corner") ? [window.__clearFrame].filter(Boolean) : window.__glassFrames;
-      return frames.some(([x, bottom, w, h]) =>
-        Math.abs(x - rect.left) < 1 && Math.abs(innerHeight - bottom - rect.bottom) < 1 &&
-        Math.abs(w - rect.width) < 1 && Math.abs(h - rect.height) < 1);
-    });
+      // The native origin is at the bottom left.
+      return Math.abs(x - rect.left) < 1 && Math.abs(innerHeight - bottom - rect.bottom) < 1 &&
+        Math.abs(w - rect.width) < 1 && Math.abs(h - rect.height) < 1;
+    };
+    const loose = [...document.querySelectorAll(".desk .point:not(.joined)")];
+    const button = document.querySelector(".desk .clear");
+    return loose.length === window.__glassFrames.length && loose.every(el => window.__glassFrames.some(f => matches(el, f))) &&
+      (button ? window.__clearFrame && matches(button, window.__clearFrame) : !window.__clearFrame);
   }, null, { timeout: 3000 });
 }
+await settled();
 await checkGlassAlignment();
-await page.waitForFunction(() => window.__glassDark === true);
+ensure(await layer("settings").locator(".skin path").evaluate(el => getComputedStyle(el).fill) === "rgb(38, 62, 53)", "the panel is not opaque");
 await page.emulateMedia({ colorScheme: "dark" });
 await menu("theme:system");
 await page.emulateMedia({ colorScheme: "light" });
 await page.waitForFunction(() => window.__glassDark === false &&
   getComputedStyle(document.querySelector(".cm-editor")).backgroundColor === "rgb(255, 255, 255)");
-const themeSwitch = page.locator(".theme-switch");
-const themePosition = await themeSwitch.boundingBox();
-const rim = () => fileLayer.locator(".glass-frame").evaluate(el => getComputedStyle(el).boxShadow);
-const lightRim = await rim();
 await page.getByRole("button", { name: "Switch to dark mode" }).click();
 await page.waitForFunction(() => window.__glassDark === true);
-if (await rim() === lightRim || !lightRim.includes("9px")) throw new Error("glass rims should differ by theme");
 await page.getByRole("button", { name: "Switch to light mode" }).click();
 await page.waitForFunction(() => window.__glassDark === false);
-if (await rim() !== lightRim) throw new Error("light glow did not return");
 await page.emulateMedia({ colorScheme: null });
-if (!await fileLayer.evaluate(el => {
-  const panel = el.getBoundingClientRect();
-  const frame = window.__glassFrames.find(f => f[2] > 250);
-  const transparent = node => getComputedStyle(node).backgroundColor === "rgba(0, 0, 0, 0)";
-  return Math.abs(frame[0] - panel.x) < 1 && Math.abs(frame[2] - panel.width) < 1 &&
-    transparent(document.body) && transparent(document.querySelector(".native-glass")) &&
-    transparent(el.querySelector(".tree")) && !el.querySelector(".skin");
-})) throw new Error("web surfaces obscure native glass or misalign with Files");
-await tool("Files").click();
-await fileLayer.waitFor({ state: "detached" });
-await tool("Review").click();
-const clearPoint = await page.locator(".corner button").boundingBox();
-await tool("PDF").click();
-const afterPdf = await page.locator(".corner button").boundingBox();
-if (clearPoint.x !== afterPdf.x || clearPoint.y !== afterPdf.y) throw new Error("Clear desk moved on PDF open");
-await page.locator("[data-layer=review] .contents").waitFor();
-await page.locator("[data-layer=pdf] .contents").waitFor();
-const pdfBackgrounds = await page.locator("[data-layer=pdf] .bg-pdf").evaluateAll(
-  nodes => nodes.map(el => getComputedStyle(el).backgroundColor),
-);
-if (pdfBackgrounds.length !== 2 || pdfBackgrounds.some(color => color !== "rgba(0, 0, 0, 0)")) {
-  throw new Error("PDF backdrop obscures the glass");
-}
-await checkGlassAlignment();
-async function checkPdfCorners() {
-  await page.waitForFunction(() => {
-    const panel = document.querySelector("[data-layer=pdf]");
-    const page = panel.querySelector(".pdf-page");
-    const buttons = document.querySelector(".corner");
-    if (!page || !buttons) return false;
-    const outer = panel.getBoundingClientRect();
-    const inner = panel.querySelector(".bg-pdf.overflow-auto").getBoundingClientRect();
-    const dock = buttons.getBoundingClientRect();
-    const radius = parseFloat(getComputedStyle(page).borderBottomLeftRadius);
-    return Math.abs(inner.left - outer.left + radius - 24) < 1 &&
-      Math.abs(inner.top - outer.top + radius - 24) < 1 &&
-      Math.abs(outer.right - inner.right + radius - 24) < 1 &&
-      Math.abs(outer.bottom - inner.bottom + radius - 24) < 1 &&
-      Math.abs(page.getBoundingClientRect().left - inner.left) < 1 &&
-      Math.abs(innerHeight - dock.bottom - 34) < 1 && Math.abs(innerWidth - dock.right - 32) < 1 &&
-      Math.abs(page.getBoundingClientRect().width - inner.width) < 1;
-  }, null, { timeout: 3000 });
-}
-await checkPdfCorners();
-const proof = page.locator("[data-layer=pdf] .overflow-auto");
-if (!await proof.evaluate(el => {
-  const clear = document.querySelector(".corner button");
-  return window.__clearFrame && !el.closest(".layer").style.maskImage &&
-    getComputedStyle(clear).color === "rgba(0, 0, 0, 0)";
-})) throw new Error("the foreground control should leave the PDF intact");
-await proof.evaluate(el => { el.scrollTop = 96; });
-if (await tool("PDF").evaluate(el => getComputedStyle(el).color) === await tool("Files").evaluate(el => getComputedStyle(el).color)) {
-  throw new Error("open PDF shortcut looks inactive");
-}
-await page.locator("[data-layer=pdf] .pdf-pane").hover();
-await page.getByTitle("Make room for PDF").click();
-await checkGlassAlignment();
-const afterPriority = await themeSwitch.boundingBox();
-if (themePosition.x !== afterPriority.x || themePosition.y !== afterPriority.y) {
-  throw new Error("theme switch moved on PDF priority");
-}
-await checkPdfCorners();
-await page.locator("[data-layer=pdf] .overflow-auto").evaluate(el => {
-  el.dispatchEvent(new WheelEvent("wheel", { deltaY: -800, ctrlKey: true, cancelable: true }));
-});
-await checkPdfCorners();
-await page.locator("[data-layer=pdf] .pdf-pane").hover();
-await page.getByTitle("Restore arrangement").click();
-await checkPdfCorners();
-if (!await proof.evaluate(el => Math.abs(el.scrollTop - 96) < 2 && el.scrollLeft === 0 && el.scrollWidth === el.clientWidth)) {
-  throw new Error("PDF lost the reading position or gained horizontal scroll");
-}
 await page.setViewportSize({ width: 1440, height: 720 });
+await settled();
 await checkGlassAlignment();
-await tool("PDF").click();
-await tool("Review").click();
-await page.setViewportSize({ width: 1440, height: 900 });
+await clear.click();
+await layer("settings").waitFor({ state: "detached" });
 await checkGlassAlignment();
-await tool("Files").click();
-await plus.click();
-await page.getByRole("menuitem", { name: "Word count" }).click();
-await tool("Word count").click();
-await checkGlassAlignment();
-await page.waitForFunction(() => {
-  const mask = document.querySelector(".manuscript").style.maskImage;
-  const frame = document.querySelector("[data-layer=words] .glass-frame");
-  return getComputedStyle(frame).backgroundImage === "none" &&
-    decodeURIComponent(mask).includes('fill-opacity=".66"') &&
-    getComputedStyle(frame).backdropFilter.includes("blur");
-}, null, { timeout: 3000 });
-await page.getByTitle("Clear desk", { exact: false }).click();
-await page.waitForFunction(() => !window.__clearFrame && !document.querySelector(".manuscript").style.maskImage);
-await plus.click();
-await page.getByRole("menuitemradio", { name: "Word count" }).click();
-await page.emulateMedia({ reducedMotion: "no-preference" });
-await tool("Files").click();
-await page.waitForFunction(() => document.querySelector("[data-layer=files] .contents")?.style.transform.startsWith("scale("));
-await tool("Files").evaluate(button => button.click());
-await fileLayer.waitFor({ state: "detached" });
 await page.evaluate(() => { window.__nativeGlass = false; });
-await tool("Files").evaluate(button => button.click());
-await page.waitForFunction(() => {
-  const contents = document.querySelector("[data-layer=files] .contents");
-  return contents && getComputedStyle(contents).clipPath !== "none";
-});
-await tool("Files").evaluate(button => button.click());
-await tool("Files").evaluate(button => button.click());
-await page.waitForFunction(() => document.querySelector("[data-layer=files] .contents")?.style.clipPath === "");
-if (!await fileLayer.locator(".material").evaluate(el => getComputedStyle(el).clipPath.startsWith("path("))) {
-  throw new Error("missing continuous panel outline");
-}
-await tool("Files").click();
-await fileLayer.waitFor({ state: "detached" });
-await tool("Review").click();
-const reviewLayer = page.locator("[data-layer=review]");
-await page.getByText("Could we define this term?").waitFor();
-const reviewWidth = await reviewLayer.evaluate(el => el.offsetWidth);
-await page.getByTitle("Make room for Review").click();
-await page.waitForTimeout(350);
-if (await reviewLayer.evaluate(el => el.offsetWidth) !== reviewWidth || (await source.boundingBox()).x !== initial.x) {
-  throw new Error("prioritising a fitted review panel changed its layout");
-}
-await tool("Review").click();
+await page.setViewportSize({ width: 1440, height: 900 });
+await page.locator(".native-glass").waitFor({ state: "detached" });
+
+// The panel and its circle are one outline while it grows, and Reduce Motion skips the growing.
+const growth = await circle("Files").evaluate(el => new Promise(resolve => {
+  const seen = [];
+  const sample = () => {
+    const panel = document.querySelector("[data-layer=files]");
+    if (panel) seen.push([panel.querySelector(".skin path").getAttribute("d"), panel.querySelector(".inside").style.transform]);
+    if (seen.at(-1)?.[1] === "" || seen.length > 300) resolve(seen);
+    else requestAnimationFrame(sample);
+  };
+  el.click();
+  sample();
+}));
+ensure(growth.some(([, scale]) => scale.startsWith("scale(")) && growth.every(([path]) => path.startsWith("M -28") && path.endsWith("Z")) &&
+  new Set(growth.map(([path]) => path)).size > 2, "the outline does not grow from its circle");
+await circle("Files").click();
+await layer("files").waitFor({ state: "detached" });
+await page.emulateMedia({ reducedMotion: "reduce" });
+await page.waitForFunction(() => matchMedia("(prefers-reduced-motion: reduce)").matches);
+await circle("Files").evaluate(el => el.click());
+await layer("files").waitFor();
+ensure(!await layer("files").locator(".inside").evaluate(el => el.style.transform), "Reduce Motion should show the whole panel immediately");
+await page.emulateMedia({ reducedMotion: "no-preference" });
+console.log("ok  shortcuts, glass geometry and motion");
+
 const scroller = page.locator(".cm-scroller").first();
-await scroller.hover();
-const canScroll = await scroller.evaluate(el => {
+if (!await scroller.evaluate(el => {
   el.scrollTop = 50;
   const moved = el.scrollTop > 0;
   el.scrollTop = 0;
   return moved && el.clientWidth === el.offsetWidth && getComputedStyle(el).scrollbarWidth === "none";
-});
-if (!canScroll) throw new Error("expected a scrollable manuscript with no scrollbar gutter");
-await tool("Files").click();
-await tool("PDF").click();
-await page.waitForSelector("[data-layer=pdf] .pdf-page canvas");
+})) throw new Error("expected a scrollable manuscript with no scrollbar gutter");
+
+// Files: outline, new items, and the actions of a row, with deletion asked in a decision.
+const files = layer("files");
+await open("PDF", "pdf");
 await shot("layers");
-await page.getByRole("button", { name: "Outline", exact: true }).click();
-await page.locator("[data-layer=files]").getByText("Introduction", { exact: true }).waitFor();
-await page.getByRole("button", { name: "Files", exact: true }).last().click();
-await page.getByTitle("File actions").click();
-await page.getByRole("menuitem", { name: "New folder" }).waitFor();
+await files.getByRole("button", { name: "Outline", exact: true }).click();
+await files.getByText("Introduction", { exact: true }).waitFor();
+await files.getByRole("button", { name: "Files", exact: true }).click();
+await files.getByTitle("File actions").click();
+await popover.getByRole("menuitem", { name: "New folder" }).waitFor();
 await page.keyboard.press("Escape");
-await page.getByTitle("File actions").click();
-await page.getByRole("menuitem", { name: "New file", exact: true }).click();
-await fileLayer.getByLabel("File name").press("Escape");
-await fileLayer.getByRole("button", { name: "Actions for main.tex" }).click();
-await fileLayer.getByText("Rename", { exact: true }).click();
-await fileLayer.locator("input").press("Escape");
-await fileLayer.locator('[title="main.tex"]').click({ button: "right" });
-await fileLayer.getByText("Delete…", { exact: true }).click();
-await fileLayer.getByText("Cancel", { exact: true }).click();
+await files.getByTitle("File actions").click();
+await popover.getByRole("menuitem", { name: "New file", exact: true }).click();
+await files.getByLabel("File name").press("Escape");
+await files.waitFor();
+await files.getByRole("button", { name: "Actions for main.tex" }).click();
+await popover.getByRole("menuitem", { name: "Rename" }).click();
+await files.locator("input").press("Escape");
+await files.locator('[title="main.tex"]').click({ button: "right" });
+await popover.getByRole("menuitem", { name: "Delete…" }).click();
+await decision.getByText("Delete main.tex?").waitFor();
+ensure(!await popover.count(), "the menu stayed under the decision");
+ensure(await decision.getByRole("button", { name: "Cancel" }).evaluate(el => el === document.activeElement), "the decision does not start on Cancel");
+await menu("file.sync");
+ensure(!await layer("sync").count(), "a menu item acted behind a decision");
+await page.keyboard.press("Escape");
+await decision.waitFor({ state: "detached" });
+ensure(!deleted.size && await files.isVisible(), "Escape did more than cancel");
+
+// A figure opens beside the text, and never over it.
 const beforeVisual = await source.innerText();
-await menu("theme:dark");
-await fileLayer.locator('[title="figures"]').click();
-await fileLayer.locator('[title="figures/leaf.png"]').click();
-const inspection = page.locator("dialog[open]");
-await inspection.locator("img").waitFor();
-if (!await inspection.evaluate(el => {
-  const panel = getComputedStyle(el);
-  const backdrop = getComputedStyle(el, "::backdrop");
-  return panel.backgroundColor === "rgb(255, 255, 255)" && panel.colorScheme === "light" &&
-    backdrop.backdropFilter.includes("blur");
-})) throw new Error("image preview must stay light and blur the workspace");
-await page.keyboard.press("Escape");
-await inspection.waitFor({ state: "detached" });
-if (await source.innerText() !== beforeVisual || !await fileLayer.isVisible()) throw new Error("image displaced the editor");
+await files.locator('[title="figures"]').click();
+await files.locator('[title="figures/leaf.png"]').click();
+const figure = layer("figure");
+await figure.locator("img").waitFor();
+if (await source.innerText() !== beforeVisual || !await files.isVisible()) throw new Error("image displaced the editor");
 await menu("theme:light");
-await page.locator(".manuscript-row").getByText("Visual").click();
+await page.locator(".title-row").getByText("Visual").click();
 await page.locator(".visual-section").first().waitFor();
 await page.locator(".formula math").first().waitFor();
 await page.waitForFunction(() => document.querySelector(".figure-preview")?.naturalWidth > 0);
 await shot("layers-visual");
+await clear.click();
 await checkWritingTools();
 await page.locator(".figure-preview").first().click();
-await inspection.getByRole("button", { name: "Close preview" }).click();
-await inspection.waitFor({ state: "detached" });
+await figure.getByRole("button", { name: "Edit source" }).click();
+await page.waitForSelector(".cm-content:focus");
+await clear.click();
+await figure.waitFor({ state: "detached" });
 await page.locator(".formula").first().click();
 await page.locator(".formula").waitFor({ state: "hidden" });
-await page.locator(".manuscript-row").getByText("Code").click();
+await page.locator(".title-row").getByText("Code").click();
 if (await source.innerText() !== beforeVisual) throw new Error("switching view changed the source");
-await page.locator("[data-layer=pdf] .pdf-pane").hover();
-await page.getByTitle("PDF actions").click();
-if (await page.getByRole("menuitem", { name: /Fit to|%/ }).count()) throw new Error("manual zoom in Layers");
-await page.keyboard.press("Escape");
-const both = await source.boundingBox();
-if (initial.width !== both.width || initial.x !== both.x) throw new Error("layers moved the manuscript");
-await page.getByTitle("Make room for PDF").click();
-await page.waitForTimeout(400);
-const expanded = await source.boundingBox();
-if (expanded.width !== initial.width || expanded.x > initial.x - 150) throw new Error("PDF priority broke source geometry");
-await page.waitForSelector("[data-layer=files]", { state: "hidden" });
-await tool("Files").click();
-await shot("layers-overlay");
-await page.getByTitle("Make room for Files").click();
-await page.waitForSelector("[data-layer=pdf] canvas");
-await page.getByTitle("Restore arrangement").click();
-await tool("PDF").click();
-await page.waitForSelector("[data-layer=files]");
-await page.getByTitle("Clear desk", { exact: false }).click();
-await page.waitForFunction(x => document.querySelector(".cm-content").getBoundingClientRect().x === x,
-  initial.x, { timeout: 2000 });
-await page.locator(".desk .point.joined").first().waitFor({ state: "detached", timeout: 2000 });
+await settled();
+ensure(near((await box(page.locator(".manuscript"))).left, alone.left), "the page did not return to the centre");
 await source.focus();
 await page.keyboard.press("Meta+z");
 if ((await source.innerText()).includes("% Sample")) await page.keyboard.press("Meta+z");
 if ((await source.innerText()).includes("% Sample")) throw new Error("lost undo history on layout switch");
+console.log("ok  files, figures and the visual view");
+
+// Review at the smallest window.
 await page.setViewportSize({ width: 900, height: 600 });
-await menu("theme:light");
 await page.evaluate(() => { window.__twoThreads = true; });
-await tool("Review").click();
+await open("Review", "review");
 await page.getByText("Could we define this term?").waitFor();
-for (const name of ["Reply", "Resolve"]) {
-  const action = page.getByRole("button", { name, exact: true });
-  if (await action.evaluate(el => getComputedStyle(el).color) !== "rgb(54, 91, 64)") {
-    throw new Error(name + " should use the darker green on glass");
-  }
-}
+await circle("Review").locator(".badge").getByText("2").waitFor();
 await shot("layers-compact");
 await page.getByTitle("Next thread").click();
 await page.getByText("Check the greeting.").waitFor();
 await page.getByTitle("Previous thread").click();
 await page.getByText("Could we define this term?").waitFor();
 await page.locator(".comment-selection").click();
-await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
-await tool("Review").click();
+await decision.getByRole("textbox").fill("Kept while I look something up");
+await page.keyboard.press("Escape");
+await decision.waitFor({ state: "detached" });
+await page.waitForTimeout(600); // drafts are saved after 400 ms
+ensure(reviewDraft?.includes("Kept while I look something up"), "Escape lost an unsent comment");
+await circle("Review").click();
+await layer("review").waitFor({ state: "detached" });
 await page.locator(".commented").filter({ hasText: "Hello" }).click();
 await page.getByText("Check the greeting.").waitFor();
 await page.evaluate(() => { window.__twoThreads = false; });
 await page.getByTitle("Review actions").click();
-await page.getByRole("menuitem", { name: /Resolved/ }).click();
+await popover.getByRole("menuitem", { name: /Resolved/ }).click();
 await page.getByText("No resolved comments.").waitFor();
 await page.keyboard.press("Shift+Escape");
+
+// A failed compile says so at the foot of the page, and leads to its log.
 failCompile = true;
 await menu("build.compile");
+await page.getByRole("button", { name: "Compile failed" }).click();
 await page.getByText("This project did not compile", { exact: false }).waitFor();
 failCompile = false;
+await layer("pdf").getByTitle("Close logs").click();
 await page.keyboard.press("Shift+Escape");
 await page.setViewportSize({ width: 1440, height: 900 });
 await menu("theme:dark");
-await page.waitForTimeout(400);
+await settled();
+
 const grip = await page.locator(".grip").first().boundingBox();
-const before = await tool("Files").boundingBox();
+const before = await circle("Files").boundingBox();
 await page.mouse.move(grip.x + 20, grip.y + 10);
 await page.mouse.down();
 await page.mouse.move(grip.x + 20, grip.y + 110, { steps: 8 });
 await page.mouse.up();
 await page.waitForTimeout(400);
-const after = await tool("Files").boundingBox();
+const after = await circle("Files").boundingBox();
 if (Math.abs(after.y - before.y - 100) > 1) throw new Error("group did not move: " + JSON.stringify({ before, after }));
-await tool("PDF").dragTo(tool("Files"));
+await circle("PDF").dragTo(circle("Files"));
 await page.waitForTimeout(400);
-if ((await tool("PDF").boundingBox()).x !== after.x) throw new Error("PDF did not change sides");
-await page.getByTitle("Project menu").click();
-await page.getByRole("menuitem", { name: "Rename project" }).click();
-await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
-await page.getByTitle("Project menu").click();
-await page.getByRole("menuitem", { name: "Version history" }).click();
-await page.getByRole("dialog").waitFor();
+if ((await circle("PDF").boundingBox()).x !== after.x) throw new Error("PDF did not change sides");
+await plus.click();
+await popover.getByRole("menuitem", { name: "Reset shortcuts" }).click();
+await page.waitForTimeout(400);
+if ((await circle("PDF").boundingBox()).x === after.x) throw new Error("the shortcuts were not reset");
+
+const project = page.getByTitle("Project menu");
+await project.click();
+await popover.getByRole("menuitem", { name: "Rename project" }).click();
+await page.getByLabel("Project name").press("Escape");
+if (renamedTo) throw new Error("Escape renamed the project");
+await project.click();
+await popover.getByRole("menuitem", { name: "Version history" }).click();
+await layer("history").getByText("We measured the effect in three regions.").waitFor();
 await page.keyboard.press("Escape");
-await page.getByTitle("Project menu").click();
-await page.getByRole("menuitem", { name: "Classic layout" }).click();
+await layer("history").waitFor({ state: "detached" });
+await project.click();
+await popover.getByRole("menuitem", { name: "Classic layout" }).click();
 if (!await original.evaluate(el => el.isConnected)) throw new Error("replaced the editor on layout change");
 await page.waitForSelector(".pdf-page canvas");
 const activeLine = () => page.locator(".cm-activeLine").innerText();
@@ -981,7 +1049,7 @@ await dialog.getByLabel("Saved version").selectOption("1783491000000");
 await dialog.getByText("Saved review", { exact: false }).waitFor({ state: "detached" });
 await confirm("Restore…");
 await dialog.locator("li", { hasText: "notes.tex" }).waitFor();
-await confirm("Cancel");
+await confirm("Back");
 if (restored) throw new Error("cancelled restore wrote files");
 await confirm("Restore…");
 await confirm("Confirm restore");
@@ -1128,7 +1196,7 @@ await page.waitForTimeout(300);
 await newLine("typed before deleting");
 deleteDelay = 900;
 await page.getByTitle("chapters/method.tex", { exact: true }).click({ button: "right" });
-await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+await page.getByRole("menuitem", { name: "Delete…", exact: true }).click();
 await page.getByRole("dialog").getByRole("button", { name: "Delete", exact: true }).click();
 await page.waitForTimeout(1700);
 deleteDelay = 0;
@@ -1304,9 +1372,9 @@ if (!process.env.DOCS) {
   await page.click('button[title^="All projects"]');
   await page.getByRole("heading", { name: "Recently opened" }).waitFor();
   await menu("app.settings");
-  const settingsDialog = page.getByRole("dialog");
-  await settingsDialog.getByRole("button", { name: "Appearance" }).waitFor({ timeout: 2000 });
-  if (await settingsDialog.getByRole("button", { name: "Compiler" }).count()) throw new Error("project-only Settings tabs shown on the dashboard");
+  const settingsPanel = page.locator("[data-layer=settings]");
+  await settingsPanel.getByRole("button", { name: "Appearance" }).waitFor({ timeout: 2000 });
+  if (await settingsPanel.getByRole("button", { name: "Compiler" }).count()) throw new Error("project-only Settings tabs shown on the dashboard");
   await page.keyboard.press("Escape");
   await page.locator("main li button").first().click(); // most recent project (renamed earlier)
   await page.waitForSelector(".cm-content");
@@ -1333,7 +1401,7 @@ if (!process.env.DOCS) {
 // Verify paper: a build, a preview, then one approved number is changed.
 if (!process.env.DOCS) {
   await menu("build.verify");
-  const paper = page.getByRole("dialog", { name: "Build/Verify paper" });
+  const paper = page.getByRole("dialog", { name: "Verify paper" });
   await paper.getByRole("button", { name: "Select all", exact: true }).click();
   await paper.getByRole("button", { name: "Build and preview" }).click();
   await paper.getByRole("button", { name: "Send to Claude" }).click();
@@ -1358,44 +1426,44 @@ if (!process.env.DOCS) {
   console.log("ok  verify paper previews, reports coverage and applies an approved number");
 }
 
-// Research: a check only fills the question, and nothing is sent before Send.
+// Ask: a check only fills the question, and nothing is sent before Send.
 if (!process.env.DOCS) {
-  await page.getByTitle("Research", { exact: true }).click();
-  const research = page.getByRole("complementary", { name: "Research" });
-  await research.getByRole("button", { name: "Alternative explanations" }).click();
-  await research.getByRole("button", { name: "Preview" }).click();
-  await research.getByRole("group", { name: "Preview" }).waitFor();
-  if (await research.getByText("Read section Introduction").count()) throw new Error("research sent before Send");
-  await research.getByRole("button", { name: "Send to Claude" }).click();
-  await research.getByText("Read section Introduction").waitFor();
-  await research.getByText("(not verified)").waitFor();
-  await research.getByRole("button", { name: "Numbers against linked results" }).click();
-  const numbers = research.getByRole("group", { name: "Numbers against linked results" });
+  await page.getByTitle("Ask", { exact: true }).click();
+  const ask = page.getByRole("complementary", { name: "Ask" });
+  await ask.getByRole("button", { name: "Alternative explanations" }).click();
+  await ask.getByRole("button", { name: "Preview" }).click();
+  await ask.getByRole("group", { name: "Preview" }).waitFor();
+  if (await ask.getByText("Read section Introduction").count()) throw new Error("Ask sent before Send");
+  await ask.getByRole("button", { name: "Send to Claude" }).click();
+  await ask.getByText("Read section Introduction").waitFor();
+  await ask.getByText("(not verified)").waitFor();
+  await ask.getByRole("button", { name: "Numbers against linked results" }).click();
+  const numbers = ask.getByRole("group", { name: "Numbers against linked results" });
   await numbers.getByRole("button", { name: "Send to Claude" }).click();
   await numbers.getByText("1 of 2 sections checked.").waitFor();
-  if (await numbers.getByRole("button", { name: /Apply/ }).count()) throw new Error("research can apply numbers");
-  await research.getByRole("button", { name: "Close research" }).click();
-  console.log("ok  research previews, then shows reads and checks citations");
+  if (await numbers.getByRole("button", { name: /Apply/ }).count()) throw new Error("Ask can apply numbers");
+  await ask.getByRole("button", { name: "Close Ask" }).click();
+  console.log("ok  Ask previews, then shows reads and checks citations");
 }
 
 // AI providers: only the author switches, and signing out asks first.
 if (!process.env.DOCS) {
-  await page.getByTitle("Research", { exact: true }).click();
-  const research = page.getByRole("complementary", { name: "Research" });
-  const picker = research.getByTitle("Provider, model and effort");
+  await page.getByTitle("Ask", { exact: true }).click();
+  const ask = page.getByRole("complementary", { name: "Ask" });
+  const picker = ask.getByTitle("Provider, model and effort");
   await picker.click();
   const choices = page.getByRole("menu");
   await choices.getByText("Grammar and Verify only").waitFor();
   if (!(await choices.getByRole("menuitem", { name: "Sample Flash" }).isDisabled())) {
-    throw new Error("research offered a provider without chat");
+    throw new Error("Ask offered a provider without chat");
   }
   await shot("ai-picker");
   await choices.getByRole("menuitem", { name: "GPT Sample" }).click();
   const confirm = page.getByRole("dialog", { name: "Start a new conversation?" });
   await confirm.getByRole("button", { name: "Start new conversation" }).click();
   await picker.filter({ hasText: "Codex · GPT Sample" }).waitFor();
-  if (await research.getByText("Read section Introduction").count()) throw new Error("conversation survived a new model");
-  await research.getByRole("button", { name: "Close research" }).click();
+  if (await ask.getByText("Read section Introduction").count()) throw new Error("conversation survived a new model");
+  await ask.getByRole("button", { name: "Close Ask" }).click();
 
   await menu("app.settings");
   await page.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: "AI providers" }).click();

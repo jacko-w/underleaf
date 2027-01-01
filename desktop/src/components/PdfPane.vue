@@ -3,6 +3,9 @@ import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, watch }
 import { compile, state, syncToCode, syncToPdf } from "../lib/store";
 import { syncFromPdfView } from "../lib/pdfSync";
 import { downloadPdf } from "../lib/actions";
+import { desk, scene } from "../lib/desk";
+import { useHost } from "../lib/host";
+import Btn from "./Btn.vue";
 import Dropdown from "./Dropdown.vue";
 import Icon from "./Icon.vue";
 import LogsPane from "./LogsPane.vue";
@@ -12,7 +15,9 @@ import type { ViewerState, ZoomMode } from "./PdfViewer.vue";
 
 const PdfViewer = defineAsyncComponent(() => import("./PdfViewer.vue"));
 
-defineProps<{ compact?: boolean }>();
+/** In a panel the page fills the surface and its controls float over it. */
+const compact = useHost().kind === "panel";
+const alone = computed(() => !desk.left || !desk.right);
 const viewer = ref<InstanceType<typeof PdfViewerType>>();
 const vs = ref<ViewerState>({ page: 1, numPages: 0, scale: 1, mode: "fit-width" });
 const pageInput = ref("");
@@ -81,13 +86,13 @@ function submitPage() {
 </script>
 
 <template>
-  <div ref="pane" tabindex="-1" class="pdf-pane relative flex h-full min-w-0 flex-col bg-pdf outline-none">
-    <header v-if="compact" aria-label="PDF controls" class="flex h-9 items-center gap-1 px-1 text-[12px] text-toolbar-fg"
+  <div ref="pane" tabindex="-1" class="pdf-pane flex min-w-0 flex-col outline-none" :class="compact ? 'absolute inset-[9px]' : 'relative h-full bg-pdf'">
+    <header v-if="compact" aria-label="PDF controls" class="flex h-9 items-center gap-1 px-1 text-[12px]"
       :class="{ finding: state.ui.pdfFind }">
       <template v-if="state.pdfData && state.ui.pdfFind">
         <div class="pdf-find flex items-center gap-1">
           <input :ref="setFindField" v-model="query" data-pdf-find aria-label="Find in PDF" placeholder="Find"
-            class="h-6 w-28 min-w-0 rounded border border-surface-border bg-surface px-1.5 text-surface-fg outline-none focus:border-accent"
+            class="h-7 w-28 min-w-0 rounded-full bg-[var(--field)] px-3"
             @input="onQuery" @keydown.enter.prevent="onEnter" @keydown.esc.prevent.stop="closeFind" />
           <span aria-live="polite">{{ found.index }} of {{ found.total }}</span>
           <button class="pdf-btn" title="Close find" @click="closeFind"><Icon name="close" :size="16" /></button>
@@ -99,9 +104,9 @@ function submitPage() {
           class="w-7 rounded text-center hover:bg-surface focus:bg-surface" @keydown.enter="submitPage" @blur="pageInput = String(vs.page)" />
         <span>/ {{ vs.numPages }}</span>
       </template>
-      <Dropdown align="right" width="12rem">
-        <template #trigger="{ toggle }">
-          <button class="pdf-btn" title="PDF actions" @click="toggle"><Icon name="more_horiz" :size="18" /></button>
+      <Dropdown label="PDF actions" :width="188">
+        <template #trigger="{ toggle, open }">
+          <button class="pdf-btn" title="PDF actions" aria-haspopup="menu" :aria-expanded="open" @click="toggle"><Icon name="more_horiz" :size="18" /></button>
         </template>
         <MenuItem icon="play_arrow" :disabled="state.compiling" @select="compile()">Compile</MenuItem>
         <MenuItem icon="article" @select="state.ui.showLogs = !state.ui.showLogs">{{ state.ui.showLogs ? 'Hide' : 'Show' }} logs</MenuItem>
@@ -113,7 +118,9 @@ function submitPage() {
           <MenuItem icon="download" @select="downloadPdf()">Download PDF</MenuItem>
         </template>
       </Dropdown>
-      <slot />
+      <button v-if="alone" class="pdf-btn" :title="scene.cover ? 'Beside text' : 'Enlarge'" @click="desk.fit = scene.cover ? 'beside' : 'large'">
+        <Icon :name="scene.cover ? 'code' : 'open_in_full'" :size="17" />
+      </button>
     </header>
     <div v-else class="flex h-9 shrink-0 items-center gap-1 border-b border-divider bg-toolbar px-2 text-toolbar-fg">
       <div v-if="state.pdfData && state.ui.pdfFind" class="pdf-find flex min-w-0 flex-1 items-center gap-1 text-[12px]">
@@ -146,7 +153,7 @@ function submitPage() {
       <template v-if="state.pdfData && !state.ui.pdfFind">
         <button class="pdf-btn" title="Find in PDF" @click="state.ui.pdfFind = true"><Icon name="search" /></button>
         <button class="pdf-btn" title="Zoom out" @click="viewer?.zoomOut()"><Icon name="remove" /></button>
-        <Dropdown align="right" width="10rem">
+        <Dropdown label="Zoom" :width="160">
           <template #trigger="{ toggle }">
             <button class="flex h-7 items-center gap-0.5 rounded px-2 text-[12.5px] hover:bg-header-hover" @click="toggle">
               {{ zoomLabel }} <Icon name="expand_more" :size="16" />
@@ -154,7 +161,7 @@ function submitPage() {
           </template>
           <MenuItem icon="zoom_in" @select="viewer?.zoomIn()">Zoom in</MenuItem>
           <MenuItem icon="zoom_out" @select="viewer?.zoomOut()">Zoom out</MenuItem>
-          <div class="my-1 border-t border-surface-border" />
+          <div class="menu-gap" />
           <MenuItem v-for="p in presets" :key="p.label" :checked="vs.mode === p.mode" @select="viewer?.setZoom(p.mode)">
             {{ p.label }}
           </MenuItem>
@@ -179,17 +186,15 @@ function submitPage() {
         @inverse="syncToCode"
         @found="(index, total) => (found = { index, total })"
       />
-      <div v-else class="absolute inset-0 flex flex-col items-center justify-center gap-3 text-center" :class="compact ? 'text-toolbar-fg' : 'text-white/85'">
+      <div v-else class="absolute inset-0 flex flex-col items-center justify-center gap-3 text-center" :class="{ 'text-white/85': !compact }">
         <template v-if="state.compiling">
           <Icon name="progress_activity" class="spin" :size="36" />
           <p class="text-[14px]">Compiling your project…</p>
         </template>
         <template v-else>
           <Icon name="picture_as_pdf" :size="44" />
-          <p class="text-[14px]">Click Recompile to see a preview of your document</p>
-          <button class="rounded-full bg-accent px-4 py-1.5 text-[13px] font-semibold text-white hover:bg-accent-hover" @click="compile()">
-            Recompile
-          </button>
+          <p class="text-[14px]">{{ compact ? "Compile to see your pages here" : "Click Recompile to see a preview of your document" }}</p>
+          <Btn variant="primary" @click="compile()">{{ compact ? "Compile" : "Recompile" }}</Btn>
         </template>
       </div>
 
@@ -208,14 +213,17 @@ function submitPage() {
 /* The page occupies the whole panel, including the area under the controls. */
 .pdf-pane header {
   position:absolute; z-index:10; top:10px; right:10px;
-  border-radius:999px; background:color-mix(in srgb, var(--surface) 90%, transparent); backdrop-filter:blur(8px);
-  box-shadow:0 2px 10px #1016221a, 0 0 0 1px #10162212;
+  border-radius:999px; color:var(--ink); background:var(--float); -webkit-backdrop-filter:blur(8px); backdrop-filter:blur(8px);
+  box-shadow:inset 0 0 0 1px var(--float-edge), var(--float-shadow);
   font-variant-numeric:tabular-nums; white-space:nowrap;
 }
 .pdf-pane header .pdf-btn { border-radius:50%; }
 @media (hover:hover) {
   .pdf-pane header { opacity:0; pointer-events:none; }
-  .pdf-pane:hover header, .pdf-pane header:focus-within, .pdf-pane header.finding { opacity:1; pointer-events:auto; }
+  .pdf-pane:hover header, .pdf-pane header:focus-within, .pdf-pane header:is(.finding, :has([aria-expanded=true])) { opacity:1; pointer-events:auto; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .pdf-pane header { background:var(--popover); -webkit-backdrop-filter:none; backdrop-filter:none; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .pdf-pane header { transition:opacity .14s ease; }

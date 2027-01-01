@@ -6,7 +6,7 @@ import { EDITOR_THEMES } from "../lib/editor";
 import { FONT_FAMILIES, FONT_SIZES, LINE_HEIGHTS, settings } from "../lib/settings";
 import { allFiles, notify, state } from "../lib/store";
 import Icon from "./Icon.vue";
-import Modal from "./Modal.vue";
+import Panel from "./Panel.vue";
 import ProviderSettings from "./ProviderSettings.vue";
 import SettingRow from "./SettingRow.vue";
 import Toggle from "./Toggle.vue";
@@ -25,12 +25,9 @@ if (!state.info && allTabs.find((t) => t.id === state.ui.settingsTab)?.needsProj
 
 const section = computed(() => tabs.value.find(t => t.id === state.ui.settingsTab));
 const page = ref<HTMLElement>();
-watch(section, (_, previous) => {
-  const root = page.value;
-  if (!root) return;
-  root.scrollTop = 0;
-  const target = previous && !section.value ? root.querySelector<HTMLElement>('[data-tab="' + previous.id + '"]') : root;
-  target?.focus();
+// Going back returns to the row that was chosen.
+watch(section, (now, previous) => {
+  if (previous && !now) page.value?.querySelector<HTMLElement>('[data-tab="' + previous.id + '"]')?.focus();
 }, { flush: "post" });
 
 const isMac = navigator.platform.toLowerCase().includes("mac");
@@ -76,9 +73,8 @@ async function copy(text: string) {
 </script>
 
 <template>
-  <Modal layer own-scroll :title="section?.label ?? 'Settings'" width="29rem"
-    :back="!!section" @back="state.ui.settingsTab = 'index'" @close="state.ui.settingsOpen = false">
-    <div ref="page" tabindex="-1" class="min-h-0 overflow-y-auto p-2 outline-none">
+  <Panel title="Settings" width="29rem" :back="section?.label" @back="state.ui.settingsTab = 'index'">
+    <div ref="page">
       <nav v-if="!section" aria-label="Settings">
         <button v-for="t in tabs" :key="t.id" :data-tab="t.id"
           class="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm hover:bg-sidebar-hover"
@@ -88,7 +84,7 @@ async function copy(text: string) {
           <Icon name="chevron_right" :size="16" class="text-surface-muted" />
         </button>
       </nav>
-      <div v-else class="px-3">
+      <div v-else class="px-1">
         <template v-if="state.ui.settingsTab === 'editor'">
           <SettingRow label="Auto-complete" hint="Suggest commands, environments, \ref labels and \cite keys">
             <Toggle v-model="settings.autoComplete" />
@@ -149,7 +145,7 @@ async function copy(text: string) {
         </template>
 
         <template v-else-if="state.ui.settingsTab === 'appearance'">
-          <SettingRow label="Liquid Glass" :hint="nativeGlassActive ? 'macOS Liquid Glass is active. WebKit softens text beneath panels.' : 'Requires Layers and macOS 26 or later. Uses opaque controls when unavailable.'">
+          <SettingRow label="Liquid Glass" :hint="nativeGlassActive ? 'macOS Liquid Glass is active. It applies to the floating controls.' : 'Requires Layers and macOS 26 or later. Uses opaque controls when unavailable.'">
             <Toggle v-model="settings.liquidGlass" aria-label="Liquid Glass" />
           </SettingRow>
           <SettingRow label="Overall theme">
@@ -215,13 +211,13 @@ async function copy(text: string) {
         </template>
       </div>
     </div>
-  </Modal>
+  </Panel>
 </template>
 
 <style scoped>
 @reference "../style.css";
 .select {
-  @apply rounded-lg bg-sidebar-hover px-2 py-1.5 text-[13px] text-surface-fg;
+  @apply text-[13px];
   max-width:min(12rem, 42vw);
 }
 </style>

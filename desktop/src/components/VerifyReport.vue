@@ -3,7 +3,7 @@
 import { computed, ref, watch } from "vue";
 import { errorMessage } from "../lib/ipc";
 import { PROVIDERS } from "../lib/providers";
-import { gotoLocation, state } from "../lib/store";
+import { gotoLocation } from "../lib/store";
 import { applyUpdates, textChanged, type Claim, type Run } from "../lib/verify";
 import Btn from "./Btn.vue";
 import Icon from "./Icon.vue";
@@ -47,7 +47,6 @@ function detail({ number, current, link }: Claim) {
 
 function jump(path: string | null, line: number | null) {
   if (!path || !line) return;
-  if (state.ui.layout === "pdf") state.ui.layout = "split";
   void gotoLocation(path, line);
 }
 

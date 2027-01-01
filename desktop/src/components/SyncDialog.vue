@@ -1,16 +1,17 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { open } from "@tauri-apps/plugin-dialog";
 import SyncDiff from "./SyncDiff.vue";
 import Icon from "./Icon.vue";
 import { documentSync, propose, result, sameInputs, type Draft, type Proposal } from "../lib/documentSync";
+import { useHost } from "../lib/host";
 import { overleaf, type OverleafError } from "../lib/overleaf";
 import { diagnostic } from "../lib/review";
 import { cancelAutoCompile, flushSave, notify, openProject, reloadSyncedFiles, state } from "../lib/store";
-import Modal from "./Modal.vue";
+import Panel from "./Panel.vue";
 import Btn from "./Btn.vue";
 
-const emit = defineEmits<{ close: [] }>();
+const host = useHost();
 const root = state.info!.root;
 const draft = ref<Draft>();
 const previous = ref<Proposal[]>([]);
@@ -31,8 +32,10 @@ const saved = computed(() => previous.value.find(p => p.file.path === current.va
 const finalText = computed(() => current.value ? result(current.value) : null);
 const comparison = ref<"local" | "remote">("remote");
 const browsing = ref(false);
-const body = ref<HTMLElement>();
-watch([active, browsing, confirming], () => body.value?.scrollTo(0, 0), { flush: "post" });
+const panel = ref<InstanceType<typeof Panel>>();
+watch([active, browsing, confirming], () => panel.value?.scroller?.scrollTo(0, 0), { flush: "post" });
+/** Text side by side needs the wide measure, a list does not. */
+const comparing = computed(() => !!current.value && !browsing.value && !confirming.value);
 
 function direction(p: Proposal) {
   if (p.label === "Push") return "Send to Overleaf";
@@ -109,12 +112,16 @@ async function discardDraft() {
   await compare();
 }
 
-function closePanel() {
-  if (busy.value) return;
-  if (files.value.some(p => p.parts.some(part => part.conflict && part.text !== null))) {
-    void keepDraft();
-  } else emit("close");
-}
+// Anything can take this panel's place, so a resolution is kept whichever way it closes.
+let settled = false;
+let closed = false;
+onBeforeUnmount(() => {
+  closed = true;
+  if (settled || busy.value || !draft.value || !files.value.some(p => p.parts.some(part => part.conflict && part.text !== null))) return;
+  documentSync.saveDraft(draft.value)
+    .then(() => notify("Resolution saved on this Mac", "success"))
+    .catch(() => notify("Couldn’t save the resolution on this Mac.", "error"));
+});
 
 async function keepDraft() {
   if (!draft.value || busy.value) return;
@@ -122,7 +129,8 @@ async function keepDraft() {
   try {
     await documentSync.saveDraft(draft.value);
     notify("Resolution saved on this Mac", "success");
-    emit("close");
+    settled = true;
+    host.close();
   } catch {
     error.value = "Couldn’t save the resolution. Keep this window open or copy the text.";
   } finally {
@@ -148,10 +156,13 @@ async function apply() {
     await documentSync.saveDraft(remaining.some(p => p.label === "Conflict")
       ? { projectId: draft.value.projectId, proposals: remaining } : null);
     notify("Verified " + edits.length + (edits.length === 1 ? " synced file" : " synced files"), "success");
-    emit("close");
+    settled = true;
+    host.close();
   } catch (reason) {
     error.value = failure(reason);
     if ((reason as OverleafError).kind === "syncInterrupted") error.value += " The last write may have reached Overleaf. Compare before retrying.";
+    // The panel may have been closed meanwhile, and this must still be seen.
+    if (closed) notify(error.value, "error");
   } finally {
     if (state.info?.root === root) await reloadSyncedFiles(edits.map(e => e.file.path));
     busy.value = "";
@@ -170,7 +181,7 @@ async function freshCopy() {
     await prepare();
     await overleaf.checkout(folder, { id, name }, "pull");
     await openProject(folder);
-    emit("close");
+    host.close();
   } catch (reason) {
     error.value = failure(reason);
   } finally {
@@ -210,14 +221,15 @@ onMounted(async () => {
 </script>
 
 <template>
-  <Modal layer own-scroll title="Sync with Overleaf" width="42rem" @close="closePanel">
-    <div ref="body" class="min-h-0 overflow-y-auto space-y-3 px-5 py-4 text-[13px]">
+  <Panel ref="panel" title="Sync with Overleaf" width="42rem" :reading="comparing"
+    :back="confirming ? 'Confirm sync' : browsing ? 'Files' : undefined" @back="confirming = browsing = false">
+    <div class="space-y-3 text-[13px]">
       <div class="flex items-center justify-between gap-2 text-surface-muted">
         <span class="truncate">{{ state.info?.overleafName }}</span>
-        <button v-if="files.length > 1 && !busy && !confirming" class="flex shrink-0 items-center gap-1 font-medium text-surface-fg"
-          :aria-expanded="browsing" @click="browsing = !browsing">
-          {{ browsing ? "Back to comparison" : selected.length + " of " + files.length + " files selected" }}
-          <Icon :name="browsing ? 'expand_less' : 'expand_more'" :size="17" />
+        <button v-if="files.length > 1 && !busy && !confirming && !browsing" class="flex shrink-0 items-center gap-1 font-medium text-surface-fg"
+          @click="browsing = true">
+          {{ selected.length + " of " + files.length + " files selected" }}
+          <Icon name="chevron_right" :size="17" />
         </button>
       </div>
       <p v-if="busy" role="status">{{ busy }}</p>
@@ -246,7 +258,7 @@ onMounted(async () => {
           </div>
         </div>
         <section v-else-if="current" :key="active" class="space-y-4">
-          <div class="sticky top-0 z-10 flex items-center gap-2 bg-surface py-2">
+          <div class="flex items-center gap-2">
             <label class="flex min-w-0 flex-1 items-center gap-2">
               <input v-model="current.selected" type="checkbox" :disabled="!!current.file.blocked" :aria-label="'Sync ' + current.file.path" />
               <strong class="truncate" :title="current.file.path">{{ current.file.path }}</strong>
@@ -284,7 +296,7 @@ onMounted(async () => {
                 <pre>{{ part.conflict![side] || "(empty)" }}</pre>
               </div>
               <label class="block font-medium">Final text
-                <textarea v-model="part.text" class="mt-1 w-full rounded-xl bg-sidebar-hover p-3 font-mono font-normal" rows="3"
+                <textarea v-model="part.text" class="mt-1 w-full font-mono font-normal" rows="3"
                   :aria-label="'Resolution ' + (n + 1)" placeholder="Choose a copy above or type a resolution." />
               </label>
             </article>
@@ -300,18 +312,16 @@ onMounted(async () => {
         </section>
       </template>
     </div>
-    <template #footer>
-      <Btn v-if="confirming" :disabled="!!busy" @click="confirming = false">Back</Btn>
+    <template #actions>
       <template v-if="!confirming">
         <Btn v-if="persisted" :disabled="!!busy" @click="discardDraft">Discard draft</Btn>
         <Btn v-if="files.some(p => p.label === 'Conflict')" :disabled="!!busy" @click="keepDraft">Save draft and close</Btn>
-        <div class="flex-1" />
         <Btn :disabled="!!busy" @click="compare">{{ expired ? "Sign in and compare" : "Compare again" }}</Btn>
         <Btn variant="primary" :disabled="!!busy || !ready || !resolved" @click="confirming = true">Review sync</Btn>
       </template>
       <Btn v-else variant="primary" :disabled="!!busy" @click="apply">Confirm sync</Btn>
     </template>
-  </Modal>
+  </Panel>
 </template>
 
 <style scoped>

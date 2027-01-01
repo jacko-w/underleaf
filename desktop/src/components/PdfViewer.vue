@@ -635,7 +635,7 @@ watch(
     @wheel="onWheel"
   >
     <div ref="pagesHost" class="flex flex-col items-center gap-3" :class="compact ? 'pb-16' : 'py-4'" />
-    <div v-if="loading && !pageCount" class="absolute inset-0 flex items-center justify-center text-[13px] text-white/80">
+    <div v-if="loading && !pageCount" class="absolute inset-0 flex items-center justify-center text-[13px]" :class="{ 'text-white/80': !compact }">
       Loading PDF…
     </div>
     <div v-if="loadError" class="absolute inset-x-4 top-4 rounded bg-danger px-3 py-2 text-[13px] text-white">

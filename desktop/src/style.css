@@ -67,51 +67,118 @@
   --ol-info-light: #23324a;
 }
 
-/* Floating tools are teleported to the body, so share the workspace palette there. */
-:root.desk-palette {
+/* One system for everything above the page, in both layouts: the panels, the popover, decisions
+   and the controls that float. Panels and dialogs are opaque. Only floating controls are glass. */
+:root {
+  --ink: #1b222c;
+  --muted-ink: #505d63;
+  --action-ink: #365b40;
+  --focus: #166442;
+  --primary: #166442;
+  --primary-hover: #115638;
+  --on-primary: #ffffff;
+  --disabled: #dfe6e2;
+  --disabled-ink: #53635c;
+  --bad: #a33429;
+
+  --panel: #edf1ef;
+  --panel-edge: #81958c;
+  --panel-shadow: drop-shadow(0 2px 4px #112d2426) drop-shadow(0 11px 16px #102b2321);
+  --popover: #ffffff;
+  --popover-edge: #82988e;
+  --popover-shadow: 0 3px 7px #102b2321, 0 16px 38px #102b2338;
+  --decision: #fafcfb;
+  --decision-shadow: 0 5px 12px #0a211a33, 0 24px 70px #0a211a47;
+  --scrim: #11251f59;
+  --float: #fafcfbe6;
+  --float-edge: #374f443b;
+  --float-shadow: 0 2px 8px #14271f24;
+  --glint: #ffffff55;
+
+  --field: #ffffff;
+  --hover: #142d240e;
+  --selected: #d6e8dd;
+  /* A passage someone marked, and the one being looked at. */
+  --mark: #fff0be;
+  --mark-selected: #ffda80;
+  --mark-edge: #98610b;
+  --grammar: #6741c5;
+}
+.dark {
+  color-scheme: dark;
+  --ink: #edf4e7;
+  --muted-ink: #bfd0c6;
+  --action-ink: #c0dfac;
+  --focus: #94dfb2;
+  --primary: #bee7cc;
+  --primary-hover: #a8d9bc;
+  --on-primary: #142e22;
+  --disabled: #435d52;
+  --disabled-ink: #d2ded7;
+  --bad: #ffa498;
+
+  --panel: #263e35;
+  --panel-edge: #638074;
+  --panel-shadow: drop-shadow(0 2px 4px #030d0970) drop-shadow(0 12px 16px #030d0959);
+  --popover: #344e43;
+  --popover-edge: #93ab9f;
+  --popover-shadow: 0 3px 8px #020c098c, 0 16px 40px #020c0999;
+  --decision: #30493e;
+  --decision-shadow: 0 6px 14px #01080699, 0 24px 70px #010806b3;
+  --scrim: #020b0999;
+  --float: #2d483df0;
+  --float-edge: #bcd2c650;
+  --float-shadow: 0 3px 9px #03110c59;
+  --glint: #ffffff18;
+
+  --field: #192f26;
+  --hover: #dffff210;
+  --selected: #365a48;
+  --mark: #53492a;
+  --mark-selected: #785719;
+  --mark-edge: #ffd479;
+  --grammar: #ccb4ff;
+}
+
+/* On the desk the older names follow the same system, so a tool needs no second palette. They
+   also do in a popover or a decision, which look the same in Classic. */
+:root.desk-palette, .popover, .decision {
   --ol-green: #365b40;
   --ol-green-hover: #26452e;
-  --action-ink: var(--ol-green);
-  --sidebar-selected: color-mix(in srgb, var(--surface-fg) 10%, transparent);
-  --sidebar-selected-fg: var(--surface-fg);
-  --glass-rim: inset 0 0 0 1px rgb(59 125 64 / 27%), inset 0 -3px 9px -4px #5fb54f80;
+  --ol-green-light: var(--selected);
+  --ol-red: var(--bad);
+  --ol-red-light: color-mix(in srgb, var(--bad) 9%, transparent);
+  --ol-yellow: var(--mark-edge);
+  --ol-yellow-light: var(--mark);
+  --surface: var(--panel);
+  --surface-fg: var(--ink);
+  --surface-muted: var(--muted-ink);
+  --surface-hover: var(--hover);
+  --surface-border: color-mix(in srgb, var(--panel-edge) 55%, transparent);
+  --divider: var(--surface-border);
+  --toolbar: var(--panel);
+  --toolbar-fg: var(--ink);
+  --sidebar: transparent;
+  --sidebar-fg: var(--ink);
+  --sidebar-muted: var(--muted-ink);
+  --sidebar-hover: var(--hover);
+  --sidebar-selected: var(--selected);
+  --sidebar-selected-fg: var(--action-ink);
+  --pdf-bg: transparent;
 }
-:root:not(.dark).desk-palette {
-  --toolbar: #e6e8eb;
-  --sidebar: var(--toolbar);
-  --surface-muted: #454d58;
-  --sidebar-muted: #454d58;
-  --sidebar-fg: #202630;
-  --toolbar-fg: #202630;
-  --sidebar-hover: #18271f0d;
-}
+:root.desk-palette { --app-bg: #ffffff; }
 :root.dark.desk-palette {
-  color-scheme: dark;
   --app-bg: #172721;
-  --surface: #20362a;
-  --surface-fg: #edf4e7;
-  --surface-muted: #b8cbbb;
-  --surface-border: #47634e;
-  --surface-hover: #304c37;
   --header: var(--app-bg);
-  --header-fg: var(--surface-fg);
-  --header-muted: var(--surface-muted);
-  --header-hover: var(--surface-hover);
+  --header-fg: var(--ink);
+  --header-muted: var(--muted-ink);
+  --header-hover: var(--hover);
   --header-border: var(--surface-border);
-  --toolbar: #294331;
-  --toolbar-fg: var(--surface-fg);
-  --sidebar: var(--toolbar);
-  --sidebar-fg: var(--surface-fg);
-  --sidebar-muted: var(--surface-muted);
-  --sidebar-hover: #39583e;
-  --action-ink: #c0dfac;
-  --glass-rim: inset 0 0 0 1px rgb(207 235 214 / 14%);
-  --ol-green-light: #294d35;
-  --ol-red: #ff988d;
-  --ol-yellow: #ebd384;
-  --ol-blue: #99cafa;
 }
-:root.dark.desk-palette .text-accent { color:var(--action-ink); }
+:root.dark.desk-palette, .dark :is(.popover, .decision) { --ol-blue: #99cafa; }
+.popover { --surface: var(--popover); }
+.decision { --surface: var(--decision); }
+:root.dark.desk-palette .text-accent, .dark :is(.popover, .decision) .text-accent { color: var(--action-ink); }
 
 @theme inline {
   --color-accent: var(--ol-green);
@@ -184,37 +251,176 @@ pre {
   font-variation-settings: "FILL" 0, "wght" 400, "GRAD" 0, "opsz" 20;
 }
 
-/* Use ink and a translucent wash for actions on the desk. */
-:root.desk-palette .btn-primary {
-  background:color-mix(in srgb, var(--action-ink) 12%, transparent);
-  color:var(--action-ink);
-}
-:root.desk-palette .btn-primary:enabled:hover {
-  background:color-mix(in srgb, var(--action-ink) 19%, transparent);
-}
-:root.desk-palette .btn-secondary {
-  border-color:transparent;
-  background:transparent;
-}
-:root.desk-palette .btn-secondary:enabled:hover {
-  background:var(--sidebar-hover);
-}
+/* ---- Panels. Their outline is drawn in LayerShell.vue and their parts in Panel.vue. ---- */
 
-/* Keep overflow menus legible over both paper and the forest canvas. */
-:root.desk-palette :is([role="menu"], [data-context-menu].fixed) {
-  padding:6px;
-  border:0;
-  border-radius:17px;
-  background:color-mix(in srgb, var(--surface) 92%, transparent);
-  box-shadow:var(--glass-rim), 0 8px 26px #0a231b20;
-  -webkit-backdrop-filter:blur(16px);
-  backdrop-filter:blur(16px);
+.panel-body.panel { position: absolute; inset: 0; }
+.panel-scroll {
+  outline: none;
+  overflow-wrap: anywhere;
 }
-:root.desk-palette [role^="menuitem"] {
-  min-height:34px;
-  border-radius:11px;
-  padding-inline:9px;
+.panel > .panel-scroll {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-radius: 24px;
+  /* Lists run beneath the corner controls, and their last row still scrolls clear of them. */
+  padding: 18px 12px 86px;
+  scroll-padding: 18px 0 86px;
+  --top: transparent, black 18px;
+  --bottom: black calc(100% - 86px), transparent calc(100% - 7px);
+  -webkit-mask-image: linear-gradient(var(--top), var(--bottom));
+  mask-image: linear-gradient(var(--top), var(--bottom));
 }
+/* The left panel's first controls share the window buttons' row, and its content starts below. */
+.panel.left > .panel-scroll {
+  padding-top: 46px;
+  scroll-padding-top: 46px;
+  --top: transparent 32px, black 46px;
+}
+.panel-bar {
+  position: absolute;
+  z-index: 2;
+  inset: 6px 12px auto 12px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.window-controls .panel-bar { left: 86px; }
+.panel-bar > * { min-width: 0; }
+.panel-bar input { height: 30px; padding-block: 4px; border-radius: 15px; }
+.panel-first { display: flex; align-items: center; gap: 4px; margin-bottom: 14px; }
+.panel > .panel-pinned {
+  position: absolute;
+  z-index: 2;
+  inset: auto 0 0;
+  padding: 0 12px 33px;
+}
+/* The last row sits beside the theme switch or Clear desk. */
+.panel > .panel-pinned > :last-child { min-height: 42px; }
+.panel.right > .panel-pinned > :last-child { margin-right: 107px; }
+.panel.left > .panel-pinned > :last-child { margin-left: 60px; }
+.panel-title { margin-bottom: 10px; font-size: 15px; font-weight: 600; letter-spacing: -.01em; }
+.panel-back {
+  display: inline-flex;
+  height: 32px;
+  max-width: 100%;
+  align-items: center;
+  gap: 3px;
+  margin-left: -4px;
+  padding: 0 10px 0 4px;
+  border-radius: 16px;
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.panel-back:hover { background: var(--hover); }
+.panel-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 15px; }
+
+/* ---- The popover, and menus in it ---- */
+
+.popover {
+  position: fixed;
+  z-index: 60;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 17px;
+  border: 1px solid var(--popover-edge);
+  border-radius: 18px;
+  outline: none;
+  color: var(--ink);
+  background: var(--popover);
+  box-shadow: var(--popover-shadow);
+  font: 13.5px/1.5 Inter, -apple-system, system-ui, sans-serif;
+}
+.popover.menu { padding: 6px; border-radius: 15px; }
+.menu-item {
+  display: flex;
+  width: 100%;
+  min-height: 34px;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  outline: none;
+  text-align: left;
+  font-size: 13.5px;
+}
+.menu-item:is(:hover, :focus) { background: var(--hover); }
+.menu-item:focus-visible { box-shadow: inset 0 0 0 2px var(--focus); }
+.menu-item:disabled { color: var(--muted-ink); background: none; opacity: .6; }
+.menu-item.danger { color: var(--bad); }
+.menu-gap { height: 9px; }
+.menu-note { padding: 7px 10px; font-size: 12.5px; color: var(--muted-ink); }
+/* Cards in the text wait while a popover is open, so nothing sits on another. */
+.popover-open .cm-tooltip { visibility: hidden; }
+
+/* ---- Decisions ---- */
+
+.decision {
+  position: fixed;
+  inset: 0;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 32px);
+  margin: auto;
+  padding: 23px;
+  overflow: auto;
+  border: 1px solid var(--popover-edge);
+  border-radius: 24px;
+  outline: none;
+  color: var(--ink);
+  background: var(--decision);
+  box-shadow: var(--decision-shadow);
+  font: 14px/1.5 Inter, -apple-system, system-ui, sans-serif;
+}
+.decision::backdrop { background: var(--scrim); }
+.decision h2 { font-size: 18px; font-weight: 600; letter-spacing: -.02em; overflow-wrap: anywhere; }
+.decision h2 ~ p { margin-top: 9px; overflow-wrap: anywhere; }
+.decision .panel-actions { margin-top: 23px; }
+
+/* ---- Buttons and fields ---- */
+
+.btn {
+  display: inline-flex;
+  min-height: 32px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 5px 14px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
+}
+.btn-primary { color: var(--on-primary); background: var(--primary); }
+.btn-primary:hover { background: var(--primary-hover); }
+.btn-secondary { color: var(--muted-ink); font-weight: 500; }
+.btn-secondary:hover { color: var(--ink); background: var(--hover); }
+.btn-danger { color: white; background: #af332a; }
+.btn-danger:hover { background: #942a22; }
+.btn:disabled { color: var(--disabled-ink); background: var(--disabled); }
+.btn-secondary:disabled { background: none; opacity: .6; }
+
+:where(.layer, .popover, .decision, .classic-dialog, .classic-column)
+  :where(input:not([type=checkbox], [type=radio], [type=range], [data-cell], .pdf-pane input), textarea, select) {
+  padding: 7px 11px;
+  border: 1px solid var(--panel-edge);
+  border-radius: 10px;
+  color: var(--ink);
+  background-color: var(--field);
+}
+:is(.layer, .popover, .decision, .classic-dialog, .classic-column) ::placeholder { color: var(--muted-ink); opacity: 1; }
+:is(.layer, .popover, .decision, .classic-dialog, .classic-column) :is(input, textarea, select):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 0;
+}
+:is(.layer, .popover, .decision, .classic-dialog, .classic-column, .desk) :is(button, summary, [href]):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+:is(.layer, .popover, .decision, .classic-dialog, .classic-column) { accent-color: #138654; }
+.classic-dialog { --field: var(--surface-hover); }
 
 /* Keep the writing and PDF surfaces opaque above the AppKit backdrop. */
 body.native-glass-active { background:transparent; }
@@ -230,8 +436,10 @@ body.native-glass-active { background:transparent; }
   border: 2px solid transparent;
   background-clip: content-box;
 }
-:is(.layers-workspace, .tool-layer) * { scrollbar-width:none; }
-:is(.layers-workspace, .tool-layer) ::-webkit-scrollbar { display:none; }
+:is(.layers-workspace, .layer, .popover) * { scrollbar-width:none; }
+:is(.layers-workspace, .layer, .popover) ::-webkit-scrollbar, .popover::-webkit-scrollbar { display:none; }
+/* Classic's toolbar leaves room for the window buttons, which full screen takes away. */
+.window-controls .classic-header { padding-left:96px; }
 ::-webkit-scrollbar-track {
   background: transparent;
 }

@@ -22,7 +22,7 @@ const title = computed(() => `Recompile (${shortcut})`);
       <Icon :name="state.compiling ? 'progress_activity' : 'refresh'" :size="18" :class="{ spin: state.compiling }" />
       <span>{{ state.compiling ? "Compiling…" : "Recompile" }}</span>
     </button>
-    <Dropdown align="right" width="17rem">
+    <Dropdown label="Compile options" :width="272">
       <template #trigger="{ toggle }">
         <button
           class="flex h-8 items-center rounded-r-full border-l border-white/25 bg-accent pr-2 pl-1.5 text-white hover:bg-accent-hover"

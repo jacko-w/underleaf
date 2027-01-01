@@ -1,9 +1,15 @@
-import { h } from "vue";
+import { createSSRApp, h, type Component } from "vue";
 import { renderToString } from "vue/server-renderer";
 import { afterEach, expect, it, vi } from "vitest";
+import { hostKey } from "../lib/host";
 import { imagePreview } from "../lib/imagePreview";
+import type { Tool } from "../lib/layers";
 import { state } from "../lib/state";
 import ImagePreview from "./ImagePreview.vue";
+
+/** Renders a tool as its side panel. */
+const inPanel = (id: Tool, side: "left" | "right", view: Component) => renderToString(
+  createSSRApp({ render: () => h(view) }).provide(hostKey, { id, kind: "panel", side, close() {} }));
 
 afterEach(() => {
   imagePreview.value = null;
@@ -15,11 +21,11 @@ afterEach(() => {
 
 it("only offers source editing for a manuscript figure", async () => {
   imagePreview.value = { path: "figures/test.png" };
-  const file = await renderToString(h(ImagePreview));
+  const file = await inPanel("figure", "right", ImagePreview);
   expect(file).toContain("figures/test.png");
   expect(file).not.toContain("Edit source");
   imagePreview.value = { path: "figures/test.png", edit: vi.fn() };
-  expect(await renderToString(h(ImagePreview))).toContain("Edit source");
+  expect(await inPanel("figure", "right", ImagePreview)).toContain("Edit source");
 });
 
 it("keeps creation and nested file actions inside Files", async () => {
@@ -30,10 +36,13 @@ it("keeps creation and nested file actions inside Files", async () => {
   ] }];
   state.expanded.plots = true;
   state.ui.fileModal = "file";
-  const html = await renderToString(h(Sidebar, { compact: true }));
+  const html = await inPanel("files", "left", Sidebar);
   expect(html).toContain("Actions for a.png");
   expect(html).toContain("File name");
   expect(html).not.toContain('role="dialog"');
+  // Its tabs are in the window buttons' row, above what scrolls.
+  expect(html.indexOf("panel-bar")).toBeLessThan(html.indexOf("Outline"));
+  expect(html.indexOf("Outline")).toBeLessThan(html.indexOf("panel-scroll"));
 });
 
 it("offers folder access directly and lists recent projects newest first", async () => {

@@ -6,27 +6,27 @@ import {
   attach, chat, checks, detach, discardPreview, newConversation, prepare, research, send, stop, visibleSections,
   type Excerpt, type Folder, type Target,
 } from "../lib/chat";
+import { closeTool, openSettings } from "../lib/desk";
+import { useHost } from "../lib/host";
 import { errorMessage } from "../lib/ipc";
+import { decide } from "../lib/overlay";
 import { choiceLabel, choiceProblem, PROVIDERS, providers, type Choice } from "../lib/providers";
 import { settings } from "../lib/settings";
 import { flushSave, gotoLocation, state } from "../lib/store";
 import { verify } from "../lib/verify";
 import AttachmentPicker from "./AttachmentPicker.vue";
 import Btn from "./Btn.vue";
-import ConfirmModal from "./ConfirmModal.vue";
 import Icon from "./Icon.vue";
+import Panel from "./Panel.vue";
 import ProviderPicker from "./ProviderPicker.vue";
 import SectionPicker from "./SectionPicker.vue";
 import VerifyRun from "./VerifyRun.vue";
 
-defineProps<{ compact?: boolean }>();
-defineEmits<{ close: [] }>();
+const compact = useHost().kind === "panel";
 
 const choice = computed(() => settings.aiChoice.research);
 const provider = computed(() => PROVIDERS[choice.value.provider]);
 const problem = computed(() => providers.list ? choiceProblem(providers.list, choice.value, "research") : "");
-/** A choice that would end the conversation, waiting to be confirmed. */
-const next = ref<Choice>();
 const scopeOpen = ref(false);
 const foldersOpen = ref(false);
 const folders = ref<Folder[]>([]);
@@ -35,7 +35,8 @@ const numbers = ref<InstanceType<typeof VerifyRun>>();
 const numbersOpen = ref(!!verify.research);
 const attached = computed(() => chat.attachments.map(a => a.value));
 const shown = ref<{ key: string; excerpt: Excerpt }>();
-const scroller = ref<HTMLElement>();
+const panel = ref<InstanceType<typeof Panel>>();
+const scroller = computed(() => panel.value?.scroller);
 
 const model = computed(() => (!chat.ended && chat.model) || choiceLabel(providers.list, choice.value));
 const goesStraight = computed(() => chat.turns.length > 0 && !chat.ended && !chat.attachments.length);
@@ -63,15 +64,15 @@ function submit() {
   if (providers.list && !problem.value) void prepare(choice.value, save);
 }
 
-function choose(picked: Choice) {
-  if (chat.turns.length && !chat.ended) next.value = picked;
-  else settings.aiChoice.research = picked;
-}
-
-function confirmChoice() {
-  if (next.value) settings.aiChoice.research = next.value;
-  next.value = undefined;
-  reset();
+async function choose(picked: Choice) {
+  const ends = chat.turns.length && !chat.ended;
+  if (ends && !(await decide({
+    title: "Start a new conversation?",
+    message: "Changing the provider, model or effort ends this conversation.",
+    confirm: "Start new conversation",
+  }))) return;
+  settings.aiChoice.research = picked;
+  if (ends) reset();
 }
 
 function keys(event: KeyboardEvent) {
@@ -150,11 +151,6 @@ function reset() {
   shown.value = undefined;
 }
 
-function openSettings() {
-  state.ui.settingsTab = "ai";
-  state.ui.settingsOpen = true;
-}
-
 // Follow the answer unless the author has scrolled back.
 watch(() => [chat.turns, chat.preview], async () => {
   const box = scroller.value;
@@ -172,20 +168,22 @@ onMounted(() => {
 </script>
 
 <template>
-  <aside aria-label="Research" class="flex w-[clamp(300px,26vw,410px)] shrink-0 flex-col border-r border-divider bg-toolbar text-[13px] text-surface-fg">
-    <header class="flex shrink-0 items-center gap-1" :class="compact ? 'py-1 pl-2' : 'h-9 border-b border-divider px-3'">
-      <h2 class="font-semibold">Research</h2>
+  <Panel ref="panel" title="Ask" class="text-[13px]"
+    :class="{ 'w-[clamp(300px,26vw,410px)] shrink-0 border-r border-divider bg-toolbar text-surface-fg': !compact }">
+    <template #controls>
+    <header class="flex min-w-0 flex-1 items-center gap-1" :class="{ 'h-9 shrink-0 grow-0 border-b border-divider px-3': !compact }">
+      <h2 v-if="!compact" class="font-semibold">Ask</h2>
       <span class="min-w-0 flex-1 truncate text-[11px] text-surface-muted">{{ model }}</span>
       <button class="tool" title="New conversation" aria-label="New conversation" @click="reset">
         <Icon name="add_comment" :size="17" />
       </button>
-      <button v-if="!compact" class="tool" title="Close research" aria-label="Close research" @click="$emit('close')">
+      <button v-if="!compact" class="tool" title="Close Ask" aria-label="Close Ask" @click="closeTool('ask')">
         <Icon name="close" :size="18" />
       </button>
-      <slot />
     </header>
+    </template>
 
-    <div ref="scroller" class="min-h-0 flex-1 overflow-auto p-3">
+    <div :class="{ 'p-3': !compact }">
       <button class="flex w-full items-center gap-1 text-left font-semibold" :aria-expanded="scopeOpen" @click="scopeOpen = !scopeOpen">
         <Icon :name="scopeOpen ? 'expand_more' : 'chevron_right'" :size="16" />
         {{ summary }}
@@ -289,13 +287,13 @@ onMounted(() => {
       </div>
     </div>
 
-    <footer class="flex shrink-0 flex-col gap-2 border-t border-divider p-3">
+    <template #pinned><div class="flex shrink-0 flex-col gap-2" :class="{ 'border-t border-divider px-3 pt-3': !compact }">
       <p v-if="chat.error" role="alert" class="text-danger">{{ chat.error }}</p>
       <div><ProviderPicker :choice="choice" place="research" :disabled="chat.running" @choose="choose" /></div>
       <p v-if="providers.error" role="alert" class="text-danger">{{ providers.error }}</p>
       <template v-if="problem">
         <p role="alert" class="text-danger">{{ problem }}</p>
-        <div><Btn @click="openSettings">Open Settings</Btn></div>
+        <div><Btn @click="openSettings('ai')">Open Settings</Btn></div>
       </template>
       <template v-else>
         <div class="flex flex-wrap gap-1">
@@ -308,24 +306,21 @@ onMounted(() => {
           </button>
         </div>
         <textarea v-model="chat.question" aria-label="Question" rows="3" maxlength="4000" placeholder="Ask about the chosen text and code"
-          class="field resize-y" @input="discardPreview" @keydown="keys" />
-        <div class="flex items-center gap-2">
+          class="resize-none" @input="discardPreview" @keydown="keys" />
+      </template>
+      </div>
+      <div v-if="!problem" class="flex shrink-0 items-center gap-2 pt-2" :class="{ 'px-3 pb-3': !compact }">
           <Btn v-if="chat.running" @click="stop">Stop</Btn>
           <Btn v-else variant="primary" :disabled="!providers.list || !chat.question.trim() || chat.preparing || !!chat.preview" @click="submit">
             {{ goesStraight ? "Send" : "Preview" }}
           </Btn>
           <span class="text-[11px] text-surface-muted">Read only. Images are not sent.</span>
-        </div>
-      </template>
-    </footer>
-    <ConfirmModal v-if="next" title="Start a new conversation?" confirm-label="Start new conversation"
-      message="Changing the provider, model or effort ends this conversation."
-      @close="next = undefined" @confirm="confirmChoice" />
-  </aside>
+      </div>
+    </template>
+  </Panel>
 </template>
 
 <style scoped>
-.field { border:1px solid var(--surface-border); border-radius:8px; background:var(--surface); color:var(--surface-fg); padding:4px 8px; }
 .preview {
   flex:none; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere;
   border-radius:10px; padding:8px; background:var(--sidebar-hover); font:11.5px/1.5 Menlo, monospace;

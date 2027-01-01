@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { allFiles, editorBridge, openFile, replaceInProject, state, syncContentFromEditor } from "../lib/store";
+import { useDraft } from "../lib/drafts";
+import { showSource } from "../lib/desk";
 import { ipc } from "../lib/ipc";
 import { normalizeNewlines } from "../lib/editorSessions";
 import { findMatches, searchable, type Match } from "../lib/projectSearch";
 import Btn from "./Btn.vue";
-import Modal from "./Modal.vue";
+import Icon from "./Icon.vue";
+import Panel from "./Panel.vue";
 
 const LIMIT = 1000;
 
@@ -18,10 +21,10 @@ interface Result {
 }
 
 const field = ref<HTMLInputElement>();
-const query = ref("");
-const matchCase = ref(false);
-const wholeWord = ref(false);
-const replacement = ref("");
+const query = useDraft("search", () => "");
+const matchCase = useDraft("search-case", () => false);
+const wholeWord = useDraft("search-word", () => false);
+const replacement = useDraft("search-replacement", () => "");
 /** Files that `state.texts` doesn't hold, read from disk. */
 const loaded = ref<Record<string, string>>({});
 const skipped = ref(0);
@@ -119,7 +122,7 @@ async function show(path: string, match: Match) {
   if (busy.value) return;
   await openFile(path);
   if (state.openPath !== path) return;
-  if (state.ui.layout === "pdf") state.ui.layout = "split";
+  showSource();
   await nextTick();
   editorBridge.goto?.(match.line, match.column, match.to - match.from);
 }
@@ -143,24 +146,28 @@ async function replace(e: MouseEvent) {
 onMounted(async () => {
   syncContentFromEditor();
   await nextTick();
-  field.value?.focus();
+  field.value?.select();
   await load();
 });
 onBeforeUnmount(() => clearTimeout(timer));
 </script>
 
 <template>
-  <Modal layer own-scroll title="Find in project" width="36rem" @close="state.ui.projectSearch = false">
-    <div class="flex min-h-0 flex-col gap-2 px-5 pb-4 text-[13px]">
-      <input ref="field" v-model="query" type="search" autofocus aria-label="Find in project" placeholder="Find" />
-      <div class="flex gap-4">
+  <Panel title="Find in project" width="36rem">
+    <template #controls>
+      <label class="search"><Icon name="search" :size="17" />
+        <input ref="field" v-model="query" type="search" autofocus aria-label="Find in project" placeholder="Search" />
+      </label>
+    </template>
+    <div class="flex flex-col gap-2 text-[13px]">
+      <div class="flex gap-4 px-1">
         <label class="flex items-center gap-1.5"><input v-model="matchCase" type="checkbox" /> Match case</label>
         <label class="flex items-center gap-1.5"><input v-model="wholeWord" type="checkbox" /> Whole word</label>
       </div>
       <input v-model="replacement" aria-label="Replace with" placeholder="Replace with" />
       <p v-if="skipped" class="text-surface-muted">Skipped {{ skipped }} unreadable {{ skipped === 1 ? "file" : "files" }}.</p>
       <p v-if="truncated" class="text-surface-muted">Showing the first {{ LIMIT }} matches. Narrow the search to replace.</p>
-      <div class="min-h-0 flex-1 overflow-auto">
+      <div>
         <section v-for="result in results" :key="result.path" class="mb-2">
           <h3 class="break-all font-semibold">{{ result.path }}</h3>
           <div v-for="match in result.matches" :key="match.from" class="flex items-start gap-2 rounded-lg px-1 hover:bg-sidebar-hover">
@@ -176,25 +183,17 @@ onBeforeUnmount(() => clearTimeout(timer));
         </section>
         <p v-if="query && !loading && !pending && !total" class="text-surface-muted">No matches</p>
       </div>
-      <div class="flex justify-end">
-        <Btn variant="primary" :disabled="!count || truncated || pending || loading || busy" @click="replace">
-          {{ confirming ? "Confirm replace" : `Replace ${count} in ${selected.length} ${selected.length === 1 ? "file" : "files"}` }}
-        </Btn>
-      </div>
     </div>
-  </Modal>
+    <template #actions>
+      <Btn variant="primary" :disabled="!count || truncated || pending || loading || busy" @click="replace">
+        {{ confirming ? "Confirm replace" : `Replace ${count} in ${selected.length} ${selected.length === 1 ? "file" : "files"}` }}
+      </Btn>
+    </template>
+  </Panel>
 </template>
 
 <style scoped>
-input:not([type="checkbox"]) {
-  width: 100%;
-  border-radius: 8px;
-  border: 1px solid var(--surface-border);
-  background: var(--surface);
-  padding: 4px 8px;
-  outline: none;
-}
-input:not([type="checkbox"]):focus {
-  border-color: var(--accent, currentColor);
-}
+.search { position:relative; flex:1; min-width:0; }
+.search :deep(.material-symbols-outlined) { position:absolute; left:10px; top:50%; translate:0 -50%; color:var(--surface-muted); }
+.search input { width:100%; padding-left:32px; }
 </style>

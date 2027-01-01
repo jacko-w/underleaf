@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, reactive, ref, watch } from "vue";
+import { computed, nextTick, ref, toRefs, watch } from "vue";
+import { useDraft } from "../lib/drafts";
 import { loadsPackage } from "../lib/references";
 import { notify, projectReferences, state } from "../lib/store";
 import {
@@ -12,16 +13,22 @@ import Dropdown from "./Dropdown.vue";
 import Icon from "./Icon.vue";
 import MenuItem from "./MenuItem.vue";
 
-const props = defineProps<{ editing: { source: string; indent: string } | null; inside: boolean }>();
-const emit = defineEmits<{ insert: [block: string]; replace: [text: string]; back: []; dirty: [value: boolean] }>();
+const props = defineProps<{ name: string; editing: { source: string; indent: string } | null; inside: boolean }>();
+const emit = defineEmits<{ insert: [block: string]; replace: [text: string]; discard: []; back: []; dirty: [value: boolean] }>();
 
 const parsed = props.editing && parseTabular(props.editing.source);
 const reason = parsed && "reason" in parsed ? parsed.reason : "";
-const table = reactive<Table>(parsed && "table" in parsed ? parsed.table : {
-  align: ["l", "l", "l"], bars: [0, 0, 0, 0],
-  rows: Array.from({ length: 3 }, () => ["", "", ""]), rules: [[], [], [], []],
-});
-const lines = ref<Lines>(props.editing ? "keep" : "booktabs");
+/** `opening` is how it looked before any edit. */
+const draft = useDraft(props.name, () => ({
+  table: (parsed && "table" in parsed ? parsed.table : {
+    align: ["l", "l", "l"], bars: [0, 0, 0, 0],
+    rows: Array.from({ length: 3 }, () => ["", "", ""]), rules: [[], [], [], []],
+  }) as Table,
+  lines: (props.editing ? "keep" : "booktabs") as Lines,
+  caption: "", placement: "htbp", label: undefined as string | undefined, opening: "",
+}));
+const table = draft.value.table;
+const { lines, caption, placement, label: editedLabel } = toRefs(draft.value);
 const output = computed(() => withLines(table, lines.value));
 
 const alignments: Record<Align, { icon: string; label: string; css: "left" | "center" | "right"; next: Align }> = {
@@ -31,9 +38,6 @@ const alignments: Record<Align, { icon: string; label: string; css: "left" | "ce
 };
 
 const labels = new Set(projectReferences().labels.map(label => label.key));
-const caption = ref("");
-const placement = ref("htbp");
-const editedLabel = ref<string>();
 const suggestion = computed(() => {
   const stem = caption.value.toLowerCase().replace(/\\[a-z]+/g, " ")
     .replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "").slice(0, 30);
@@ -48,9 +52,9 @@ const label = computed({
 });
 
 const snapshot = () => JSON.stringify([output.value, caption.value, label.value, placement.value]);
-const opening = snapshot();
-const changed = computed(() => snapshot() !== opening);
-watch(changed, value => emit("dirty", value));
+draft.value.opening ||= snapshot();
+const changed = computed(() => snapshot() !== draft.value.opening);
+watch(changed, value => emit("dirty", value), { immediate: true });
 
 const badCell = computed(() => {
   for (const [r, row] of table.rows.entries()) {
@@ -131,7 +135,7 @@ function onPaste(event: ClipboardEvent, row: number, column: number) {
                   :title="`Aligned ${alignments[align].label}`" @click="table.align[c] = alignments[align].next">
                   <Icon :name="alignments[align].icon" :size="16" />
                 </button>
-                <Dropdown width="12rem">
+                <Dropdown label="Column actions" :width="192">
                   <template #trigger="{ toggle }">
                     <button class="rounded p-1 hover:bg-sidebar-hover" :aria-label="`Column ${c + 1} actions`" @click="toggle">
                       <Icon name="more_horiz" :size="16" />
@@ -148,7 +152,7 @@ function onPaste(event: ClipboardEvent, row: number, column: number) {
         <tbody>
           <tr v-for="(row, r) in table.rows" :key="r">
             <th class="w-8">
-              <Dropdown width="12rem">
+              <Dropdown label="Row actions" :width="192">
                 <template #trigger="{ toggle }">
                   <button class="rounded p-1 hover:bg-sidebar-hover" :aria-label="`Row ${r + 1} actions`" @click="toggle">
                     <Icon name="more_vert" :size="16" />
@@ -161,7 +165,7 @@ function onPaste(event: ClipboardEvent, row: number, column: number) {
             </th>
             <td v-for="(_, c) in row" :key="c" class="p-0.5">
               <input v-model="table.rows[r][c]" :data-cell="`${r}-${c}`" :aria-label="`Row ${r + 1}, column ${c + 1}`"
-                class="w-full min-w-24 rounded-lg bg-sidebar-hover px-2 py-1.5" :style="{ textAlign: alignments[table.align[c]].css }"
+                class="w-full min-w-24 rounded-lg bg-[var(--field)] px-2 py-1.5" :style="{ textAlign: alignments[table.align[c]].css }"
                 spellcheck="false" autocomplete="off" @keydown="onKey($event, r, c)" @paste="onPaste($event, r, c)" />
             </td>
           </tr>
@@ -181,7 +185,7 @@ function onPaste(event: ClipboardEvent, row: number, column: number) {
     <template v-else>
       <textarea v-model="caption" rows="2" class="mt-2" aria-label="Caption" placeholder="Caption (LaTeX)" />
       <label class="mt-2 flex items-center gap-3">Label
-        <input v-model="label" aria-label="Table label" class="min-w-0 flex-1 rounded-lg bg-sidebar-hover px-3 py-2" />
+        <input v-model="label" aria-label="Table label" class="min-w-0 flex-1" />
       </label>
       <p v-if="!caption.trim()" class="mt-1 text-surface-muted">The label is added only with a caption.</p>
       <label class="mt-2 flex items-center justify-between">Placement
@@ -195,7 +199,8 @@ function onPaste(event: ClipboardEvent, row: number, column: number) {
       </label>
     </template>
     <div class="mt-3 flex items-center justify-between gap-3">
-      <span class="text-surface-muted">{{ problem }}</span>
+      <span class="mr-auto text-surface-muted">{{ problem }}</span>
+      <Btn v-if="changed" @click="emit('discard')">Discard</Btn>
       <Btn variant="primary" :disabled="(!!editing && !changed) || !!problem" @click="submit">{{ editing ? "Update table" : "Insert table" }}</Btn>
     </div>
   </div>

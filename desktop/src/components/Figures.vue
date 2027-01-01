@@ -106,7 +106,7 @@ onBeforeUnmount(() => {
       </label>
       <textarea v-model="caption" rows="2" aria-label="Caption" placeholder="Caption (LaTeX)" />
       <label class="mt-2 flex items-center gap-3">Label
-        <input v-model="label" aria-label="Figure label" class="min-w-0 flex-1 rounded-lg bg-sidebar-hover px-3 py-2" />
+        <input v-model="label" aria-label="Figure label" class="min-w-0 flex-1" />
       </label>
       <p v-if="!caption.trim()" class="mt-1 text-surface-muted">The label is added only with a caption.</p>
     </template>

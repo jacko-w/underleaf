@@ -1,125 +1,146 @@
 <script setup lang="ts">
-import { nextTick, ref, shallowRef, watch } from "vue";
+// Every Insert tool, as tabs of one view. What they make goes in at the caret as it is then, so
+// the text can be edited while one is open.
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from "vue";
+import { openTool, scene } from "../lib/desk";
+import { dropDraft } from "../lib/drafts";
+import { useHost } from "../lib/host";
+import { toolIds, tools } from "../lib/layers";
 import { editorBridge, notify, state } from "../lib/store";
 import { gotoLocation } from "../lib/sync";
 import { findTabular } from "../lib/table";
-import { inMath, mathSource, onOwnLines, writingTools, type MathStyle, type WritingTool } from "../lib/writing";
-import Modal from "./Modal.vue";
+import { inMath, mathSource, onOwnLines, type MathStyle } from "../lib/writing";
 import Symbols from "./Symbols.vue";
 import EquationBuilder from "./EquationBuilder.vue";
 import Citations from "./Citations.vue";
 import Figures from "./Figures.vue";
+import Panel from "./Panel.vue";
 import References from "./References.vue";
 import Tables from "./Tables.vue";
-import Btn from "./Btn.vue";
 
-defineProps<{ tool: WritingTool }>();
-const selection = editorBridge.selection?.();
-const doc = editorBridge.getContent?.() ?? "";
-const inside = !!selection && inMath(doc.slice(0, selection.position));
-const before = selection ? doc.charAt(selection.position - 1) : "";
-const after = selection ? doc.charAt(selection.position + selection.text.length) : "";
+const host = useHost();
+const tabs = toolIds.filter(id => tools[id].view);
 
-// A selection that holds a table edits it, so a new one never overwrites it.
-const selectedTable = /\\(?:begin|end)\{(?:tabular\*?|tabularx|longtable|array)\}/.exec(selection?.text ?? "");
-const range = selection ? findTabular(doc, selection.position + (selectedTable?.index ?? 0)) : null;
-const editing = range && {
-  ...range,
-  source: doc.slice(range.from, range.to),
-  indent: /^[ \t]*/.exec(doc.slice(doc.lastIndexOf("\n", range.from - 1) + 1, range.from))![0],
-};
-
-// Grid edits survive tab switches; anything that closes the dialog asks first.
+interface Editing { from: number; to: number; source: string; indent: string }
+/** What is around the caret. */
+function look() {
+  const selection = editorBridge.selection?.();
+  const doc = editorBridge.getContent?.() ?? "";
+  if (!selection) return { inside: false, text: "", before: "", after: "", editing: null };
+  // A selection that holds a table edits it, so a new one never overwrites it.
+  const held = /\\(?:begin|end)\{(?:tabular\*?|tabularx|longtable|array)\}/.exec(selection.text);
+  const range = findTabular(doc, selection.position + (held?.index ?? 0));
+  const editing: Editing | null = range && {
+    ...range,
+    source: doc.slice(range.from, range.to),
+    indent: /^[ \t]*/.exec(doc.slice(doc.lastIndexOf("\n", range.from - 1) + 1, range.from))![0],
+  };
+  return {
+    inside: inMath(doc.slice(0, selection.position)),
+    text: selection.text,
+    before: doc.charAt(selection.position - 1),
+    after: doc.charAt(selection.position + selection.text.length),
+    editing,
+  };
+}
+const caret = shallowRef(look());
+// A table keeps its edits until they are used or discarded, so the caret can't swap it meanwhile.
 const unsaved = ref(false);
-const pending = shallowRef<() => void>();
-function leave(action: () => void) {
-  if (unsaved.value) pending.value = action;
-  else action();
+const table = shallowRef(caret.value.editing);
+const round = ref(0);
+const draft = computed(() => `table:${table.value?.source ?? "new"}`);
+function refresh() {
+  caret.value = look();
+  if (!unsaved.value) table.value = caret.value.editing;
+}
+let waiting: ReturnType<typeof setTimeout> | undefined;
+watch([() => state.openPath, () => host.id, () => state.cursor.line, () => state.cursor.col], () => {
+  clearTimeout(waiting);
+  waiting = setTimeout(refresh, 80);
+});
+onBeforeUnmount(() => clearTimeout(waiting));
+
+function startTable() {
+  dropDraft(draft.value);
+  unsaved.value = false;
+  round.value++;
+  refresh();
 }
 
-watch([() => state.openPath, () => state.info], () => state.ui.writingTool = null);
-
-function dismiss() {
-  state.ui.writingTool = null;
-  nextTick(() => editorBridge.focus?.());
-}
-
-function close() {
-  leave(dismiss);
-}
-
-function put(text: string) {
-  const current = editorBridge.selection?.();
-  if (current && current.position === selection?.position && current.text === selection.text) {
-    editorBridge.replaceSelection?.(text);
-  }
-  dismiss();
+/** Back to the text, which a covering panel or a dialog would hide. */
+function done() {
+  if (host.kind === "dialog" || scene.value.cover) host.close();
+  void nextTick(() => editorBridge.focus?.());
 }
 
 function insert(text: string) {
-  leave(() => put(text));
+  if (!editorBridge.selection?.()) {
+    notify("Open a text file and place the caret first.");
+    return false;
+  }
+  editorBridge.replaceSelection?.(text);
+  refresh();
+  done();
+  return true;
 }
-
 function insertBlock(block: string) {
-  insert(onOwnLines(block, before, after));
+  const { before, after } = look();
+  return insert(onOwnLines(block, before, after));
 }
-
-function goTo(path: string, line: number, column: number) {
-  leave(() => {
-    dismiss();
-    void gotoLocation(path, line, column);
-  });
+function insertMath(tex: string, style: MathStyle = "inline") {
+  const { inside, after } = look();
+  return insert(mathSource(tex, inside ? "bare" : style === "bare" ? "inline" : style, after));
 }
-
+function insertEquation(tex: string, style: MathStyle) {
+  if (insertMath(tex, style)) dropDraft("equation");
+}
 function insertTable(block: string) {
-  put(onOwnLines(block, before, after));
+  if (insertBlock(block)) startTable();
 }
 
 function replaceTable(text: string) {
-  const { from, to, source } = editing!;
-  if (!editorBridge.applyChanges?.([{ from, to, expected: source, insert: text }])) {
-    notify("The table changed. Reopen it to edit.", "error");
+  const { from, source } = table.value!;
+  // It may have moved since it was opened, but it must still be the same table, and the only one.
+  const doc = editorBridge.getContent?.() ?? "";
+  const at = doc.startsWith(source, from) ? from : doc.indexOf(source);
+  const unique = at === from || (at >= 0 && doc.indexOf(source, at + 1) < 0);
+  if (!unique || !editorBridge.applyChanges?.([{ from: at, to: at + source.length, expected: source, insert: text }])) {
+    notify("The table changed. Discard these edits to read it again.", "error");
+    return;
   }
-  dismiss();
+  startTable();
+  done();
 }
 
-function insertMath(tex: string, style: MathStyle = "inline") {
-  insert(mathSource(tex, inside ? "bare" : style, after));
+function goTo(path: string, line: number, column: number) {
+  if (host.kind === "dialog") host.close();
+  void gotoLocation(path, line, column);
 }
 </script>
 
 <template>
-  <Modal title="Insert" :width="tool === 'tables' ? '52rem' : '32rem'" @close="close">
-    <div class="writing px-5 pb-5 text-[13px]">
-      <div class="mb-4 flex rounded-xl bg-sidebar-hover p-1">
-        <button v-for="(label, id) in writingTools" :key="id" class="flex-1 rounded-lg py-1.5 font-medium"
-          :aria-pressed="tool === id" :class="{ 'bg-surface shadow-sm': tool === id }"
-          @click="state.ui.writingTool = id">{{ label }}</button>
-      </div>
-      <div v-if="pending" class="mb-4 flex items-center justify-end gap-2" role="alert">
-        <span class="mr-auto">Discard your table edits?</span>
-        <Btn @click="pending = undefined">Keep editing</Btn>
-        <Btn variant="danger" @click="pending()">Discard</Btn>
+  <Panel title="Insert" :width="host.id === 'table' ? '52rem' : '32rem'">
+    <div class="writing">
+      <div class="tabs">
+        <button v-for="id in tabs" :key="id" class="tab" :aria-pressed="host.id === id" @click="openTool(id)">{{ tools[id].label }}</button>
       </div>
       <KeepAlive>
-        <Symbols v-if="tool === 'symbols'" @insert="insertMath" />
-        <EquationBuilder v-else-if="tool === 'equations'" :initial="selection?.text ?? ''" :inside @insert="insertMath" />
-        <Citations v-else-if="tool === 'citations'" @insert="insert" />
-        <Figures v-else-if="tool === 'figures'" :inside @insert="insertBlock" />
-        <Tables v-else-if="tool === 'tables'" :editing :inside @insert="insertTable" @replace="replaceTable"
-          @back="close" @dirty="unsaved = $event" />
-        <References v-else @insert="insert" @go="goTo" />
+        <Symbols v-if="host.id === 'symbols'" @insert="insertMath" />
+        <EquationBuilder v-else-if="host.id === 'equations'" :initial="caret.text" :inside="caret.inside" @insert="insertEquation" />
+        <Citations v-else-if="host.id === 'citations'" @insert="insert" />
+        <Figures v-else-if="host.id === 'figures'" :inside="caret.inside" @insert="insertBlock" />
+        <Tables v-else-if="host.id === 'table'" :key="draft + round" :name="draft" :editing="table" :inside="caret.inside"
+          @insert="insertTable" @replace="replaceTable" @discard="startTable" @back="done" @dirty="unsaved = $event" />
+        <References v-else-if="host.id === 'references'" @insert="insert" @go="goTo" />
       </KeepAlive>
     </div>
-  </Modal>
+  </Panel>
 </template>
 
 <style scoped>
-.writing :deep(input[type=search]), .writing :deep(textarea), .writing :deep(select) {
-  background:var(--sidebar-hover); border-radius:10px; padding:9px 12px;
-}
-.writing :deep(input[type=search]), .writing :deep(textarea) { width:100%; }
-.writing :deep(button:focus-visible), .writing :deep(input:focus), .writing :deep(textarea:focus) {
-  outline:2px solid var(--action-ink); outline-offset:1px;
-}
+.tabs { display:flex; flex-wrap:wrap; gap:2px; margin:0 -4px 14px; }
+.tab { padding:4px 10px; border-radius:14px; font-size:13px; }
+.tab:hover { background:var(--hover); }
+.tab[aria-pressed=true] { background:var(--selected); color:var(--focus); font-weight:550; }
+.writing :deep(:is(input[type=search], textarea)) { width:100%; }
 </style>
