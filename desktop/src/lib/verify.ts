@@ -113,27 +113,22 @@ export interface Run {
   changed: boolean;
 }
 
-/** Where a report is shown: the Verify dialog, or the research panel, which cannot apply. */
-export type Place = "paper" | "research";
-
-export const verify = reactive({ paper: null as Run | null, research: null as Run | null });
+export const verify = reactive({ paper: null as Run | null });
 
 export function resetVerify() {
-  verify.paper = verify.research = null;
+  verify.paper = null;
 }
 
 /** AI may now read only `ids`: a report on anything more is dropped. */
 export function keepVisible(ids: string[]) {
-  for (const place of ["paper", "research"] as const) {
-    if (verify[place]?.sections.some(id => !ids.includes(id))) verify[place] = null;
-  }
+  if (verify.paper?.sections.some(id => !ids.includes(id))) verify.paper = null;
 }
 
 export const textChanged = (run: Run) =>
   Object.entries(run.texts).some(([path, text]) => state.texts[path] !== undefined && state.texts[path] !== text);
 
-export const prepareVerify = (sections: string[], attachments: Attachment[], choice: Choice, apply: boolean) =>
-  invoke<Prepared>("verify_prepare", { sections, attachments, choice, apply });
+export const prepareVerify = (sections: string[], attachments: Attachment[], choice: Choice) =>
+  invoke<Prepared>("verify_prepare", { sections, attachments, choice, apply: true });
 
 export async function sendVerify(id: string, choice: Choice) {
   return invoke<Usage & { report: Report }>("ai_send", { id, choice });

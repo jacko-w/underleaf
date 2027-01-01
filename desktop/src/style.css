@@ -306,6 +306,16 @@ pre {
 .panel > .panel-pinned > :last-child { min-height: 42px; }
 .panel.right > .panel-pinned > :last-child { margin-right: 107px; }
 .panel.left > .panel-pinned > :last-child { margin-left: 60px; }
+/* Ask's composer grows, so the conversation leaves as much room as there is of it. Its own last
+   row sits beside the corner button, which lets the model list open above the whole composer. */
+.panel > .panel-pinned > .ask-composer:last-child { margin-inline: 0; }
+.panel.right .ask-context { margin-right: 103px; }
+.panel.left .ask-context { margin-left: 60px; }
+.panel > .panel-scroll:has(~ .panel-pinned > .ask-composer) {
+  padding-bottom: calc(var(--composer, 150px) + 12px);
+  scroll-padding-bottom: calc(var(--composer, 150px) + 12px);
+  --bottom: black calc(100% - var(--composer, 150px) - 12px), transparent calc(100% - var(--composer, 150px));
+}
 .panel-title { margin-bottom: 10px; font-size: 15px; font-weight: 600; letter-spacing: -.01em; }
 .panel-back {
   display: inline-flex;

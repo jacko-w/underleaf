@@ -1,6 +1,6 @@
 //! The research conversation: one locked-down process of the chosen tool, which can read what the
-//! author chose and nothing else. A message is built here from ids and offsets, shown to the author and sent only
-//! when they click. If what may be read becomes less, the process is killed and forgotten.
+//! author chose and nothing else. The author is shown what is chosen, and a message is built here from
+//! ids and offsets on their click. If what may be read becomes less, the process is killed and forgotten.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -43,7 +43,7 @@ missing from the paper.";
 const NOTICE: &str = "Parts of this manuscript have been redacted by the author. Assess only \
     visible material. Do not infer withheld content or treat it as missing from the paper.";
 
-const STALE: &str = "Build the preview again.";
+const STALE: &str = "Something changed while this was being sent. Send again.";
 const BUSY: &str = "A request is already running.";
 const NOT_AVAILABLE: &str = "Not available.";
 const NO_THREAD: &str = "This thread refers to hidden or changed text.";
@@ -282,6 +282,7 @@ pub(super) struct Context {
 
 #[derive(Debug, Serialize)]
 pub(crate) struct Section {
+    id: String,
     title: String,
     text: String,
 }
@@ -477,6 +478,7 @@ fn described(
             .into_iter()
             .map(|(id, title, ..)| Section {
                 text: visible.section_text(&id),
+                id,
                 title,
             })
             .collect(),

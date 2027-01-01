@@ -1,26 +1,24 @@
 <script setup lang="ts">
-// One Verify paper request: preview, send, then the report. Used by the dialog and by the
-// research panel, which shows the same comparison but cannot apply it.
+// One Verify paper request: preview, send, then the report.
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { ai, type Prepared } from "../lib/ai";
 import type { Attachment } from "../lib/chat";
 import { errorMessage } from "../lib/ipc";
 import { settings } from "../lib/settings";
 import { session, state } from "../lib/store";
-import { prepareVerify, saveFirst, sendVerify, verify, type Place } from "../lib/verify";
+import { prepareVerify, saveFirst, sendVerify, verify } from "../lib/verify";
 import AiPreview from "./AiPreview.vue";
 import VerifyReport from "./VerifyReport.vue";
 
-const props = defineProps<{ place: Place; sections: string[]; attachments: Attachment[] }>();
+const props = defineProps<{ sections: string[]; attachments: Attachment[] }>();
 
 const prepared = ref<Prepared>();
 const preparing = ref(false);
 const running = ref(false);
 const sent = ref(false);
 const failed = ref("");
-const run = computed(() => verify[props.place]);
-// The research panel's check goes to whoever the panel's conversation goes to.
-const choice = computed(() => settings.aiChoice[props.place === "paper" ? "verify" : "research"]);
+const run = computed(() => verify.paper);
+const choice = computed(() => settings.aiChoice.verify);
 // The sources as they are when the preview is built.
 let texts: Record<string, string> = {};
 let asked: string[] = [];
@@ -42,7 +40,7 @@ async function preview() {
     await saveFirst();
     const snapshot = Object.fromEntries(Object.entries(state.texts).filter(([path]) => path.endsWith(".tex")));
     const sections = [...props.sections];
-    const next = await prepareVerify(sections, props.attachments, choice.value, props.place === "paper");
+    const next = await prepareVerify(sections, props.attachments, choice.value);
     if (built !== revision) return;
     prepared.value = next;
     texts = snapshot;
@@ -60,12 +58,12 @@ async function send() {
   const generation = session.generation;
   running.value = sent.value = true;
   failed.value = "";
-  verify[props.place] = null;
+  verify.paper = null;
   const { id, choice: { provider } } = prepared.value;
   try {
     const { report, ...usage } = await sendVerify(id, choice.value);
     if (generation !== session.generation) return;
-    verify[props.place] = { provider, report, usage, sections: asked, texts, applied: [], changed: false };
+    verify.paper = { provider, report, usage, sections: asked, texts, applied: [], changed: false };
     prepared.value = undefined;
   } catch (error) {
     failed.value = errorMessage(error);
@@ -87,6 +85,6 @@ defineExpose({ preview, preparing, running });
     <p v-if="prepared?.withheld" class="text-surface-muted">Some selected sections changed or are only partly included.</p>
     <AiPreview v-if="prepared" :prepared="prepared" :running="running" :sent="sent" @send="send" @stop="ai.cancel()" />
     <p v-if="failed" role="alert" class="text-danger">{{ failed }}</p>
-    <VerifyReport v-if="run" :run="run" :apply="place === 'paper'" />
+    <VerifyReport v-if="run" :run="run" apply />
   </div>
 </template>

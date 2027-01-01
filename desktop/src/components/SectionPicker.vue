@@ -1,13 +1,18 @@
 <script setup lang="ts">
 // Chooses which sections of the whole document a feature may read. Nothing is chosen by default.
 import { computed, onMounted, ref, watch } from "vue";
-import { visibility, type Outline, type Use } from "../lib/exporting";
+import { visibility, type Outline, type SectionRow, type Use } from "../lib/exporting";
 import { errorMessage } from "../lib/ipc";
 import { checkState, toggle } from "../lib/sections";
 import { flushSave, notify } from "../lib/store";
 import Btn from "./Btn.vue";
 
-const props = defineProps<{ use: Use }>();
+const props = defineProps<{
+  use: Use;
+  /** A file's name ticks everything in it. */
+  files?: boolean;
+}>();
+defineSlots<{ row?(props: { row: SectionRow }): unknown }>();
 const emit = defineEmits<{ change: [selected: number, ids: string[]] }>();
 
 const outline = ref<Outline>();
@@ -43,6 +48,23 @@ async function save(ids: Set<string>) {
   await load();
 }
 
+const inFile = (path: string) => rows.value.filter(r => r.path === path && !r.blocked).map(r => r.id);
+const whole = (path: string) => inFile(path).length > 0 && inFile(path).every(id => selected.value.has(id));
+const partly = (path: string) => !whole(path) && inFile(path).some(id => selected.value.has(id));
+
+function tickFile(path: string, event: Event) {
+  const box = event.target as HTMLInputElement;
+  const on = !whole(path);
+  box.checked = whole(path);
+  box.indeterminate = partly(path);
+  const next = new Set(selected.value);
+  for (const id of inFile(path)) {
+    if (on) next.add(id);
+    else next.delete(id);
+  }
+  void save(next);
+}
+
 function tick(index: number, event: Event) {
   // Keep showing the saved selection until the new one is stored.
   const box = event.target as HTMLInputElement;
@@ -67,7 +89,14 @@ onMounted(load);
       <p v-for="warning in outline.warnings" :key="warning" class="text-surface-muted">{{ warning }}</p>
       <ul aria-label="Sections" class="min-h-0 overflow-auto">
         <li v-for="(row, i) in rows" :key="row.id">
-          <p v-if="row.path !== rows[i - 1]?.path" class="mt-2 font-mono text-[11px] text-surface-muted">{{ row.path }}</p>
+          <template v-if="row.path !== rows[i - 1]?.path">
+            <label v-if="files" class="mt-2 flex items-center gap-2 py-0.5 font-semibold">
+              <input type="checkbox" :disabled="busy || !inFile(row.path).length" :checked="whole(row.path)"
+                :indeterminate="partly(row.path)" @change="tickFile(row.path, $event)" />
+              <span class="min-w-0 truncate">{{ row.path }}</span>
+            </label>
+            <p v-else class="mt-2 font-mono text-[11px] text-surface-muted">{{ row.path }}</p>
+          </template>
           <label class="flex items-center gap-2 py-0.5" :style="{ paddingLeft: `${row.front ? 0 : (row.level - indent) * 16}px` }">
             <input type="checkbox" :disabled="busy || row.blocked" :checked="checkState(rows, i, selected).checked"
               :indeterminate="checkState(rows, i, selected).mixed" @change="tick(i, $event)" />
@@ -75,6 +104,7 @@ onMounted(load);
             <span v-if="row.state === 'changed'" class="shrink-0 text-danger">Outline changed. Select again.</span>
             <span v-else-if="row.blocked" class="shrink-0 text-surface-muted">Uses a macro that starts sections or loads files.</span>
           </label>
+          <slot name="row" :row="row" />
         </li>
       </ul>
     </template>
