@@ -214,7 +214,7 @@ function dropEmpty() {
       </div>
     </template>
 
-    <div :class="{ 'px-2.5 pb-4': column }">
+    <div :class="{ 'px-2.5 pt-0.5 pb-4': column }">
     <div v-if="problem && !paused" role="alert" class="note">
       {{ problem }}
       <button v-if="review.error?.kind === 'signInRequired'" class="action" :disabled="review.busy" @click="refresh(true)">Sign in</button>
@@ -303,5 +303,4 @@ function dropEmpty() {
 .tool { display:grid; width:28px; height:28px; place-items:center; border-radius:50%; color:var(--muted-ink); }
 :is(.filter, .tool):is(:hover, [aria-expanded=true]) { color:var(--ink); background:var(--hover); }
 .note { margin:0 6px 12px; color:var(--muted-ink); font-size:12.5px; }
-.note .action { margin-left:4px; }
 </style>

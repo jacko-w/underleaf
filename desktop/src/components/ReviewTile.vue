@@ -39,6 +39,7 @@ async function reply() {
   replying.value = true;
   await nextTick();
   field.value?.focus();
+  (field.value?.$el as HTMLElement | undefined)?.scrollIntoView({ block: "nearest" });
 }
 async function leave() {
   replying.value = false;

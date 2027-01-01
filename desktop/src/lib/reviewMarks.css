@@ -34,7 +34,7 @@
   border-radius: 15px;
   color: var(--ink);
   background: var(--popover);
-  box-shadow: var(--popover-shadow);
+  box-shadow: var(--float-shadow);
   font: 500 13px Inter, -apple-system, system-ui, sans-serif;
 }
 .cm-editor .cm-tooltip.comment-selection:hover { color: var(--action-ink); }
