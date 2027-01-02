@@ -49,8 +49,7 @@ const tally = computed(() => {
 
 /** Where the linked value came from. */
 const source = ({ link }: Claim) => link && [
-  link.name, `${link.file}, ${link.selection}${link.calculation ? ` (${link.calculation})` : ""}`, link.figure,
-  link.stale && "results changed since the figure was linked",
+  `${link.file}, ${link.selection}${link.calculation ? ` (${link.calculation})` : ""}`, link.figure,
 ].filter(Boolean).join(" · ");
 
 function jump(path: string, line: number) {
@@ -112,7 +111,9 @@ async function apply() {
         </dl>
         <p class="whitespace-pre-wrap">{{ claim.before }}<mark>{{ claim.number }}</mark>{{ claim.after }}</p>
         <p v-if="claim.reason" class="mt-1.5">{{ claim.reason }}</p>
-        <p class="meta">{{ [claim.section, source(claim)].filter(Boolean).join(" · ") }}</p>
+        <p class="meta">{{ [claim.section, claim.link?.name].filter(Boolean).join(" · ") }}</p>
+        <p v-if="claim.link" class="meta mt-0!">{{ source(claim) }}</p>
+        <p v-if="claim.link?.stale" class="mt-1 text-[12px] text-danger">Results changed since the figure was linked.</p>
         <label v-if="can(claim)" class="mt-2 flex items-center gap-2 font-semibold">
           <input v-model="ticked" type="checkbox" :value="claim.id" :aria-label="`Update ${claim.number} to ${claim.replacement}`" />
           Change to {{ claim.replacement }}

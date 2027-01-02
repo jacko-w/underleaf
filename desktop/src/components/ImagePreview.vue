@@ -142,6 +142,11 @@ img { display:block; max-width:none; max-height:calc(100vh - 254px); object-fit:
 @media (prefers-reduced-motion: no-preference) {
   .zoom { transition:opacity .14s ease; }
 }
+/* Classic's dialog is shorter than the window, and the caption stays in it. */
+.classic-dialog .view { max-height:calc(80vh - 170px); }
+.classic-dialog .view.zoomed { height:calc(80vh - 170px); }
+.classic-dialog img { max-height:calc(80vh - 194px); }
+.classic-dialog .view.zoomed img { max-height:none; }
 figcaption { margin:10px 4px 0; overflow-wrap:anywhere; }
 .caption { font-size:14px; }
 .path { margin-top:2px; font-size:12px; color:var(--muted-ink); }

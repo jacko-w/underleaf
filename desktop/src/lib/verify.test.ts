@@ -120,6 +120,6 @@ it("turns what would be sent into text to read, keeping all of it", () => {
   expect(sent.sections).toEqual([
     { title: "", text: "[REDACTED] notice" }, { title: "Results", text: "The coast was 2.5 degrees warmer." },
   ]);
-  expect(sent.linked).toEqual(["id: r1\nname: Difference\nunits: K\nfilters: region, north"]);
+  expect(sent.linked).toEqual(["name: Difference\nunits: K\nfilters: region, north"]);
   expect(sent.attached).toEqual(["attachment: selection\npath: main.tex\ntext: two\nlines", "not json"]);
 });

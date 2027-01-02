@@ -187,8 +187,8 @@ watch(editing, value => { if (value === null) void refresh(); });
       <ul v-if="links?.length" aria-label="Linked results">
         <li v-for="item in links" :key="item.id" class="tile">
           <button class="block w-full text-left" :aria-label="`Edit ${item.name}`" @click="edit(item)">
-            <span class="flex items-baseline gap-2">
-              <strong class="min-w-0 flex-1 truncate">{{ item.name }}</strong>
+            <span class="flex flex-wrap items-baseline gap-x-2">
+              <strong class="grow">{{ item.name }}</strong>
               <span v-if="item.value !== null" class="text-[15px] font-semibold tabular-nums">{{ item.value }} {{ item.units }}</span>
             </span>
             <span class="mt-1 block text-[12px] text-surface-muted">

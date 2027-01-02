@@ -10,7 +10,7 @@ import { authorName } from "../lib/review";
 import { cancelAutoCompile, flushSave, notify, openProject, state } from "../lib/store";
 import Btn from "./Btn.vue";
 import Decision from "./Decision.vue";
-import LineDiff from "./LineDiff.vue";
+import SyncDiff from "./SyncDiff.vue";
 import Panel from "./Panel.vue";
 
 const host = useHost();
@@ -210,7 +210,7 @@ onMounted(load);
               <span><span class="key added">+</span> This version</span>
             </p>
             <div v-if="file.current !== null && file.saved !== null" class="sheet">
-              <LineDiff :key="`${version.created} ${file.path}`" :before="file.current" :after="file.saved" />
+              <SyncDiff :key="`${version.created} ${file.path}`" :before="file.current" :after="file.saved" />
             </div>
             <p v-else class="note">No preview for this kind of file.</p>
           </template>

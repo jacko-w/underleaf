@@ -136,7 +136,7 @@ export async function sendVerify(id: string, choice: Choice) {
 
 /**
  * What a check would send, as something to read: the manuscript under its headings, then each
- * thing that goes with it. Nothing is left out; a line that can't be read is shown as it is.
+ * thing that goes with it. Only internal ids are left out; a line that can't be read is shown as it is.
  */
 export function sentText(input: string) {
   const cut = (text: string, mark: string) => {
@@ -162,7 +162,8 @@ function plain(value: unknown): string {
 function readable(line: string) {
   try {
     return Object.entries(JSON.parse(line) as Record<string, unknown>)
-      .filter(([, value]) => value !== null && value !== "" && !(Array.isArray(value) && !value.length))
+      // The id only matches the reply to its link.
+      .filter(([key, value]) => key !== "id" && value !== null && value !== "" && !(Array.isArray(value) && !value.length))
       .map(([key, value]) => `${key.replaceAll("_", " ")}: ${plain(value)}`).join("\n");
   } catch {
     return line;

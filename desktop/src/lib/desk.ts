@@ -121,8 +121,9 @@ export function openTool(id: Tool, options: OpenOptions = {}) {
     if (options.fit) desk.fit = options.fit;
     return focusPanel(side, options.quiet);
   }
-  const displaced = desk.width < pairedWidth ? desk[far] : null;
-  // A figure is a look at something, so what it covers comes back. Another tool on its side ends that.
+  const displaced = desk.width < pairedWidth || id === "figure" ? desk[far] : null;
+  // A figure is a large look at something: it has the window, and what it displaced comes back.
+  // Another tool on its side ends that.
   if (id === "figure") desk.before = { same: desk[side], far: displaced, folded: desk.folded, fit: desk.fit };
   else if (desk[side] === "figure") desk.before = null;
   // Otherwise only the PDF gives a tool its place back. Any other choice is meant to stay.
@@ -153,9 +154,10 @@ export function closeTool(id: Tool) {
     desk.fit = before.fit;
   }
   desk.before = null;
-  desk.last = desk[side] ? side : sides.find(s => desk[s]) ?? null;
+  const restored = desk[side] ? side : before?.far ? other(side) : null;
+  desk.last = restored ?? sides.find(s => desk[s]) ?? null;
   if (!focused) return;
-  if (desk[side]) return focusPanel(side);
+  if (restored) return focusPanel(restored);
   const circle = desk.prefs[side].includes(id) && place(`circle:${id}`);
   if (circle) circle.focus({ preventScroll: true });
   else void nextTick(() => editorBridge.focus?.());

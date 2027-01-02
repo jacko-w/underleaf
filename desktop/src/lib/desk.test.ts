@@ -57,6 +57,17 @@ it("keeps the PDF when the window narrows, and uncovers the text when asked", ()
   expect([desk.left, layoutNow()]).toEqual(["files", "editor"]);
 });
 
+it("gives a figure the window and brings back what it displaced", () => {
+  openTool("files");
+  openTool("pdf");
+  closeTool("pdf");
+  openTool("figure");
+  expect([desk.left, desk.right]).toEqual([null, "figure"]);
+  expect(scene.value.rw).toBeGreaterThan(600);
+  closeTool("figure");
+  expect([desk.left, desk.right]).toEqual(["files", null]);
+});
+
 it("opens small tools in the popover, on top of no other", () => {
   openTool("files");
   openTool("grammar", { quiet: true });
