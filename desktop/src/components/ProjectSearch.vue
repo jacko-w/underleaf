@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { allFiles, editorBridge, openFile, replaceInProject, state, syncContentFromEditor } from "../lib/store";
 import { useDraft } from "../lib/drafts";
+import { decide } from "../lib/overlay";
 import { showSource } from "../lib/desk";
 import { ipc } from "../lib/ipc";
 import { normalizeNewlines } from "../lib/editorSessions";
@@ -25,13 +26,14 @@ const query = useDraft("search", () => "");
 const matchCase = useDraft("search-case", () => false);
 const wholeWord = useDraft("search-word", () => false);
 const replacement = useDraft("search-replacement", () => "");
+const replacing = useDraft("search-replacing", () => false);
+const replaceField = ref<HTMLInputElement>();
 /** Files that `state.texts` doesn't hold, read from disk. */
 const loaded = ref<Record<string, string>>({});
 const skipped = ref(0);
 const loading = ref(true);
 const busy = ref(false);
 const pending = ref(false);
-const confirming = ref(false);
 const truncated = ref(false);
 const results = shallowRef<Result[]>([]);
 let lastSearch = "";
@@ -93,7 +95,6 @@ function scan() {
 
 function schedule() {
   pending.value = true;
-  confirming.value = false;
   clearTimeout(timer);
   timer = setTimeout(scan, 150);
 }
@@ -101,7 +102,6 @@ function schedule() {
 watch([query, matchCase, wholeWord, loading, () => paths.value.map(source)], schedule);
 // A file just left, or one added since, has to be read again.
 watch(() => [state.openPath, ...paths.value].join("\n"), () => void load());
-watch(replacement, () => (confirming.value = false));
 
 const total = computed(() => results.value.reduce((sum, r) => sum + r.matches.length, 0));
 const selected = computed(() =>
@@ -110,12 +110,18 @@ const selected = computed(() =>
     .filter((r) => r.matches.length),
 );
 const count = computed(() => selected.value.reduce((sum, r) => sum + r.matches.length, 0));
+const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+const ready = computed(() => !!count.value && !truncated.value && !pending.value && !loading.value && !busy.value);
+const status = computed(() => {
+  if (!query.value) return "Type to search all files.";
+  if (total.value) return "";
+  return loading.value || pending.value ? "Searching…" : "No matches";
+});
 
 function toggle(result: Result, match: Match) {
   const off = new Set(result.off);
   if (!off.delete(match.from)) off.add(match.from);
   results.value = results.value.map((r) => (r === result ? { ...r, off } : r));
-  confirming.value = false;
 }
 
 async function show(path: string, match: Match) {
@@ -127,19 +133,44 @@ async function show(path: string, match: Match) {
   editorBridge.goto?.(match.line, match.column, match.to - match.from);
 }
 
-async function replace(e: MouseEvent) {
-  if (e.detail > 1) return; // a double click must not confirm
-  if (!confirming.value) {
-    confirming.value = true;
-    return;
-  }
+async function toggleReplace() {
+  replacing.value = !replacing.value;
+  await nextTick();
+  replaceField.value?.focus();
+}
+
+/** The line around a match, marked where it was cut short. */
+function parts({ preview, previewFrom, from, to, column }: Match) {
+  const before = preview.slice(0, previewFrom);
+  const end = previewFrom + to - from;
+  const after = preview.slice(end);
+  return [
+    column - 1 > previewFrom ? "…" + before : before.trimStart(),
+    preview.slice(previewFrom, end),
+    // findMatches keeps at most 60 characters after a match.
+    after.length === 60 ? after + "…" : after,
+  ];
+}
+
+async function replace() {
+  if (!ready.value) return;
+  const edits = selected.value;
+  const text = replacement.value;
+  const matches = plural(count.value, "match", "matches");
+  const where = plural(edits.length, "file");
+  const ok = await decide({
+    title: `Replace ${matches}?`,
+    message: text ? `“${query.value}” becomes “${text}” in ${where}.` : `“${query.value}” is removed from ${where}.`,
+    confirm: "Replace",
+    still: () => selected.value === edits,
+  });
+  if (!ok) return;
   busy.value = true;
   try {
-    await replaceInProject(selected.value, replacement.value);
+    await replaceInProject(edits, text);
   } finally {
     await load();
     busy.value = false;
-    confirming.value = false;
   }
 }
 
@@ -155,45 +186,68 @@ onBeforeUnmount(() => clearTimeout(timer));
 <template>
   <Panel title="Find in project" width="36rem">
     <template #controls>
-      <label class="search"><Icon name="search" :size="17" />
+      <div class="find">
         <input ref="field" v-model="query" type="search" autofocus aria-label="Find in project" placeholder="Search" />
-      </label>
-    </template>
-    <div class="flex flex-col gap-2 text-[13px]">
-      <div class="flex gap-4 px-1">
-        <label class="flex items-center gap-1.5"><input v-model="matchCase" type="checkbox" /> Match case</label>
-        <label class="flex items-center gap-1.5"><input v-model="wholeWord" type="checkbox" /> Whole word</label>
+        <button class="option" title="Match case" aria-label="Match case" :aria-pressed="matchCase" @click="matchCase = !matchCase">
+          <Icon name="match_case" :size="17" />
+        </button>
+        <button class="option" title="Whole word" aria-label="Whole word" :aria-pressed="wholeWord" @click="wholeWord = !wholeWord">
+          <Icon name="match_word" :size="17" />
+        </button>
       </div>
-      <input v-model="replacement" aria-label="Replace with" placeholder="Replace with" />
-      <p v-if="skipped" class="text-surface-muted">Skipped {{ skipped }} unreadable {{ skipped === 1 ? "file" : "files" }}.</p>
-      <p v-if="truncated" class="text-surface-muted">Showing the first {{ LIMIT }} matches. Narrow the search to replace.</p>
-      <div>
-        <section v-for="result in results" :key="result.path" class="mb-2">
-          <h3 class="break-all font-semibold">{{ result.path }}</h3>
-          <div v-for="match in result.matches" :key="match.from" class="flex items-start gap-2 rounded-lg px-1 hover:bg-sidebar-hover">
-            <input type="checkbox" class="mt-1" :checked="!result.off.has(match.from)" :disabled="busy"
-              :aria-label="`Replace match on line ${match.line} of ${result.path}`" @change="toggle(result, match)" />
-            <button type="button" class="min-w-0 flex-1 truncate py-0.5 text-left font-mono text-[12px]" @click="show(result.path, match)">
-              <span class="mr-2 text-surface-muted">{{ match.line }}</span>
-              <span class="whitespace-pre">{{ match.preview.slice(0, match.previewFrom) }}</span><mark
-                class="rounded bg-accent/30 text-inherit whitespace-pre">{{ match.preview.slice(match.previewFrom, match.previewFrom + match.to - match.from) }}</mark><span
-                class="whitespace-pre">{{ match.preview.slice(match.previewFrom + match.to - match.from) }}</span>
+      <button class="bar-tool" title="Replace" aria-label="Replace" :aria-pressed="replacing" @click="toggleReplace">
+        <Icon name="edit" :size="18" />
+      </button>
+    </template>
+    <div class="text-[13px]">
+      <form v-if="replacing" class="mb-3" @submit.prevent="replace">
+        <input ref="replaceField" v-model="replacement" class="w-full" aria-label="Replace with" placeholder="Replace with" />
+        <div class="panel-actions !mt-2">
+          <Btn type="submit" variant="primary" :disabled="!ready">Replace {{ plural(count, "match", "matches") }}</Btn>
+        </div>
+      </form>
+      <p v-if="skipped" class="short-note">Skipped {{ plural(skipped, "unreadable file") }}.</p>
+      <p v-if="truncated" class="short-note">Showing the first {{ LIMIT }} matches. Narrow the search to replace.</p>
+      <section v-for="result in results" :key="result.path" :aria-label="result.path">
+        <h3 class="group-label">{{ result.path }}</h3>
+        <ul>
+          <li v-for="match in result.matches" :key="match.from" class="hit" :class="{ off: replacing && result.off.has(match.from) }">
+            <button type="button" class="go" @click="show(result.path, match)">
+              <span class="line">{{ match.line }}</span>
+              <span v-for="[before, found, after] in [parts(match)]" :key="0" class="text">{{ before }}<mark>{{ found }}</mark>{{ after }}</span>
             </button>
-          </div>
-        </section>
-        <p v-if="query && !loading && !pending && !total" class="text-surface-muted">No matches</p>
-      </div>
+            <button v-if="replacing" type="button" class="bar-tool leave" :disabled="busy"
+              :title="result.off.has(match.from) ? 'Include' : 'Leave out'"
+              :aria-label="`${result.off.has(match.from) ? 'Include' : 'Leave out'} match on line ${match.line} of ${result.path}`"
+              @click="toggle(result, match)">
+              <Icon :name="result.off.has(match.from) ? 'undo' : 'close'" :size="16" />
+            </button>
+          </li>
+        </ul>
+      </section>
+      <p v-if="status" class="short-note" role="status">{{ status }}</p>
     </div>
-    <template #actions>
-      <Btn variant="primary" :disabled="!count || truncated || pending || loading || busy" @click="replace">
-        {{ confirming ? "Confirm replace" : `Replace ${count} in ${selected.length} ${selected.length === 1 ? "file" : "files"}` }}
-      </Btn>
-    </template>
   </Panel>
 </template>
 
 <style scoped>
-.search { position:relative; flex:1; min-width:0; }
-.search :deep(.material-symbols-outlined) { position:absolute; left:10px; top:50%; translate:0 -50%; color:var(--surface-muted); }
-.search input { width:100%; padding-left:32px; }
+.find {
+  display:flex; flex:1; min-width:0; height:30px; align-items:center; gap:1px; padding-right:3px;
+  border:1px solid var(--panel-edge); border-radius:15px; background:var(--field);
+}
+.find:focus-within { outline:2px solid var(--focus); outline-offset:-2px; }
+.find input { flex:1; min-width:0; height:100%; padding:0 4px 0 11px; border:0; background:none; outline:none; font-size:13px; }
+.option { display:grid; flex:none; width:23px; height:23px; place-items:center; border-radius:50%; color:var(--muted-ink); }
+.option:hover { background:var(--hover); }
+.option[aria-pressed=true] { color:var(--action-ink); background:var(--selected); }
+.hit { display:flex; align-items:flex-start; gap:2px; border-radius:12px; }
+.hit:hover { background:var(--hover); }
+.go { display:flex; flex:1; min-width:0; align-items:baseline; gap:10px; padding:7px 10px; border-radius:12px; text-align:left; }
+.line { min-width:18px; flex:none; font-size:12px; font-variant-numeric:tabular-nums; color:var(--muted-ink); }
+.text { display:-webkit-box; min-width:0; overflow:hidden; white-space:pre-wrap; overflow-wrap:anywhere; -webkit-box-orient:vertical; -webkit-line-clamp:3; }
+.text mark { border-radius:3px; background:var(--mark); color:inherit; }
+.off .text { text-decoration:line-through; opacity:.55; }
+.leave { margin-top:3px; opacity:0; }
+.hit:hover .leave, .hit:focus-within .leave, .off .leave { opacity:1; }
+@media (hover: none) { .leave { opacity:1; } }
 </style>

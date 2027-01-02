@@ -40,9 +40,10 @@ it("keeps creation and nested file actions inside Files", async () => {
   expect(html).toContain("Actions for a.png");
   expect(html).toContain("File name");
   expect(html).not.toContain('role="dialog"');
-  // Its tabs are in the window buttons' row, above what scrolls.
-  expect(html.indexOf("panel-bar")).toBeLessThan(html.indexOf("Outline"));
-  expect(html.indexOf("Outline")).toBeLessThan(html.indexOf("panel-scroll"));
+  // New is in the window buttons' row; the name is typed in the tree, not in a prompt above it.
+  expect(html.indexOf("panel-bar")).toBeLessThan(html.indexOf("New"));
+  expect(html.indexOf("panel-scroll")).toBeLessThan(html.indexOf("File name"));
+  expect(html).not.toContain(">Files</button>");
 });
 
 it("offers folder access directly and lists recent projects newest first", async () => {

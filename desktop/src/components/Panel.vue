@@ -89,12 +89,12 @@ const positions = new Map<string, number>();
     <!-- In the small popover the first controls take the title's place. -->
     <h2 v-if="host.kind === 'popover' && !$slots.controls" class="panel-title">{{ title }}</h2>
     <div v-if="bar" class="panel-bar" data-tauri-drag-region>
-      <button v-if="back" ref="backButton" class="panel-back" @click="emit('back')"><Icon name="chevron_left" :size="19" />{{ back }}</button>
+      <button v-if="back" ref="backButton" class="panel-back" @click="emit('back')"><Icon name="chevron_left" :size="19" /><span class="truncate">{{ back }}</span></button>
       <slot name="controls" />
     </div>
     <div ref="scroller" class="panel-scroll" :class="{ pinned: $slots.pinned }" tabindex="-1">
       <div v-if="!bar && (back || $slots.controls)" class="panel-first">
-        <button v-if="back" ref="backButton" class="panel-back" @click="emit('back')"><Icon name="chevron_left" :size="19" />{{ back }}</button>
+        <button v-if="back" ref="backButton" class="panel-back" @click="emit('back')"><Icon name="chevron_left" :size="19" /><span class="truncate">{{ back }}</span></button>
         <slot name="controls" />
       </div>
       <div v-bind="$attrs"><slot /></div>

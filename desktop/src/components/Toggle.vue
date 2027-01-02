@@ -3,14 +3,8 @@ const model = defineModel<boolean>({ required: true });
 </script>
 
 <template>
-  <button
-    type="button"
-    role="switch"
-    :aria-checked="model"
-    class="relative h-5.5 w-10 rounded-full transition-colors"
-    :class="model ? 'bg-accent/70 dark:bg-emerald-200/40' : 'bg-surface-border'"
-    @click="model = !model"
-  >
-    <span class="absolute top-0.5 left-0.5 h-4.5 w-4.5 rounded-full bg-white shadow transition-transform" :class="{ 'translate-x-4.5': model }" />
+  <button type="button" role="switch" :aria-checked="model" class="flex h-5 w-8 shrink-0 rounded-full p-0.5"
+    :class="model ? 'justify-end bg-[#138654]' : 'bg-[#85958e]'" @click="model = !model">
+    <span class="size-4 rounded-full bg-white" />
   </button>
 </template>

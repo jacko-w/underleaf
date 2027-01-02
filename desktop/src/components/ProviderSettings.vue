@@ -8,7 +8,6 @@ import {
   cancelSignIn, loadProviders, providerPage, PROVIDERS, providers, signIn, signOut, type ProviderId,
 } from "../lib/providers";
 import Btn from "./Btn.vue";
-import SettingRow from "./SettingRow.vue";
 
 async function leave(provider: ProviderId) {
   const ok = await decide({
@@ -28,57 +27,43 @@ function enter(provider: ProviderId) {
   void signIn(provider);
 }
 
+const plan = (name: string) => `${name.charAt(0).toUpperCase()}${name.slice(1)} plan`;
+
 onMounted(() => void loadProviders());
 </script>
 
 <template>
-  <div>
-    <p v-if="providers.loading" role="status" class="py-3 text-[13px] text-surface-muted">Checking your AI tools…</p>
-    <p v-if="providers.error" role="alert" class="py-2 text-[13px] text-danger">{{ providers.error }}</p>
-    <p v-if="providers.signInError" role="alert" class="py-2 text-[13px] text-danger">{{ providers.signInError }}</p>
+  <div class="px-2.5">
+    <p v-if="providers.loading" role="status" class="pb-3 text-[13px] text-surface-muted">Checking your AI tools…</p>
+    <p v-if="providers.error" role="alert" class="pb-3 text-[13px] text-danger">{{ providers.error }}</p>
+    <p v-if="providers.signInError" role="alert" class="pb-3 text-[13px] text-danger">{{ providers.signInError }}</p>
 
-    <section v-for="info in providers.list" :key="info.provider" :aria-label="PROVIDERS[info.provider].tool"
-      class="py-2">
-      <h3 class="text-[14px] font-semibold">{{ PROVIDERS[info.provider].tool }}</h3>
-      <div v-if="!info.installed" class="row">
-        <span>Not installed</span>
-        <Btn @click="providerPage(info.provider)">Get {{ PROVIDERS[info.provider].tool }}</Btn>
+    <section v-for="info in providers.list" :key="info.provider" :aria-label="PROVIDERS[info.provider].tool" class="mb-6">
+      <div class="flex items-center gap-3">
+        <div class="min-w-0 flex-1">
+          <h3 class="text-[14px] font-semibold" :title="info.version ? `Version ${info.version}` : undefined">
+            {{ PROVIDERS[info.provider].tool }}
+          </h3>
+          <p class="text-[12.5px] text-surface-muted">
+            <span v-if="!info.installed">Not installed</span>
+            <span v-else-if="providers.signingIn === info.provider" role="status">Finish in your browser</span>
+            <span v-else-if="!info.signedIn">Signed out</span>
+            <span v-else>Signed in{{ info.plan ? ` · ${plan(info.plan)}` : "" }}</span>
+          </p>
+        </div>
+        <Btn v-if="!info.installed" @click="providerPage(info.provider)">Get {{ PROVIDERS[info.provider].tool }}</Btn>
+        <Btn v-else-if="providers.signingIn === info.provider" @click="cancelSignIn">Cancel</Btn>
+        <Btn v-else-if="info.signedIn" :disabled="!!providers.signingIn" @click="leave(info.provider)">Sign out…</Btn>
+        <Btn v-else :disabled="!!providers.signingIn" @click="enter(info.provider)">Sign in</Btn>
       </div>
-      <template v-else>
-        <p v-if="info.problem" role="alert" class="py-1 text-[13px] text-danger">{{ info.problem }}</p>
-        <SettingRow v-if="info.version" label="Version"><span class="text-[13px]">{{ info.version }}</span></SettingRow>
-        <!-- Not a SettingRow: its label would pass a click on the text to the button. -->
-        <div class="row">
-          <span>Signed in</span>
-          <span class="flex items-center gap-2 text-[13px]">
-            {{ info.signedIn ? "Yes" : "No" }}
-            <Btn v-if="info.signedIn" :disabled="!!providers.signingIn" @click="leave(info.provider)">Sign out</Btn>
-            <Btn v-else-if="providers.signingIn !== info.provider" variant="primary"
-              :disabled="!!providers.signingIn" @click="enter(info.provider)">Sign in</Btn>
-          </span>
-        </div>
-        <div v-if="providers.signingIn === info.provider" class="flex items-center gap-2 pb-2 text-[13px]">
-          <span role="status" class="flex-1 text-surface-muted">Finish in your browser</span>
-          <Btn @click="cancelSignIn">Cancel</Btn>
-        </div>
-        <SettingRow v-if="info.plan" label="Plan"><span class="text-[13px] capitalize">{{ info.plan }}</span></SettingRow>
-        <SettingRow v-for="limit in info.limits" :key="limit.label" :label="limit.label"
-          :hint="limit.resetsAt ? `Resets ${new Date(limit.resetsAt * 1000).toLocaleString()}` : undefined">
-          <span class="flex items-center gap-2 text-[12px]">
-            <progress class="w-24" max="100" :value="limit.used" :aria-label="limit.label" />
-            {{ Math.round(limit.used) }}% used
-          </span>
-        </SettingRow>
-      </template>
+      <p v-if="info.installed && info.problem" role="alert" class="pt-1 text-[12.5px] text-danger">{{ info.problem }}</p>
+      <div v-for="limit in info.installed ? info.limits : []" :key="limit.label" class="flex items-center gap-2 pt-1.5 text-[12px] text-surface-muted"
+        :title="limit.resetsAt ? `Resets ${new Date(limit.resetsAt * 1000).toLocaleString()}` : undefined">
+        <progress class="h-1.5 w-20 shrink-0" max="100" :value="limit.used" :aria-label="limit.label" />
+        <span class="min-w-0">{{ Math.round(limit.used) }}% used · {{ limit.label }}</span>
+      </div>
     </section>
 
-    <Btn class="mt-3" :disabled="providers.loading" @click="loadProviders(true)">Check again</Btn>
-    <p class="py-3 text-[12px] text-surface-muted">
-      Text is sent only when you click Send, to the provider you chose. It uses your own plan.
-    </p>
+    <Btn class="-ml-3.5" :disabled="providers.loading" @click="loadProviders(true)">Check again</Btn>
   </div>
 </template>
-
-<style scoped>
-.row { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 0; font-size:13.5px; font-weight:500; }
-</style>

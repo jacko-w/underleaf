@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { desk, frame, openTool } from "../lib/desk";
 import { paperWidth } from "../lib/layers";
 import { decide } from "../lib/overlay";
+import { useDraft } from "../lib/drafts";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
   createProject,
@@ -19,11 +20,23 @@ import Dropdown from "./Dropdown.vue";
 import Icon from "./Icon.vue";
 import Logo from "./Logo.vue";
 import MenuItem from "./MenuItem.vue";
-import PromptModal from "./PromptModal.vue";
+import NameField from "./NameField.vue";
 
 const search = ref("");
-const naming = ref(false);
-const renaming = ref<RecentProject | null>(null);
+// Both names are typed in the list, and stay there while a panel or a folder picker is open.
+const creating = useDraft("projects-new", () => ({ open: false, name: "" }));
+const renaming = useDraft("projects-rename", () => ({ root: "", name: "" }));
+const newField = ref<InstanceType<typeof NameField>>();
+const choosing = ref(false);
+
+async function startNew() {
+  creating.value.open = true;
+  await nextTick();
+  newField.value?.focus();
+}
+function endNew() {
+  Object.assign(creating.value, { open: false, name: "" });
+}
 
 // File → New Project from the menu bar.
 watch(
@@ -31,7 +44,7 @@ watch(
   (requested) => {
     if (!requested) return;
     state.ui.newProjectRequested = false;
-    naming.value = true;
+    void startNew();
   },
   { immediate: true },
 );
@@ -40,11 +53,30 @@ function folderName(root: string) {
   return root.split(/[\\/]/).filter(Boolean).pop() ?? root;
 }
 
-async function confirmRename(name: string) {
-  const p = renaming.value;
-  renaming.value = null;
-  if (p) await renameProjectFolder(p.root, name);
+function startRename(p: RecentProject) {
+  Object.assign(renaming.value, { root: p.root, name: folderName(p.root) });
 }
+function endRename() {
+  const { root } = renaming.value;
+  renaming.value.root = "";
+  focusProject(root);
+}
+async function rename(name: string) {
+  const { root } = renaming.value;
+  renaming.value.root = "";
+  if (name !== folderName(root)) await renameProjectFolder(root, name);
+  const moved = root.replace(/[^\\/]+[\\/]*$/, name);
+  focusProject(state.recent.some((p) => p.root === moved) ? moved : root);
+}
+const list = ref<HTMLElement>();
+/** The field that had the focus is gone: its project takes it, unless something else did. */
+function focusProject(root: string) {
+  void nextTick(() => {
+    if (document.activeElement !== document.body) return;
+    list.value?.querySelector<HTMLElement>(`[data-root="${CSS.escape(root)}"]`)?.focus();
+  });
+}
+const checkName = (name: string) => (name.includes("/") ? "A name can’t contain /" : undefined);
 
 async function moveTo(p: RecentProject) {
   const dest = await openDialog({ directory: true, title: `Move “${p.name}” to…` });
@@ -72,9 +104,16 @@ async function openFolder() {
 }
 
 async function createBlank(name: string) {
-  naming.value = false;
-  const parent = await openDialog({ directory: true, title: `Choose where to create “${name}”` });
-  if (typeof parent === "string") await createProject(parent, name);
+  if (choosing.value) return;
+  choosing.value = true;
+  try {
+    const parent = await openDialog({ directory: true, title: `Choose where to create “${name}”` });
+    if (typeof parent !== "string") return;
+    endNew();
+    await createProject(parent, name);
+  } finally {
+    choosing.value = false;
+  }
 }
 
 function when(ts: number) {
@@ -92,80 +131,82 @@ function shortPath(root: string) {
 <template>
   <div class="projects-workspace h-full overflow-auto bg-app text-surface-fg">
     <div class="absolute inset-x-0 top-0 h-12" data-tauri-drag-region />
-    <!-- The list keeps its width and slides beside an open panel, as the page does. -->
-    <main class="relative pt-[clamp(3rem,14vh,10rem)] pb-28" :class="{ invisible: !frame.paper }"
+    <!-- The list keeps its width and slides beside an open panel, as the page does. Its title
+         sits on the window buttons' row, as a project's does. -->
+    <main class="relative pt-[18px] pb-28" :class="{ invisible: !frame.paper }"
       :style="{ marginLeft: frame.start + 'px', width: paperWidth(desk.width) + 'px' }">
-      <header class="flex items-center gap-3">
-        <Logo :size="36" />
-        <h1 class="text-[30px] font-semibold tracking-tight">Underleaf</h1>
+      <header class="flex h-8 items-center gap-2" data-tauri-drag-region>
+        <Logo :size="22" class="pointer-events-none" />
+        <h1 class="pointer-events-none text-[15px] font-semibold">Underleaf</h1>
       </header>
-      <div class="actions -mx-2 mt-6 flex flex-wrap gap-2 text-sm">
-        <button @click="naming = true"><Icon name="add" :size="19" />New project</button>
-        <button @click="openFolder"><Icon name="folder_open" :size="19" />Open folder…</button>
-        <button @click="openTool('overleaf')"><Icon name="cloud_download" :size="19" />Open from Overleaf…</button>
+      <div class="actions mt-6 flex flex-wrap gap-1.5">
+        <button @click="startNew"><Icon name="add" :size="18" />New project</button>
+        <button @click="openFolder"><Icon name="folder_open" :size="18" />Open folder…</button>
+        <button @click="openTool('overleaf')"><Icon name="cloud_download" :size="18" />Open from Overleaf…</button>
       </div>
-      <div v-if="naming" class="mt-3">
-        <PromptModal inline title="New project" label="Project name" confirm-label="Choose location…" @close="naming = false" @confirm="createBlank" />
+      <div v-if="state.recent.length" class="mt-7 mb-2.5 flex items-center justify-between gap-4 pl-4">
+        <h2 class="text-[12.5px] font-medium text-surface-muted">Recently opened</h2>
+        <label class="finder">
+          <Icon name="search" :size="16" />
+          <input v-model="search" type="search" aria-label="Search projects" placeholder="Search projects" />
+        </label>
       </div>
-      <template v-if="state.recent.length">
-        <div class="mt-10 mb-2 flex items-center justify-between gap-4 text-[13px] text-surface-muted">
-          <h2 class="font-medium">Recently opened</h2>
-          <label class="flex items-center gap-2 rounded-full px-3 py-1.5 focus-within:bg-sidebar-hover">
-            <Icon name="search" :size="17" />
-            <input v-model="search" type="search" aria-label="Search projects" placeholder="Search projects" class="w-32 bg-transparent text-surface-fg outline-none" />
-          </label>
-        </div>
-        <ul class="-mx-3">
-          <li v-for="p in filtered" :key="p.root">
-            <div class="flex items-center gap-3 rounded-2xl px-3 hover:bg-sidebar-hover focus-within:bg-sidebar-hover">
-              <button class="flex min-w-0 flex-1 items-center gap-4 py-3 text-left" :title="p.root" @click="openProject(p.root)">
-                <span class="min-w-0 flex-1">
-                  <span class="block truncate text-[16px] font-medium">{{ p.name }}</span>
-                  <span class="block truncate text-[12px] text-surface-muted">{{ shortPath(p.root) }}</span>
-                </span>
-                <span class="shrink-0 text-[12px] text-surface-muted">{{ when(p.lastOpened) }}</span>
+      <ul ref="list" class="flex flex-col gap-2.5" :class="{ 'mt-6': !state.recent.length }">
+        <li v-if="creating.open" class="tile px-4 py-3">
+          <NameField ref="newField" v-model="creating.name" label="Project name" placeholder="Project name"
+            :check="checkName" @save="createBlank" @cancel="endNew" />
+          <p class="mt-1 text-[12px] text-surface-muted">Press Return to choose where it goes.</p>
+        </li>
+        <li v-for="p in filtered" :key="p.root" class="tile flex items-center gap-1 pr-3">
+          <div v-if="renaming.root === p.root" class="min-w-0 flex-1 py-3 pl-4">
+            <NameField v-model="renaming.name" label="Folder name" :initial="folderName(p.root)" :check="checkName"
+              @save="rename" @cancel="endRename" />
+            <span class="mt-1 block truncate text-[12px] text-surface-muted">{{ shortPath(p.root) }}</span>
+          </div>
+          <button v-else class="flex min-w-0 flex-1 items-center gap-4 rounded-[14px] py-3 pl-4 pr-1 text-left"
+            :data-root="p.root" :title="p.root" @click="openProject(p.root)">
+            <span class="min-w-0 flex-1">
+              <span class="block truncate text-[15px] font-semibold">{{ p.name }}</span>
+              <span class="block truncate text-[12.5px] text-surface-muted">{{ shortPath(p.root) }}</span>
+            </span>
+            <span class="shrink-0 text-[12px] text-surface-muted">{{ when(p.lastOpened) }}</span>
+          </button>
+          <Dropdown :label="'Actions for ' + p.name" :width="224">
+            <template #trigger="{ toggle, open }">
+              <button class="bar-tool" :aria-label="'Actions for ' + p.name" aria-haspopup="menu" :aria-expanded="open"
+                @click="toggle">
+                <Icon name="more_horiz" :size="19" />
               </button>
-              <Dropdown :label="'Actions for ' + p.name" :width="224" class="inline-block">
-                <template #trigger="{ toggle, open }">
-                  <button
-                    class="rounded-full p-1 text-surface-muted hover:bg-sidebar-selected"
-                    :class="{ 'bg-sidebar-selected': open }"
-                    :aria-label="'Actions for ' + p.name"
-                    @click="toggle"
-                  >
-                    <Icon name="more_horiz" :size="20" />
-                  </button>
-                </template>
-                <MenuItem icon="open_in_new" @select="openProject(p.root)">Open</MenuItem>
-                <MenuItem icon="edit" @select="renaming = p">Rename…</MenuItem>
-                <MenuItem icon="drive_file_move" @select="moveTo(p)">Move to…</MenuItem>
-                <MenuItem icon="folder_open" @select="ipc.revealInFileManager(p.root)">Show in Finder</MenuItem>
-                <div class="menu-gap" />
-                <MenuItem icon="playlist_remove" @select="forgetRecent(p.root)">Remove from list</MenuItem>
-                <MenuItem icon="delete" danger @select="trash(p)">Move to Trash…</MenuItem>
-              </Dropdown>
-            </div>
-            <PromptModal v-if="renaming?.root === p.root" inline title="Rename project"
-              label="New folder name" :initial="folderName(p.root)" confirm-label="Rename"
-              @close="renaming = null" @confirm="confirmRename" />
-          </li>
-        </ul>
-        <p v-if="!filtered.length" class="py-4 text-sm text-surface-muted">No matching projects.</p>
-      </template>
-      <p v-else class="mt-8 text-sm text-surface-muted">Projects stay on your Mac. You choose when to sync with Overleaf.</p>
+            </template>
+            <MenuItem icon="open_in_new" @select="openProject(p.root)">Open</MenuItem>
+            <MenuItem icon="edit" @select="startRename(p)">Rename</MenuItem>
+            <MenuItem icon="drive_file_move" @select="moveTo(p)">Move to…</MenuItem>
+            <MenuItem icon="folder_open" @select="ipc.revealInFileManager(p.root)">Show in Finder</MenuItem>
+            <div class="menu-gap" />
+            <MenuItem icon="playlist_remove" @select="forgetRecent(p.root)">Remove from list</MenuItem>
+            <MenuItem icon="delete" danger @select="trash(p)">Move to Trash…</MenuItem>
+          </Dropdown>
+        </li>
+      </ul>
+      <p v-if="state.recent.length && !filtered.length" class="pl-4 text-[13px] text-surface-muted">No matching projects.</p>
+      <p v-else-if="!state.recent.length && !creating.open" class="pl-4 text-[13px] text-surface-muted">No recent projects.</p>
     </main>
   </div>
 </template>
 
 <style scoped>
 .actions button {
-  display:flex;
-  align-items:center;
-  gap:6px;
-  padding:8px 10px;
-  border-radius:14px;
-  font-weight:500;
+  display:flex; height:32px; align-items:center; gap:6px; padding:0 11px 0 9px; border-radius:999px;
+  background:var(--panel); font-size:13px; font-weight:600;
 }
-.actions button:hover { background:var(--sidebar-hover); }
+.actions button:hover, .tile:hover { background-image:linear-gradient(var(--hover), var(--hover)); }
 .actions :deep(.material-symbols-outlined) { color:var(--action-ink); }
+.tile { border-radius:14px; background-color:var(--panel); }
+.finder {
+  display:flex; height:30px; min-width:0; align-items:center; gap:6px; padding:0 10px; border-radius:15px;
+  color:var(--muted-ink); background:var(--panel);
+}
+.finder:focus-within { outline:2px solid var(--focus); }
+.finder input { width:11rem; min-width:0; background:none; color:var(--ink); font-size:13px; outline:none; }
+.projects-workspace :is(button):focus-visible { outline:2px solid var(--focus); outline-offset:1px; }
 </style>
