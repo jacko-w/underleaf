@@ -68,7 +68,9 @@ function tickFile(path: string, event: Event) {
 const everything = computed(() => rows.value.filter(r => !r.blocked).map(r => r.id));
 const all = computed(() => everything.value.length > 0 && everything.value.every(id => selected.value.has(id)));
 const toggleAll = () => save(new Set(all.value ? [] : everything.value));
-defineExpose({ all, toggleAll });
+/** The ticked sections by name, for whoever says what will be shared. */
+const chosen = computed(() => rows.value.filter(r => selected.value.has(r.id)).map(r => r.title));
+defineExpose({ all, toggleAll, chosen });
 /** In a tree, sections sit a step in from their file's name. */
 const inset = (row: SectionRow) => (props.tree ? 22 : 0) + (row.front ? 0 : (row.level - indent.value) * 16);
 

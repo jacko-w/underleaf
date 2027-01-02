@@ -23,7 +23,7 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: async () => false }));
 
 import type { Label } from "./references";
 import { editorBridge, state } from "./state";
-import { applyUpdates, figureImage, keepVisible, textChanged, verify, type Claim, type Run } from "./verify";
+import { applyUpdates, figureImage, keepVisible, sentText, textChanged, verify, type Claim, type Run } from "./verify";
 
 const change = (path: string, expected: string, insert: string) => ({ path, from: 0, to: expected.length, expected, insert });
 const run = (): Run => ({
@@ -110,4 +110,16 @@ it("finds the file a labelled figure includes", () => {
   expect(figureImage(label, texts, ["paper/plots/warming.pdf", "paper/plots/old.pdf"], "paper/main.tex"))
     .toBe("paper/plots/warming.pdf");
   expect(figureImage(label, texts, [], "paper/main.tex")).toBeNull();
+});
+
+it("turns what would be sent into text to read, keeping all of it", () => {
+  const input = "Manuscript:\n[REDACTED] notice\n[Section: Results]\nThe coast was 2.5 degrees warmer.\n\nLinked results:\n"
+    + JSON.stringify({ id: "r1", name: "Difference", figure: null, units: "K", filters: [["region", "north"]] })
+    + "\n\nAttached:\n" + JSON.stringify({ attachment: "selection", path: "main.tex", text: "two\nlines" }) + "\nnot json";
+  const sent = sentText(input);
+  expect(sent.sections).toEqual([
+    { title: "", text: "[REDACTED] notice" }, { title: "Results", text: "The coast was 2.5 degrees warmer." },
+  ]);
+  expect(sent.linked).toEqual(["id: r1\nname: Difference\nunits: K\nfilters: region, north"]);
+  expect(sent.attached).toEqual(["attachment: selection\npath: main.tex\ntext: two\nlines", "not json"]);
 });

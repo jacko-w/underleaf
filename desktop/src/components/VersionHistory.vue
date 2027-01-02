@@ -1,204 +1,261 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
-import { open } from "@tauri-apps/plugin-dialog";
-import { diffLines } from "diff";
-import { errorMessage, ipc, type Backup, type VersionPreview } from "../lib/ipc";
+// Saved versions by day. One opens as a comparison with the files as they are now, which can be
+// restored after a decision that says what will change. Nothing here touches Overleaf.
+import { computed, onMounted, ref } from "vue";
+import { open as pickFolder } from "@tauri-apps/plugin-dialog";
+import { useDraft } from "../lib/drafts";
 import { useHost } from "../lib/host";
+import { errorMessage, ipc, type Backup, type VersionPreview } from "../lib/ipc";
 import { authorName } from "../lib/review";
 import { cancelAutoCompile, flushSave, notify, openProject, state } from "../lib/store";
-import Icon from "./Icon.vue";
 import Btn from "./Btn.vue";
+import Decision from "./Decision.vue";
+import LineDiff from "./LineDiff.vue";
 import Panel from "./Panel.vue";
 
 const host = useHost();
-const versions = ref<Backup[]>([]);
-const selected = ref<Backup>();
+const versions = ref<Backup[]>();
+/** Kept while another tool has the side. The comparison itself is made again on return. */
+const chosen = useDraft<number | null>("history:version", () => null);
+const path = useDraft("history:path", () => "");
 const preview = ref<VersionPreview>();
-const path = ref("");
+const comments = ref(false);
+const confirming = ref(false);
 const busy = ref("");
 const error = ref("");
+const said = ref("");
 const exported = ref("");
-const confirming = ref(false);
-const section = ref<InstanceType<typeof Panel>>();
-const index = computed(() => versions.value.findIndex(v => v.created === selected.value?.created));
 
-function versionLabel(v: Backup) {
-  const date = new Date(v.created).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
-  return [date, v.beforeRestore && "Before restore", v.pulled && "Verified Overleaf copy"].filter(Boolean).join(" · ");
-}
-
-function chooseVersion(event: Event) {
-  const input = event.target as HTMLSelectElement;
-  select(versions.value[input.selectedIndex]);
-}
-
+const version = computed(() => versions.value?.find(v => v.created === chosen.value));
 const changes = computed(() => preview.value?.files.filter(f => f.action !== "Unchanged") ?? []);
-const removed = computed(() => changes.value.filter(f => f.action === "Remove"));
+const file = computed(() => changes.value.find(f => f.path === path.value) ?? changes.value[0]);
+const removes = computed(() => changes.value.some(f => f.action === "Remove"));
 const review = computed(() => preview.value?.review);
-const file = computed(() => preview.value?.files.find(f => f.path === path.value));
-const lines = computed(() => {
-  const f = file.value;
-  if (!f || f.current === null || f.saved === null) return;
-  if (f.action === "Unchanged") return [{ value: f.saved, added: false, removed: false }];
-  return diffLines(f.current, f.saved, { timeout: 150 });
+
+const clock = (time: number) => new Date(time).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+function day(time: number) {
+  const date = new Date(time);
+  const today = new Date();
+  if (date.toDateString() === today.toDateString()) return "Today";
+  if (date.toDateString() === new Date(today.getTime() - 864e5).toDateString()) return "Yesterday";
+  return date.toLocaleDateString(undefined, {
+    weekday: "long", day: "numeric", month: "long", year: date.getFullYear() === today.getFullYear() ? undefined : "numeric",
+  });
+}
+const days = computed(() => {
+  const out: { name: string; versions: Backup[] }[] = [];
+  for (const v of versions.value ?? []) {
+    const name = day(v.created);
+    if (out.at(-1)?.name !== name) out.push({ name, versions: [] });
+    out.at(-1)!.versions.push(v);
+  }
+  return out;
 });
 
-watch([file, confirming], () => {
-  const panel = section.value?.scroller;
-  if (!panel) return;
-  const first = panel.querySelector<HTMLElement>("[data-edit]");
-  panel.scrollTop = first ? Math.max(0, first.getBoundingClientRect().top - panel.getBoundingClientRect().top + panel.scrollTop - 96) : 0;
-}, { flush: "post" });
+/** What a version changed, a line for each kind of change. */
+function what(v: Backup) {
+  if (!v.changes) return [`${v.files.length} ${v.files.length === 1 ? "file" : "files"}`];
+  if (!v.changes.length) return [v.reviewed ? "Comments updated" : "No file changes"];
+  return (["Edited", "Added", "Removed"] as const).flatMap(action => {
+    const names = v.changes!.filter(c => c.action === action).map(c => c.path.split("/").pop()!);
+    if (!names.length) return [];
+    return [`${action} ${names.length > 2 ? `${names[0]} and ${names.length - 1} more` : names.join(" and ")}`];
+  });
+}
+const SINCE = { Replace: "Changed", Add: "Deleted since", Remove: "New since", Unchanged: "" };
+const WILL = { Replace: "Replaces", Add: "Brings back", Remove: "Removes", Unchanged: "" };
 
 async function saved() {
   await flushSave();
   if (state.conflict || state.saveState !== "saved") throw new Error("Resolve unsaved edits before continuing.");
 }
 
-async function select(version: Backup) {
-  selected.value = version;
+async function attempt(label: string, work: () => Promise<void>) {
+  busy.value = label;
+  error.value = "";
+  said.value = "";
+  try {
+    await work();
+  } catch (e) {
+    error.value = errorMessage(e);
+  } finally {
+    busy.value = "";
+  }
+}
+
+async function compare() {
+  const id = chosen.value;
+  if (id === null) return;
   preview.value = undefined;
-  confirming.value = false;
+  const next = await ipc.previewVersion(id);
+  if (chosen.value === id) preview.value = next;
+}
+
+function choose(v: Backup) {
+  chosen.value = v.created;
+  path.value = "";
+  comments.value = false;
   exported.value = "";
-  error.value = "";
-  busy.value = "Comparing files…";
-  try {
-    preview.value = await ipc.previewVersion(version.created);
-    path.value = changes.value[0]?.path ?? preview.value.files[0]?.path ?? "";
-  } catch (e) {
-    error.value = errorMessage(e);
-  } finally {
-    busy.value = "";
+  void attempt("Comparing…", compare);
+}
+
+function back() {
+  if (comments.value) comments.value = false;
+  else {
+    chosen.value = null;
+    preview.value = undefined;
+    error.value = "";
   }
 }
 
-async function load(capture = false) {
-  busy.value = "Reading history…";
-  error.value = "";
-  try {
-    await saved();
-    versions.value = await ipc.backups(capture);
-    if (versions.value.length) await select(versions.value[0]);
-  } catch (e) {
-    error.value = errorMessage(e);
-  } finally {
-    busy.value = "";
-  }
-}
+const load = () => attempt("Reading history…", async () => {
+  await saved();
+  versions.value = await ipc.backups(false);
+  if (!version.value) chosen.value = null;
+  else await compare();
+});
 
-async function exportCopy() {
-  if (!selected.value) return;
-  busy.value = "Exporting…";
-  try {
-    const parent = await open({ directory: true, title: "Choose where to export this version" });
-    if (typeof parent === "string") exported.value = await ipc.exportBackup(selected.value.created, parent);
-  } catch (e) {
-    error.value = errorMessage(e);
-  } finally {
-    busy.value = "";
-  }
-}
+const capture = () => attempt("Saving…", async () => {
+  await saved();
+  const latest = versions.value?.[0]?.created;
+  versions.value = await ipc.backups(true);
+  said.value = versions.value[0]?.created === latest ? "Nothing new since the last version." : "Version saved.";
+});
+
+const exportCopy = () => attempt("Exporting…", async () => {
+  const id = chosen.value;
+  const parent = await pickFolder({ directory: true, title: "Choose where to export this version" });
+  if (typeof parent === "string" && id !== null) exported.value = await ipc.exportBackup(id, parent);
+});
 
 async function restore() {
-  if (!selected.value || !preview.value || !state.info) return;
-  const root = state.info.root;
-  busy.value = "Saving current work and restoring…";
-  try {
+  confirming.value = false;
+  const id = chosen.value;
+  const digest = preview.value?.digest;
+  const root = state.info?.root;
+  if (id === null || !digest || !root) return;
+  await attempt("Saving your work and restoring…", async () => {
     await saved();
     cancelAutoCompile();
-    await ipc.restoreVersion(selected.value.created, preview.value.digest);
+    await ipc.restoreVersion(id, digest);
+    chosen.value = null;
     await openProject(root);
-    notify("Version restored locally. Your previous work is in Version history.", "success");
+    notify("Version restored on this Mac. Your earlier work is in Version history.", "success");
     host.close();
-  } catch (e) {
-    error.value = errorMessage(e);
-    confirming.value = false;
-  } finally {
-    busy.value = "";
+  });
+  // Whatever changed in the meantime, the next look is at the files as they are.
+  if (error.value && chosen.value !== null) {
+    const why = error.value;
+    await attempt("Comparing…", compare);
+    error.value = why;
   }
 }
 
-onMounted(() => load());
+onMounted(load);
 </script>
 
 <template>
-  <Panel ref="section" title="Version history" width="42rem" :reading="!!file && !confirming"
-    :back="confirming ? 'Restore' : undefined" @back="confirming = false">
-    <template #controls>
-      <div v-if="selected && !confirming" class="flex min-w-0 items-center gap-1 text-[13px]">
-        <button class="step" aria-label="Older version" :disabled="!!busy || index >= versions.length - 1" @click="select(versions[index + 1])">
-          <Icon name="chevron_left" :size="18" />
-        </button>
-        <select class="min-w-0 max-w-full truncate font-medium"
-          aria-label="Saved version" :disabled="!!busy" :value="selected.created" @change="chooseVersion">
-          <option v-for="v in versions" :key="v.created" :value="v.created">{{ versionLabel(v) }}</option>
-        </select>
-        <button class="step" aria-label="Newer version" :disabled="!!busy || index <= 0" @click="select(versions[index - 1])">
-          <Icon name="chevron_right" :size="18" />
-        </button>
-      </div>
+  <Panel title="Version history" width="42rem" :reading="!!version"
+    :back="version ? (comments ? 'Comparison' : 'History') : undefined" @back="back">
+    <template v-if="!version" #controls>
+      <button class="save" :disabled="!!busy" @click="capture">Save version</button>
     </template>
-      <section class="space-y-3 text-[13px]" aria-label="Version details">
-        <p v-if="error" role="alert" class="text-danger">{{ error }}</p>
-        <p v-if="busy" role="status">{{ busy }}</p>
-        <template v-else-if="preview">
-          <div v-if="confirming" class="space-y-3">
-            <h3 class="text-base font-semibold">Restore this version on your Mac?</h3>
-            <p>Your current work will be saved in version history first. Overleaf and its comments will stay unchanged.</p>
-            <p v-if="removed.length" class="font-semibold text-danger">{{ removed.length }} {{ removed.length === 1 ? "file" : "files" }} will be removed from the working project.</p>
-            <ul>
-              <li v-for="f in changes" :key="f.path" class="break-all py-1"><strong>{{ f.action }}</strong> · {{ f.path }}</li>
-            </ul>
-          </div>
-          <template v-else>
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <select v-if="preview.files.length > 1" v-model="path" aria-label="Compare file" class="max-w-full truncate">
-                <option v-for="f in preview.files" :key="f.path" :value="f.path">{{ f.action }} · {{ f.path }}</option>
-              </select>
-              <strong v-else-if="file" class="break-all">{{ file.path }}</strong>
-              <span class="text-surface-muted">{{ changes.length ? "Changes if restored" : "Files match your working copy" }}</span>
-            </div>
-            <details v-if="review" class="text-xs">
-              <summary class="cursor-pointer text-surface-muted">Saved review · {{ review.comments.length }} {{ review.comments.length === 1 ? "thread" : "threads" }} · {{ review.changes.length }} {{ review.changes.length === 1 ? "tracked change" : "tracked changes" }}</summary>
-              <p class="mt-2 text-surface-muted">{{ new Date(review.refreshed).toLocaleString() }}</p>
-              <article v-for="thread in review.comments" :key="thread.threadId" class="mt-3 pl-2 [overflow-wrap:anywhere]">
-                <p class="text-xs text-surface-muted">{{ thread.path }} · Line {{ thread.line }} · {{ thread.resolved ? "Resolved" : "Open" }}</p>
-                <blockquote class="my-2 border-l-2 border-surface-border pl-2 font-mono text-xs">{{ thread.selectedText }}</blockquote>
-                <p v-for="m in thread.messages" :key="m.id" class="mt-1 whitespace-pre-wrap"><strong>{{ authorName(m.user) }}</strong> {{ m.content }}</p>
-              </article>
-              <p v-for="c in review.changes" :key="c.id" class="mt-3 break-words whitespace-pre-wrap">{{ c.path }} · Line {{ c.line }} · <strong>{{ authorName(c.author) }}</strong> {{ c.kind === "insert" ? "inserted" : "deleted" }} “{{ c.text }}”</p>
-            </details>
-            <p v-if="file && lines && file.action !== 'Unchanged'" class="text-xs text-surface-muted">− Current text &nbsp; + Saved text</p>
-            <div v-if="file" class="font-mono text-xs leading-relaxed">
-              <template v-if="lines">
-                <div v-for="(part, i) in lines" :key="i" :data-edit="part.added || part.removed || undefined" class="flex gap-2"
-                  :class="part.added ? 'bg-accent-light' : part.removed ? 'bg-danger-light' : ''">
-                  <span class="select-none">{{ part.added ? "+" : part.removed ? "−" : " " }}</span>
-                  <span class="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{{ part.value }}</span>
-                </div>
-              </template>
-              <p v-else class="p-3">Preview unavailable for this binary or large file.</p>
-            </div>
-          </template>
-        </template>
-        <p v-else-if="!error">No saved versions yet.</p>
-      </section>
-    <template #actions>
-      <template v-if="confirming">
-        <Btn variant="primary" :disabled="!!busy" @click="restore">Confirm restore</Btn>
+
+    <div class="text-[13px]">
+      <p v-if="error" role="alert" class="note text-danger">{{ error }}</p>
+      <p v-if="busy || said" role="status" class="note">{{ busy || said }}</p>
+
+      <template v-if="!version">
+        <section v-for="group in days" :key="group.name" :aria-label="group.name" class="not-first:mt-5">
+          <h3 class="group-label">{{ group.name }}</h3>
+          <button v-for="v in group.versions" :key="v.created" class="tile version" @click="choose(v)">
+            <span class="flex flex-wrap items-center gap-x-2">
+              <b class="tabular-nums">{{ clock(v.created) }}</b>
+              <span v-if="v.beforeRestore" class="tag">Before restore</span>
+              <span v-if="v.pulled" class="tag">From Overleaf</span>
+            </span>
+            <span v-for="line in what(v)" :key="line" class="mt-0.5 block text-surface-muted">{{ line }}</span>
+          </button>
+        </section>
+        <p v-if="versions && !versions.length" class="note">No saved versions yet.</p>
       </template>
+
+      <template v-else-if="comments && review">
+        <article v-for="thread in review.comments" :key="thread.threadId" class="tile">
+          <p class="text-[12px] text-surface-muted">{{ thread.path }} · line {{ thread.line }} · {{ thread.resolved ? "Resolved" : "Open" }}</p>
+          <p v-if="thread.selectedText" class="quote">“{{ thread.selectedText }}”</p>
+          <p v-for="m in thread.messages" :key="m.id" class="mt-1.5 whitespace-pre-wrap"><strong>{{ authorName(m.user) }}</strong> {{ m.content }}</p>
+        </article>
+        <article v-for="c in review.changes" :key="c.id" class="tile">
+          <p class="text-[12px] text-surface-muted">{{ c.path }} · line {{ c.line }}</p>
+          <p class="mt-1 whitespace-pre-wrap"><strong>{{ authorName(c.author) }}</strong> {{ c.kind === "insert" ? "inserted" : "deleted" }} “{{ c.text }}”</p>
+        </article>
+        <p class="note">Saved {{ day(review.refreshed) }}, {{ clock(review.refreshed) }}</p>
+      </template>
+
       <template v-else>
-        <Btn :disabled="!!busy" @click="load(true)">Save version</Btn>
-        <Btn v-if="exported" @click="ipc.revealInFileManager(exported)">Show exported copy</Btn>
-        <Btn v-else-if="selected" :disabled="!!busy" @click="exportCopy">Export a copy…</Btn>
-        <Btn v-if="changes.length" variant="primary" :disabled="!!busy" @click="confirming = true">Restore…</Btn>
+        <h3 class="mx-1 mb-3 text-[15px] font-semibold">{{ day(version.created) }}, {{ clock(version.created) }}</h3>
+        <template v-if="preview">
+          <p v-if="!file" class="note">This version matches your files now.</p>
+          <template v-else>
+            <ul aria-label="Files" class="files">
+              <li v-for="f in changes" :key="f.path">
+                <button :aria-pressed="f.path === file.path" @click="path = f.path">
+                  <span class="min-w-0 flex-1 truncate" :title="f.path">{{ f.path }}</span>
+                  <span class="shrink-0 text-[12px] text-surface-muted">{{ SINCE[f.action] }}</span>
+                </button>
+              </li>
+            </ul>
+            <p class="mx-1 mt-3 mb-2 flex gap-3 text-[12px] text-surface-muted">
+              <span><span class="key removed">−</span> Your file now</span>
+              <span><span class="key added">+</span> This version</span>
+            </p>
+            <div v-if="file.current !== null && file.saved !== null" class="sheet">
+              <LineDiff :key="`${version.created} ${file.path}`" :before="file.current" :after="file.saved" />
+            </div>
+            <p v-else class="note">No preview for this kind of file.</p>
+          </template>
+          <button v-if="review" class="add-row mt-3 ml-1" @click="comments = true">
+            Saved comments · {{ review.comments.length + review.changes.length }}
+          </button>
+        </template>
       </template>
+    </div>
+
+    <template v-if="version && preview && !comments" #actions>
+      <Btn v-if="exported" @click="ipc.revealInFileManager(exported)">Show exported copy</Btn>
+      <Btn v-else :disabled="!!busy" @click="exportCopy">Export a copy…</Btn>
+      <Btn v-if="changes.length" variant="primary" :disabled="!!busy" @click="confirming = true">Restore…</Btn>
     </template>
+
+    <Decision v-if="confirming && version" :title="`Restore ${day(version.created)}, ${clock(version.created)}?`" @close="confirming = false">
+      <ul aria-label="What will change" class="mt-3 max-h-[36vh] overflow-auto">
+        <li v-for="f in changes" :key="f.path" class="break-all py-0.5" :class="{ 'text-danger': f.action === 'Remove' }">
+          {{ WILL[f.action] }} <strong>{{ f.path }}</strong>
+        </li>
+      </ul>
+      <p class="mt-3">Your files as they are now are saved to history first. Overleaf and its comments don’t change.</p>
+      <template #actions>
+        <Btn autofocus @click="confirming = false">Cancel</Btn>
+        <Btn :variant="removes ? 'danger' : 'primary'" @click="restore">Restore</Btn>
+      </template>
+    </Decision>
   </Panel>
 </template>
 
 <style scoped>
-.step { display:grid; place-items:center; flex:none; width:28px; height:28px; border-radius:50%; }
-.step:enabled:hover { background:var(--sidebar-hover); }
-.step:disabled { opacity:.35; }
+.save { margin-left:auto; height:28px; padding:0 10px; border-radius:14px; font-size:13px; font-weight:550; color:var(--muted-ink); white-space:nowrap; }
+.save:hover:enabled { color:var(--ink); background:var(--hover); }
+.save:disabled { opacity:.5; }
+.note { margin:0 4px 12px; color:var(--muted-ink, var(--surface-muted)); }
+.tag { padding:0 7px; border-radius:9px; font-size:11.5px; font-weight:550; color:var(--action-ink); background:var(--selected); }
+.files { max-height:11rem; overflow:auto; padding:2px; }
+.files button { display:flex; width:100%; align-items:center; gap:8px; padding:6px 10px; border-radius:10px; text-align:left; }
+.files button:hover { background:var(--hover); }
+.files button[aria-pressed=true] { background:var(--selected); font-weight:600; }
+.sheet { padding:8px 4px; border-radius:14px; background:var(--tile); }
+.key { display:inline-block; width:15px; border-radius:4px; text-align:center; font-weight:700; }
+.key.removed { color:var(--bad); background:color-mix(in srgb, #c23b2e 13%, transparent); }
+.key.added { color:var(--action-ink); background:color-mix(in srgb, #138654 15%, transparent); }
+.quote { width:fit-content; max-width:100%; margin-top:6px; padding:1px 5px; border-radius:4px; background:var(--mark); font-size:12.5px; }
 </style>

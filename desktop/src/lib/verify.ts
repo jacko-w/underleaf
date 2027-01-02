@@ -134,6 +134,41 @@ export async function sendVerify(id: string, choice: Choice) {
   return invoke<Usage & { report: Report }>("ai_send", { id, choice });
 }
 
+/**
+ * What a check would send, as something to read: the manuscript under its headings, then each
+ * thing that goes with it. Nothing is left out; a line that can't be read is shown as it is.
+ */
+export function sentText(input: string) {
+  const cut = (text: string, mark: string) => {
+    const at = text.lastIndexOf(mark);
+    return at < 0 ? [text, ""] : [text.slice(0, at), text.slice(at + mark.length)];
+  };
+  const [head, attached] = cut(input.replace(/^Manuscript:\n/, ""), "\n\nAttached:\n");
+  const [manuscript, linked] = cut(head, "\n\nLinked results:\n");
+  const sections = manuscript.split(/^(?=\[Section: )/m).filter(part => part.trim()).map(part => {
+    const [, title = "", text = part] = /^\[Section: (.*)\]\n?([\s\S]*)$/.exec(part) ?? [];
+    return { title, text: text.trim() };
+  });
+  const records = (lines: string) => lines.split("\n").filter(Boolean).map(readable);
+  return { sections, linked: records(linked), attached: records(attached) };
+}
+
+function plain(value: unknown): string {
+  if (Array.isArray(value)) return value.map(plain).join(Array.isArray(value[0]) ? "; " : ", ");
+  if (value && typeof value === "object") return Object.entries(value).map(([k, v]) => `${k} ${plain(v)}`).join(", ");
+  return String(value);
+}
+
+function readable(line: string) {
+  try {
+    return Object.entries(JSON.parse(line) as Record<string, unknown>)
+      .filter(([, value]) => value !== null && value !== "" && !(Array.isArray(value) && !value.length))
+      .map(([key, value]) => `${key.replaceAll("_", " ")}: ${plain(value)}`).join("\n");
+  } catch {
+    return line;
+  }
+}
+
 export async function saveFirst() {
   await flushSave();
   if (state.saveState === "error" || state.conflict) throw new Error("Save your changes first.");

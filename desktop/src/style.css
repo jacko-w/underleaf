@@ -366,6 +366,14 @@ pre {
 :is(.bar-button, .bar-tool):is(:hover, [aria-expanded=true]) { color: var(--ink); background: var(--hover); }
 .bar-tool[aria-pressed=true] { color: var(--action-ink); background: var(--selected); }
 
+/* A separate thing in a panel, such as a version or a result. */
+.tile {
+  display: block; width: 100%; margin-bottom: 10px; padding: 12px; border-radius: 14px; text-align: left;
+  overflow-wrap: anywhere; background: var(--tile); box-shadow: 0 0 0 1px var(--tile-edge);
+}
+button.tile:hover { box-shadow: 0 0 0 1px var(--panel-edge); }
+.classic-dialog .tile, .classic-column .tile { background: var(--surface-hover); box-shadow: none; }
+
 /* ---- The popover, and menus in it ---- */
 
 .popover {
