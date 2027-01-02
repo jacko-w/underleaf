@@ -62,12 +62,13 @@ const step = computed<Step>(() => {
   if ((name === "send" || name === "text") && !prepared.value && !preparing.value && !failed.value) return "choose";
   return name;
 });
+/** The step that is showing, which its way back is named for. */
 const back = computed(() => {
   switch (step.value) {
-    case "send":
-    case "report": return "Sections";
-    case "text": return "Check";
-    case "links": return editing.value !== null ? "Linked results" : linksFrom.value === "report" ? "Report" : "Sections";
+    case "send": return "Check";
+    case "report": return "Report";
+    case "text": return "Text to send";
+    case "links": return editing.value === null ? "Linked results" : editing.value ? "Edit link" : "New link";
     default: return undefined;
   }
 });
@@ -278,7 +279,7 @@ watch(step, async name => {
         </div>
       </template>
 
-      <div v-else-if="step === 'text' && sent" aria-label="Text to send" class="select-text">
+      <div v-else-if="step === 'text' && sent" role="document" aria-label="Text to send" class="select-text">
         <section v-for="(part, i) in sent.sections" :key="i" class="mb-4">
           <h3 v-if="part.title" class="mb-1 text-[15px] font-semibold">{{ part.title }}</h3>
           <p class="whitespace-pre-wrap [overflow-wrap:anywhere]">{{ part.text }}</p>

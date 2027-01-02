@@ -156,7 +156,7 @@ onMounted(load);
 
 <template>
   <Panel title="Version history" width="42rem" :reading="!!version"
-    :back="version ? (comments ? 'Comparison' : 'History') : undefined" @back="back">
+    :back="version ? (comments ? 'Saved comments' : `${day(version.created)}, ${clock(version.created)}`) : undefined" @back="back">
     <template v-if="!version" #controls>
       <button class="save" :disabled="!!busy" @click="capture">Save version</button>
     </template>
@@ -194,7 +194,6 @@ onMounted(load);
       </template>
 
       <template v-else>
-        <h3 class="mx-1 mb-3 text-[15px] font-semibold">{{ day(version.created) }}, {{ clock(version.created) }}</h3>
         <template v-if="preview">
           <p v-if="!file" class="note">This version matches your files now.</p>
           <template v-else>

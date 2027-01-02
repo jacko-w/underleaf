@@ -51,7 +51,6 @@ const label = computed(() => {
 
 // Logs take the page's place. The page stays as it was underneath, for the way back.
 const logs = computed(() => state.ui.showLogs);
-const logsBack = computed(() => state.pdfData && vs.value.numPages ? `Page ${vs.value.page}` : "PDF");
 function closeLogs() {
   state.ui.showLogs = state.ui.showRawLog = false;
   void nextTick(() => pane.value?.focus({ preventScroll: true }));
@@ -243,14 +242,14 @@ function submitPage() {
           <div class="h-full w-1/3 animate-[progress_1.2s_ease-in-out_infinite] bg-accent" />
         </div>
 
-        <LogsPane v-if="logs && !compact" :back="logsBack" class="absolute inset-0 z-20 bg-surface text-surface-fg" @close="closeLogs" />
+        <LogsPane v-if="logs && !compact" class="absolute inset-0 z-20 bg-surface text-surface-fg" @close="closeLogs" />
       </div>
       <!-- Quiet, and clear of the corner button beside it. -->
       <button v-if="compact && label" class="label" :class="[host.side, { bad: label.bad }]" :title="label.title" @click="label.act">
         {{ label.text }}
       </button>
     </div>
-    <LogsPane v-if="logs && compact" :back="logsBack" @close="closeLogs" />
+    <LogsPane v-if="logs && compact" @close="closeLogs" />
   </div>
 </template>
 

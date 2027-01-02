@@ -105,7 +105,7 @@ onMounted(() => { if (previewing.value) void preview(); });
 </script>
 
 <template>
-  <Panel title="Export to Markdown" width="40rem" :back="draft ? 'Sections' : undefined" :reading="!!draft" @back="back">
+  <Panel title="Export to Markdown" width="40rem" :back="draft ? 'Preview' : undefined" :reading="!!draft" @back="back">
     <div class="text-[13px]">
       <template v-if="!draft">
         <div class="flex items-center">

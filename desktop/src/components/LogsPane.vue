@@ -10,7 +10,6 @@ import Btn from "./Btn.vue";
 import Icon from "./Icon.vue";
 import Panel from "./Panel.vue";
 
-defineProps<{ /** Where the way back leads. */ back: string }>();
 const emit = defineEmits<{ close: [] }>();
 
 const compact = useHost().kind === "panel";
@@ -68,7 +67,7 @@ onMounted(() => { if (asked) panel.value?.scroller?.focus({ preventScroll: true 
 </script>
 
 <template>
-  <Panel ref="panel" title="Logs" :back="compact ? (state.ui.showRawLog ? 'Logs' : back) : undefined"
+  <Panel ref="panel" title="Logs" :back="compact ? (state.ui.showRawLog ? 'Full log' : 'Logs') : undefined"
     @back="state.ui.showRawLog ? (state.ui.showRawLog = false) : emit('close')">
     <template v-if="!compact" #controls>
       <header class="flex h-10 shrink-0 items-center gap-2 border-b border-surface-border px-4">
