@@ -23,7 +23,7 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: async () => false }));
 
 import type { Label } from "./references";
 import { editorBridge, state } from "./state";
-import { applyUpdates, figureImage, keepVisible, sentText, textChanged, verify, type Claim, type Run } from "./verify";
+import { applyUpdates, figureImage, keepVisible, sentText, shown, textChanged, verify, type Claim, type Run } from "./verify";
 
 const change = (path: string, expected: string, insert: string) => ({ path, from: 0, to: expected.length, expected, insert });
 const run = (): Run => ({
@@ -122,4 +122,11 @@ it("turns what would be sent into text to read, keeping all of it", () => {
   ]);
   expect(sent.linked).toEqual(["name: Difference\nunits: K\nfilters: region, north"]);
   expect(sent.attached).toEqual(["attachment: selection\npath: main.tex\ntext: two\nlines", "not json"]);
+});
+
+it("shows a value without floating point noise", () => {
+  expect([14.2 * 3, 0.1 + 0.2, -1 / 3, 2].map(shown).map(String)).toEqual(["42.6", "0.3", "-0.333333333333", "2"]);
+  // A count is exact however large, and a small number keeps its digits.
+  expect(shown(1234567890123456)).toBe(1234567890123456);
+  expect(shown(1.23456e-9)).toBe(1.23456e-9);
 });

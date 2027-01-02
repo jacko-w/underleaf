@@ -124,6 +124,12 @@ export function keepVisible(ids: string[]) {
   if (verify.paper?.sections.some(id => !ids.includes(id))) verify.paper = null;
 }
 
+/**
+ * A linked value as people read it, without the noise of floating point. Only for the screen: Rust
+ * compares and writes the value itself.
+ */
+export const shown = (value: number) => Number.isInteger(value) ? value : Number(value.toPrecision(12));
+
 export const textChanged = (run: Run) =>
   Object.entries(run.texts).some(([path, text]) => state.texts[path] !== undefined && state.texts[path] !== text);
 

@@ -9,7 +9,7 @@ import { decide } from "../lib/overlay";
 import { allFiles, projectReferences, state } from "../lib/store";
 import {
   figureImage, results, saveFirst,
-  type Columns, type LinkView, type ResultLink, type Select, type Statistic, type Trial,
+  type Columns, type LinkView, type ResultLink, type Select, type Statistic, type Trial, shown,
 } from "../lib/verify";
 import Btn from "./Btn.vue";
 import Icon from "./Icon.vue";
@@ -95,6 +95,9 @@ function edit(link?: LinkView) {
   editing.value = link?.id ?? "";
   void read();
 }
+
+/** A saved choice stays on show when its list no longer, or does not yet, offer it. */
+const kept = (value: string, list: string[]) => value && !list.includes(value) ? [value, ...list] : list;
 
 // A value shown is only good for the form as it was read.
 watch(() => JSON.stringify(form.value), () => { trial.value = undefined; });
@@ -189,7 +192,7 @@ watch(editing, value => { if (value === null) void refresh(); });
           <button class="block w-full text-left" :aria-label="`Edit ${item.name}`" @click="edit(item)">
             <span class="flex flex-wrap items-baseline gap-x-2">
               <strong class="grow">{{ item.name }}</strong>
-              <span v-if="item.value !== null" class="text-[15px] font-semibold tabular-nums">{{ item.value }} {{ item.units }}</span>
+              <span v-if="item.value !== null" class="text-[15px] font-semibold tabular-nums">{{ shown(item.value) }} {{ item.units }}</span>
             </span>
             <span class="mt-1 block text-[12px] text-surface-muted">
               {{ item.folder ? `${folderName(item.folder)}/` : "" }}{{ item.path }} · {{ item.selection }}<template v-if="item.calculation"> · {{ item.calculation }}</template>
@@ -207,46 +210,52 @@ watch(editing, value => { if (value === null) void refresh(); });
     </template>
 
     <form v-else :aria-label="editing ? 'Edit link' : 'New link'" class="flex flex-col gap-3" @submit.prevent="save">
-      <label class="row">Name
-        <input v-model="form.name" placeholder="Region, period and quantity" maxlength="200" />
+      <label class="row"><span>Name <small>Required</small></span>
+        <input v-model="form.name" required placeholder="Region, period and quantity" maxlength="200" />
       </label>
       <label class="row">Figure
         <select v-model="form.figure" @change="pickFigure">
           <option value="">None</option>
-          <option v-for="label in figures" :key="label.key" :value="label.key">{{ label.key }}</option>
+          <option v-for="key in kept(form.figure, figures.map(l => l.key))" :key="key" :value="key">{{ key }}</option>
         </select>
       </label>
       <label v-if="form.figure" class="row">Figure file
         <select v-model="form.image">
           <option value="">Unknown</option>
-          <option v-for="path in images" :key="path" :value="path">{{ path }}</option>
+          <option v-for="path in kept(form.image, images)" :key="path" :value="path">{{ path }}</option>
         </select>
       </label>
       <label class="row">Folder
         <select v-model="form.folder" @change="pickFolder">
           <option value="">This project</option>
-          <option v-for="folder in folders.filter(f => f.available)" :key="folder.id" :value="folder.path">{{ folder.name }}</option>
+          <option v-for="path in kept(form.folder, folders.filter(f => f.available).map(f => f.path))" :key="path" :value="path">{{ folderName(path) }}</option>
         </select>
       </label>
       <button type="button" class="add-row -mt-2" @click="addFolder"><Icon name="create_new_folder" :size="16" />Add folder…</button>
-      <label class="row">Results file
-        <select v-model="form.path" @change="pickFile">
+      <label class="row"><span>Results file <small>Required</small></span>
+        <select v-model="form.path" required @change="pickFile">
           <option value="">Choose…</option>
-          <option v-for="file in files" :key="file" :value="file">{{ file }}</option>
+          <option v-for="file in kept(form.path, files)" :key="file" :value="file">{{ file }}</option>
         </select>
       </label>
 
-      <template v-if="columns?.kind === 'table'">
-        <label class="row">Column
-          <select v-model="form.column">
+      <label v-if="!columns" class="row"><span>What to read <small>Required</small></span>
+        <select disabled>
+          <option>{{ !form.path ? "Choose a results file first" : busy ? "Reading the file…" : "The file could not be read" }}</option>
+        </select>
+      </label>
+      <template v-else-if="columns.kind === 'table'">
+        <label class="row"><span>Column <small>Required</small></span>
+          <select v-model="form.column" required>
             <option value="">Choose…</option>
-            <option v-for="name in columns.columns" :key="name" :value="name">{{ name }}</option>
+            <option v-for="name in kept(form.column, columns.columns)" :key="name" :value="name">{{ name }}</option>
           </select>
         </label>
         <div v-for="(filter, i) in form.filters" :key="i" class="flex items-center gap-2">
           Where
           <select v-model="filter.column" aria-label="Filter column" class="min-w-0 flex-1">
-            <option v-for="name in columns.columns" :key="name" :value="name">{{ name }}</option>
+            <option value="">Column…</option>
+            <option v-for="name in kept(filter.column, columns.columns)" :key="name" :value="name">{{ name }}</option>
           </select>
           =
           <input v-model="filter.value" aria-label="Filter value" class="min-w-0 flex-1" />
@@ -254,12 +263,12 @@ watch(editing, value => { if (value === null) void refresh(); });
         </div>
         <button type="button" class="add-row -mt-2" @click="form.filters.push({ column: '', value: '' })"><Icon name="add" :size="16" />Add row filter</button>
       </template>
-      <label v-else-if="columns?.kind === 'json'" class="row">JSON pointer
-        <input v-model="form.pointer" class="font-mono" placeholder="/results/0/mean" />
+      <label v-else-if="columns.kind === 'json'" class="row"><span>JSON pointer <small>Required</small></span>
+        <input v-model="form.pointer" required class="font-mono" placeholder="/results/0/mean" />
       </label>
-      <template v-else-if="columns?.kind === 'netcdf'">
-        <label class="row">Variable
-          <select v-model="form.variable" @change="pickVariable">
+      <template v-else-if="columns.kind === 'netcdf'">
+        <label class="row"><span>Variable <small>Required</small></span>
+          <select v-model="form.variable" required @change="pickVariable">
             <option value="">Choose…</option>
             <option v-for="variable in variables" :key="variable.name" :value="variable.name">
               {{ variable.name }}{{ variable.units ? ` (${variable.units})` : "" }}
@@ -293,7 +302,7 @@ watch(editing, value => { if (value === null) void refresh(); });
       </label>
 
       <div v-if="trial" role="status" class="tile mb-0!">
-        <p><strong class="text-[19px] tabular-nums">{{ trial.value }} {{ form.units }}</strong></p>
+        <p><strong class="text-[19px] tabular-nums">{{ shown(trial.value) }} {{ form.units }}</strong></p>
         <p class="text-surface-muted">{{ trial.calculation }}</p>
         <p v-for="range in trial.coordinates" :key="range.dimension" class="text-[12px] text-surface-muted">
           {{ range.dimension }}: {{ range.from }} to {{ range.to }}
@@ -310,5 +319,6 @@ watch(editing, value => { if (value === null) void refresh(); });
 
 <style scoped>
 .row { display:flex; flex-direction:column; gap:3px; font-size:12px; font-weight:600; color:var(--muted-ink, var(--surface-muted)); }
+.row small { font-size:11.5px; font-weight:400; }
 .row > :is(input, select) { min-width:0; font-size:13px; font-weight:400; color:var(--ink, var(--surface-fg)); }
 </style>

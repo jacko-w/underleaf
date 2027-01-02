@@ -38,11 +38,11 @@ const rank = ({ claim, finding }: Item) => claim
 const items = computed<Item[]>(() => [
   ...report.value.claims.map(claim => ({ claim })), ...report.value.findings.map(finding => ({ finding })),
 ].sort((a, b) => rank(a) - rank(b)));
-const count = (...statuses: Claim["status"][]) => report.value.claims.filter(c => statuses.includes(c.status)).length;
+const number = (...statuses: Claim["status"][]) => report.value.claims.filter(c => statuses.includes(c.status)).length;
 const tally = computed(() => {
-  const no = count("outdated", "conflicting");
-  const yes = count("verified");
-  const unknown = count("unverifiable");
+  const no = number("outdated", "conflicting");
+  const yes = number("verified");
+  const unknown = number("unverifiable");
   return [no && `${no} ${no === 1 ? "doesn’t" : "don’t"} match`, yes && `${yes} ${yes === 1 ? "matches" : "match"}`,
     unknown && `${unknown} can’t be checked`].filter(Boolean).join(" · ");
 });
@@ -58,6 +58,9 @@ function jump(path: string, line: number) {
   void gotoLocation(path, line);
 }
 
+/** The dialog or panel keeps the button for what is ticked in view. */
+const count = computed(() => ticked.value.length);
+
 async function apply() {
   if (applying.value) return;
   applying.value = true;
@@ -71,6 +74,8 @@ async function apply() {
     applying.value = false;
   }
 }
+
+defineExpose({ count, applying, failed, apply });
 </script>
 
 <template>
@@ -128,15 +133,9 @@ async function apply() {
       </template>
     </article>
 
-    <p v-if="failed" role="alert" class="text-danger">{{ failed }}</p>
     <div class="panel-actions">
       <Btn class="mr-auto -ml-3" @click="emit('links')">Linked results</Btn>
-      <template v-if="offered.length">
-        <Btn @click="ticked = [...offered]">Select all outdated</Btn>
-        <Btn variant="primary" :disabled="applying || !ticked.length" @click="apply">
-          Apply {{ ticked.length || "" }} {{ ticked.length === 1 ? "correction" : "corrections" }}
-        </Btn>
-      </template>
+      <Btn v-if="offered.length" @click="ticked = [...offered]">Select all outdated</Btn>
     </div>
   </section>
 </template>

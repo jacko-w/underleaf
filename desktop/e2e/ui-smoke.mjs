@@ -1154,16 +1154,18 @@ if (!await files.locator('[title="figures/leaf.png"]').count()) await files.loca
 await files.locator('[title="figures/leaf.png"]').click();
 const figure = layer("figure");
 await figure.locator("img").waitFor();
-if (await source.innerText() !== beforeVisual || !await files.isVisible()) throw new Error("image displaced the editor");
+if (await source.innerText() !== beforeVisual || !await source.isVisible()) throw new Error("image displaced the editor");
 await figure.getByText("A leaf.").waitFor();
 await settled();
 await figure.getByTitle("Zoom in").click();
 ensure(await figure.locator(".view").evaluate(el => el.scrollWidth > el.clientWidth), "the figure did not zoom");
 await figure.getByTitle("Fit").click();
+ensure((await box(figure)).width > 500 && !await files.isVisible(), "the figure is not large");
 await shot("figure");
 // Back brings back what the figure covered, and so does closing it.
 await figure.getByRole("button", { name: "PDF", exact: true }).click();
 await layer("pdf").waitFor();
+await files.waitFor();
 await figure.waitFor({ state: "detached" });
 await settled();
 await files.locator('[title="figures/leaf.png"]').click();
@@ -1360,7 +1362,13 @@ await history.locator(".version").first().click();
 await history.getByText("We measured the effect in three regions.").waitFor();
 await settled();
 await shot("history-compare");
+// Restore is in the Back row, however long the comparison is.
+await history.getByTitle("Version actions").click();
+await popover.getByRole("menuitem", { name: "Export a copy…" }).waitFor();
+await page.keyboard.press("Escape");
+await popover.waitFor({ state: "detached" });
 await history.getByRole("button", { name: "Restore…" }).click();
+await decision.getByRole("heading", { name: /^Restore the version from .+ at .+\?$/ }).waitFor();
 await decision.getByText("notes.tex").waitFor();
 await shot("history-restore");
 await page.keyboard.press("Escape");
@@ -1948,6 +1956,7 @@ if (!process.env.DOCS) {
   const first = await paper.locator("article").first().getAttribute("data-status");
   if (first !== "outdated") throw new Error("what doesn't match is not first: " + first);
   await shot("verify-report");
+  if (await paper.getByRole("button", { name: /^Apply/ }).count()) throw new Error("offered to apply nothing");
   await paper.getByRole("button", { name: "Select all outdated" }).click();
   await paper.getByRole("button", { name: "Apply 1 correction" }).click();
   await paper.getByText("Corrections applied.", { exact: false }).waitFor();
@@ -1958,7 +1967,7 @@ if (!process.env.DOCS) {
   await shot("verify-links");
   await paper.getByRole("button", { name: "Add link…" }).click();
   await paper.getByLabel("Name").fill("Sample count");
-  await paper.getByLabel("Results file").selectOption("results.csv");
+  await paper.getByLabel(/^Results file/).selectOption("results.csv");
   await paper.getByLabel(/^Column/).selectOption("lines");
   if (await paper.getByRole("button", { name: "Save link" }).count()) throw new Error("link saved before its value was shown");
   await paper.getByRole("button", { name: "Show value" }).click();

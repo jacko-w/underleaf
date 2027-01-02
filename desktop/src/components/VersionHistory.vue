@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Saved versions by day. One opens as a comparison with the files as they are now, which can be
 // restored after a decision that says what will change. Nothing here touches Overleaf.
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { open as pickFolder } from "@tauri-apps/plugin-dialog";
 import { useDraft } from "../lib/drafts";
 import { useHost } from "../lib/host";
@@ -10,10 +10,14 @@ import { authorName } from "../lib/review";
 import { cancelAutoCompile, flushSave, notify, openProject, state } from "../lib/store";
 import Btn from "./Btn.vue";
 import Decision from "./Decision.vue";
+import Dropdown from "./Dropdown.vue";
+import Icon from "./Icon.vue";
+import MenuItem from "./MenuItem.vue";
 import SyncDiff from "./SyncDiff.vue";
 import Panel from "./Panel.vue";
 
 const host = useHost();
+const panel = ref<InstanceType<typeof Panel>>();
 const versions = ref<Backup[]>();
 /** Kept while another tool has the side. The comparison itself is made again on return. */
 const chosen = useDraft<number | null>("history:version", () => null);
@@ -26,6 +30,9 @@ const error = ref("");
 const said = ref("");
 const exported = ref("");
 
+// What went wrong is said at the top, and the button that asked may be pressed from far below it.
+watch(error, why => { if (why) panel.value?.scroller?.scrollTo({ top: 0 }); });
+
 const version = computed(() => versions.value?.find(v => v.created === chosen.value));
 const changes = computed(() => preview.value?.files.filter(f => f.action !== "Unchanged") ?? []);
 const file = computed(() => changes.value.find(f => f.path === path.value) ?? changes.value[0]);
@@ -33,15 +40,18 @@ const removes = computed(() => changes.value.some(f => f.action === "Remove"));
 const review = computed(() => preview.value?.review);
 
 const clock = (time: number) => new Date(time).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
-function day(time: number) {
+/** `brief` is for the Back row, which also holds the way to restore. */
+function day(time: number, brief = false) {
   const date = new Date(time);
   const today = new Date();
   if (date.toDateString() === today.toDateString()) return "Today";
   if (date.toDateString() === new Date(today.getTime() - 864e5).toDateString()) return "Yesterday";
-  return date.toLocaleDateString(undefined, {
-    weekday: "long", day: "numeric", month: "long", year: date.getFullYear() === today.getFullYear() ? undefined : "numeric",
-  });
+  const year = date.getFullYear() === today.getFullYear() ? undefined : "numeric";
+  return date.toLocaleDateString(undefined, brief ? { day: "numeric", month: "short", year }
+    : { weekday: "long", day: "numeric", month: "long", year });
 }
+/** A version in a sentence: "today at 02:12". */
+const when = (time: number) => `${day(time).replace(/^(Today|Yesterday)$/, word => word.toLowerCase())} at ${clock(time)}`;
 const days = computed(() => {
   const out: { name: string; versions: Backup[] }[] = [];
   for (const v of versions.value ?? []) {
@@ -155,10 +165,23 @@ onMounted(load);
 </script>
 
 <template>
-  <Panel title="Version history" width="42rem" :reading="!!version"
-    :back="version ? (comments ? 'Saved comments' : `${day(version.created)}, ${clock(version.created)}`) : undefined" @back="back">
-    <template v-if="!version" #controls>
-      <button class="save" :disabled="!!busy" @click="capture">Save version</button>
+  <Panel ref="panel" title="Version history" width="42rem" :reading="!!version"
+    :back="version ? (comments ? 'Saved comments' : `${day(version.created, true)}, ${clock(version.created)}`) : undefined" @back="back">
+    <template #controls>
+      <button v-if="!version" class="bar-button ml-auto" :disabled="!!busy" @click="capture">Save version</button>
+      <template v-else-if="preview && !comments">
+        <span class="flex-1" data-tauri-drag-region />
+        <Dropdown label="Version actions" :width="210">
+          <template #trigger="{ toggle, open }">
+            <button class="bar-tool" title="Version actions" aria-haspopup="menu" :aria-expanded="open" @click="toggle">
+              <Icon name="more_horiz" :size="18" />
+            </button>
+          </template>
+          <MenuItem v-if="exported" icon="folder_open" @select="ipc.revealInFileManager(exported)">Show exported copy</MenuItem>
+          <MenuItem v-else icon="download" :disabled="!!busy" @select="exportCopy">Export a copy…</MenuItem>
+        </Dropdown>
+        <Btn v-if="changes.length" variant="primary" class="shrink-0" :disabled="!!busy" @click="confirming = true">Restore…</Btn>
+      </template>
     </template>
 
     <div class="text-[13px]">
@@ -221,13 +244,7 @@ onMounted(load);
       </template>
     </div>
 
-    <template v-if="version && preview && !comments" #actions>
-      <Btn v-if="exported" @click="ipc.revealInFileManager(exported)">Show exported copy</Btn>
-      <Btn v-else :disabled="!!busy" @click="exportCopy">Export a copy…</Btn>
-      <Btn v-if="changes.length" variant="primary" :disabled="!!busy" @click="confirming = true">Restore…</Btn>
-    </template>
-
-    <Decision v-if="confirming && version" :title="`Restore ${day(version.created)}, ${clock(version.created)}?`" @close="confirming = false">
+    <Decision v-if="confirming && version" :title="`Restore the version from ${when(version.created)}?`" @close="confirming = false">
       <ul aria-label="What will change" class="mt-3 max-h-[36vh] overflow-auto">
         <li v-for="f in changes" :key="f.path" class="break-all py-0.5" :class="{ 'text-danger': f.action === 'Remove' }">
           {{ WILL[f.action] }} <strong>{{ f.path }}</strong>
@@ -243,9 +260,8 @@ onMounted(load);
 </template>
 
 <style scoped>
-.save { margin-left:auto; height:28px; padding:0 10px; border-radius:14px; font-size:13px; font-weight:550; color:var(--muted-ink); white-space:nowrap; }
-.save:hover:enabled { color:var(--ink); background:var(--hover); }
-.save:disabled { opacity:.5; }
+.bar-button { padding-inline:10px; white-space:nowrap; }
+.bar-button:disabled { opacity:.5; }
 .note { margin:0 4px 12px; color:var(--muted-ink, var(--surface-muted)); }
 .tag { padding:0 7px; border-radius:9px; font-size:11.5px; font-weight:550; color:var(--action-ink); background:var(--selected); }
 .files { max-height:11rem; overflow:auto; padding:2px; }

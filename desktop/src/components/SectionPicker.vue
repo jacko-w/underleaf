@@ -74,6 +74,8 @@ defineExpose({ all, toggleAll, chosen });
 /** In a tree, sections sit a step in from their file's name. */
 const inset = (row: SectionRow) => (props.tree ? 22 : 0) + (row.front ? 0 : (row.level - indent.value) * 16);
 
+const noted = (row: SectionRow) => row.state === "changed" || row.blocked;
+
 function tick(index: number, event: Event) {
   // Keep showing the saved selection until the new one is stored.
   const box = event.target as HTMLInputElement;
@@ -106,12 +108,18 @@ onMounted(load);
             </label>
             <p v-else class="mt-2 font-mono text-[11px] text-surface-muted">{{ row.path }}</p>
           </template>
-          <label class="flex items-center gap-2 py-0.5" :style="{ paddingLeft: `${inset(row)}px` }">
-            <input type="checkbox" :disabled="busy || row.blocked" :checked="checkState(rows, i, selected).checked"
-              :indeterminate="checkState(rows, i, selected).mixed" @change="tick(i, $event)" />
-            <span class="min-w-0 truncate">{{ row.title }}</span>
-            <span v-if="row.state === 'changed'" class="shrink-0 text-danger">Outline changed. Select again.</span>
-            <span v-else-if="row.blocked" class="shrink-0 text-surface-muted">Uses a macro that starts sections or loads files.</span>
+          <!-- A row with something to say about itself wraps; any other is one line. -->
+          <label class="flex gap-2 py-0.5" :class="noted(row) ? 'items-start' : 'items-center'"
+            :style="{ paddingLeft: `${inset(row)}px` }">
+            <input type="checkbox" :class="{ 'mt-0.5': noted(row) }" :disabled="busy || row.blocked"
+              :checked="checkState(rows, i, selected).checked" :indeterminate="checkState(rows, i, selected).mixed"
+              @change="tick(i, $event)" />
+            <span v-if="noted(row)" class="min-w-0 [overflow-wrap:anywhere]">
+              {{ row.title }}
+              <span v-if="row.state === 'changed'" class="text-danger">Outline changed. Select again.</span>
+              <span v-else class="text-surface-muted">Uses a macro that starts sections or loads files.</span>
+            </span>
+            <span v-else class="min-w-0 truncate" :title="row.title">{{ row.title }}</span>
             <slot name="meta" :row="row" />
           </label>
           <div v-if="$slots.row" :style="{ paddingLeft: `${inset(row) + 22}px` }"><slot name="row" :row="row" /></div>

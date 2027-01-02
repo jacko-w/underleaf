@@ -37,6 +37,7 @@ const signedOut = computed(() => {
 const choose = (next: Choice) => { settings.aiChoice.verify = next; };
 
 const tree = ref<InstanceType<typeof SectionPicker>>();
+const report = ref<InstanceType<typeof VerifyReport>>();
 const sections = ref<string[]>([]);
 const titles = ref<string[]>([]);
 const folders = ref<Folder[]>([]);
@@ -292,10 +293,20 @@ watch(step, async name => {
         </template>
       </div>
 
-      <VerifyReport v-else-if="step === 'report' && verify.paper" :run="verify.paper" @links="openLinks" />
+      <VerifyReport v-else-if="step === 'report' && verify.paper" ref="report" :run="verify.paper" @links="openLinks" />
 
       <LinkedResults v-else-if="step === 'links'" v-model="editing" />
     </div>
+
+    <!-- What is ticked can be applied from anywhere in a long report. -->
+    <template v-if="step === 'report' && report && (report.count || report.failed)" #pinned>
+      <div class="flex items-center justify-end gap-2">
+        <p v-if="report.failed" role="alert" class="mr-auto text-[13px] text-danger">{{ report.failed }}</p>
+        <Btn v-if="report.count" variant="primary" class="shrink-0" :disabled="report.applying" @click="report.apply()">
+          Apply {{ report.count }} {{ report.count === 1 ? "correction" : "corrections" }}
+        </Btn>
+      </div>
+    </template>
   </Panel>
 </template>
 

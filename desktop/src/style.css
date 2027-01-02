@@ -438,6 +438,18 @@ pre {
   color: var(--ink);
   background-color: var(--field);
 }
+/* A select as tall as a field: WebKit ignores the padding of its own. */
+:is(.layer, .popover, .decision, .classic-dialog, .classic-column) select:not([size]) {
+  -webkit-appearance: none;
+  appearance: none;
+  min-height: 34px;
+  padding-right: 28px;
+  text-overflow: ellipsis;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23768a81' stroke-width='1.5'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  background-size: 12px;
+}
 /* An empty box reads as a field; a ticked one is filled. */
 :where(.layer, .popover, .decision, .classic-dialog, .classic-column) input[type=checkbox] {
   appearance: none;
