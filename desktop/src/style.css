@@ -337,7 +337,8 @@ pre {
 
 .popover {
   position: fixed;
-  z-index: 60;
+  /* Above Classic's dialogs, whose menus open in it too. */
+  z-index: 110;
   overflow: auto;
   overscroll-behavior: contain;
   padding: 17px;

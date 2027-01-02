@@ -527,76 +527,123 @@ await page.waitForFunction(() => document.activeElement?.getAttribute("aria-labe
 // The Insert tools work at the caret, whichever host they are in.
 async function checkWritingTools() {
   const writing = page.locator(".writing");
+  const tab = name => page.locator(".insert-tabs button", { hasText: name });
+  const cell = (row, column) => writing.getByLabel(`Row ${row}, column ${column}`, { exact: true });
   await source.focus();
   await page.keyboard.press("Meta+ArrowUp");
   const firstLine = page.locator(".cm-line").first();
   const before = await firstLine.innerText();
+  async function undo() {
+    await page.keyboard.press("Meta+z");
+  }
   async function checkInsertion(tex) {
     await page.waitForSelector(".cm-content:focus");
     if (await firstLine.innerText() !== tex + before) throw new Error("Unexpected insertion: " + await firstLine.innerText());
-    await page.keyboard.press("Meta+z");
+    await undo();
     if (await firstLine.innerText() !== before) throw new Error("Undo did not restore the line");
   }
 
+  // Symbols keep the panel and the focus, so one can follow another, each its own undo step.
   await menu("insert.symbols");
-  await page.getByLabel("Search symbols").fill("approximately");
-  await page.getByRole("button", { name: "Favourite \\approx" }).click();
-  await page.getByLabel("Search symbols").focus();
+  await writing.getByLabel("Search symbols").fill("approximately");
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
-  await checkInsertion("$\\approx$");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.querySelector(".cm-line").textContent.includes("approx$$\\approx"));
+  ensure(await writing.getByRole("button", { name: "\\approx" }).evaluate(el => el === document.activeElement), "a symbol took the focus away");
+  await source.focus();
+  await undo();
+  if (await firstLine.innerText() !== "$\\approx$" + before) throw new Error("two symbols were not two undo steps");
+  await undo();
+  if (await firstLine.innerText() !== before) throw new Error("Undo did not remove the symbol");
 
-  await menu("insert.equations");
+  await tab("Equation").click();
+  await writing.getByLabel("Search symbols").waitFor({ state: "detached" });
   await writing.getByRole("button", { name: "Fraction" }).click();
-  await writing.locator("math").waitFor();
+  await writing.locator(".preview math").waitFor();
   await writing.getByLabel("Equation style").selectOption("inline");
-  // What was typed survives another tool taking the side.
+  // What was typed survives another tool taking the side, and Clear desk.
   await menu("build.verify");
   await writing.waitFor({ state: "detached" });
   await menu("insert.equations");
-  await writing.locator("math").waitFor();
+  await page.keyboard.press("Shift+Escape");
+  await writing.waitFor({ state: "detached" });
+  await menu("insert.equations");
+  await writing.locator(".preview math").waitFor();
   await writing.getByRole("button", { name: "Insert equation" }).click();
   await checkInsertion("$\\frac{a}{b}$");
 
   await menu("insert.citations");
   await writing.getByLabel("Search citations").fill("Knuth 1984");
-  await writing.getByRole("checkbox").check();
-  await writing.getByLabel("Search citations").fill("Taylor 2024");
-  await writing.getByRole("checkbox").check();
-  await writing.getByRole("button", { name: "Insert citation" }).click();
+  await writing.getByRole("button", { name: /Knuth, 1984/ }).click();
+  await checkInsertion("\\cite{knuth}");
+  await tab("Symbols").click();
+  await tab("Cite").click();
+  await writing.getByLabel("Search citations").fill("");
+  await writing.getByRole("checkbox", { name: "Select knuth" }).check();
+  await writing.getByRole("checkbox", { name: "Select example" }).check();
+  await writing.getByRole("button", { name: "Insert 2 citations" }).click();
   await checkInsertion("\\cite{knuth,example}");
 
   await menu("insert.references");
   await writing.getByLabel("Search references").fill("eq:gauss");
-  await writing.getByRole("radio").check();
-  await writing.getByRole("button", { name: "Insert reference", exact: true }).last().click();
+  await writing.getByRole("button", { name: /eq:gauss/ }).click();
   await checkInsertion("\\eqref{eq:gauss}");
 
   await menu("insert.figures");
+  await writing.getByRole("button", { name: "Add image…" }).click();
+  await page.getByText("Uploaded 1 file").first().waitFor();
+  const added = imports.pop();
+  if (added.targetDir !== "figures") throw new Error("a new image did not join the others: " + JSON.stringify(added));
   await writing.getByTitle("figures/leaf.png").click();
   await writing.getByLabel("Caption").fill("Another leaf.");
-  await writing.getByRole("button", { name: "Insert figure", exact: true }).last().click();
+  await writing.getByRole("button", { name: "Insert figure", exact: true }).click();
   await page.locator(".cm-line", { hasText: "fig:leaf-2" }).waitFor();
-  await page.keyboard.press("Meta+z");
+  await undo();
   if (await firstLine.innerText() !== before) throw new Error("Undo did not remove the figure");
 
+  // A table: Return adds a row, a spreadsheet pastes escaped, and the menus move cells.
   await menu("insert.tables");
-  await writing.getByLabel("Row 1, column 1").fill("Leaf");
+  await cell(1, 1).fill("Leaf");
+  await cell(3, 1).press("Enter");
+  await cell(4, 1).waitFor();
+  await cell(2, 1).evaluate(el => {
+    const data = new DataTransfer();
+    data.setData("text/plain", "Oak\t50%\n");
+    el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  if (await cell(2, 2).inputValue() !== "50\\%") throw new Error("pasted text was not escaped");
+  await cell(2, 1).focus();
+  await writing.getByRole("button", { name: "Row", exact: true }).click();
+  await popover.getByRole("menuitem", { name: "Move up" }).click();
+  await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Row 1, column 1");
+  if (await cell(1, 1).inputValue() !== "Oak") throw new Error("the row did not move");
+  await writing.getByRole("button", { name: "Column", exact: true }).click();
+  await popover.getByRole("menuitemradio", { name: "Align right" }).or(popover.getByRole("menuitem", { name: "Align right" })).click();
   await writing.getByRole("button", { name: "Insert table" }).click();
+  await page.locator(".cm-line", { hasText: "Oak & 50" }).waitFor();
+  if (!await page.locator(".cm-line", { hasText: "begin{tabular}{rll}" }).count()) throw new Error("the alignment was lost");
   const row = page.locator(".cm-line", { hasText: "Leaf &" });
   await row.click();
   await menu("insert.tables");
   await writing.getByRole("button", { name: "Update table" }).waitFor();
-  await writing.getByLabel("Row 1, column 2").fill("Draft");
+  await cell(1, 2).fill("Draft");
   await writing.getByRole("button", { name: "Discard" }).click();
-  if (await writing.getByLabel("Row 1, column 2").inputValue()) throw new Error("Discard kept the table edits");
-  await writing.getByLabel("Row 1, column 2").fill("Count");
+  if (await cell(1, 2).inputValue() === "Draft") throw new Error("Discard kept the table edits");
+  await cell(2, 2).fill("Count");
+  // Unused edits come back after Clear desk, wherever the caret has gone.
+  await page.keyboard.press("Shift+Escape");
+  await writing.waitFor({ state: "detached" });
+  await source.focus();
+  await page.keyboard.press("Meta+ArrowUp");
+  await menu("insert.tables");
+  if (await cell(2, 2).inputValue() !== "Count") throw new Error("Clear desk lost the table edits");
   await writing.getByRole("button", { name: "Update table" }).click();
   await page.locator(".cm-line", { hasText: "Leaf & Count" }).waitFor();
-  await page.keyboard.press("Meta+z");
+  await undo();
   await row.waitFor();
   if (await page.locator(".cm-line", { hasText: "Leaf & Count" }).count()) throw new Error("Undo did not restore the table");
-  await page.keyboard.press("Meta+z");
+  await undo();
   if (await firstLine.innerText() !== before) throw new Error("Undo did not remove the table");
   await page.keyboard.press("Shift+Escape");
   await writing.waitFor({ state: "detached" });
@@ -995,7 +1042,8 @@ ensure(!deleted.size && await files.isVisible(), "Escape did more than cancel");
 
 // A figure opens beside the text, and never over it.
 const beforeVisual = await source.innerText();
-await files.locator('[title="figures"]').click();
+// Adding an image from Insert left its folder open.
+if (!await files.locator('[title="figures/leaf.png"]').count()) await files.locator('[title="figures"]').click();
 await files.locator('[title="figures/leaf.png"]').click();
 const figure = layer("figure");
 await figure.locator("img").waitFor();
