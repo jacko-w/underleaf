@@ -41,6 +41,8 @@ let deleteDelay = 0;
 let writesAtDelete;
 const writes = [];
 const settingsWrites = [];
+const fileOps = [];
+const projectOps = [];
 let inverseCalls = 0;
 let savedSettings = null;
 let renamedTo = null;
@@ -86,6 +88,17 @@ const handlers = {
     written.delete(p);
     return new Promise((resolve) => setTimeout(() => resolve(null), deleteDelay));
   },
+  create_file: ({ path: p }) => void fileOps.push(["file", p]),
+  create_folder: ({ path: p }) => void fileOps.push(["folder", p]),
+  rename_path: ({ from, to }) => void fileOps.push(["rename", from, to]),
+  rename_project_folder: ({ root: from, newName }) => {
+    projectOps.push(["rename", newName]);
+    return path.join(path.dirname(from), newName);
+  },
+  overleaf_projects: () => [
+    { id: "a", name: "Cooling after sunset: a two-station comparison of clear nights", lastUpdated: 1783500700000 },
+    { id: "b", name: "Site exposure notes", lastUpdated: 1783000000000, archived: true },
+  ],
   hold_exit: () => {
     exitHeld = true;
     return null;
@@ -347,6 +360,7 @@ function chatSources({ sections, attachments }) {
   };
 }
 
+const ensureThat = (ok, message) => { if (!ok) throw new Error(message); };
 const benchmark = process.env.BENCH;
 if (benchmark === "large") {
   const main = fs.readFileSync(path.join(root, "main.tex"), "utf8");
@@ -727,6 +741,38 @@ await page.keyboard.press("Escape");
 await layer("settings").waitFor({ state: "detached" });
 console.log("ok  first controls, floating corners and steps back");
 
+await open("Search", "search");
+{
+  const find = layer("search");
+  await find.getByLabel("Find in project").fill("introduction");
+  await find.locator("mark").first().waitFor();
+  ensure(!await find.getByLabel("Replace with").count(), "Replace should wait to be asked for");
+  const hits = await find.locator("mark").count();
+  await find.getByRole("button", { name: "Match case" }).click();
+  await page.waitForFunction(n => document.querySelectorAll("[data-layer=search] mark").length < n, hits);
+  await find.getByRole("button", { name: "Match case" }).click();
+  await page.waitForFunction(n => document.querySelectorAll("[data-layer=search] mark").length === n, hits);
+  await find.getByLabel("Find in project").fill("is");
+  await page.waitForFunction(() => document.querySelectorAll("[data-layer=search] mark").length > 1);
+  await find.getByRole("button", { name: "Replace", exact: true }).click();
+  await find.getByLabel("Replace with").fill("was");
+  const all = await find.getByRole("button", { name: /^Replace \d+ match/ }).innerText();
+  await find.getByRole("button", { name: /^Leave out/ }).first().click();
+  const fewer = find.getByRole("button", { name: /^Replace \d+ match/ });
+  ensure(await fewer.innerText() !== all, "leaving a match out did not change the count");
+  await fewer.click();
+  await decision.getByRole("button", { name: "Cancel" }).click();
+  await find.getByRole("button", { name: "Replace", exact: true }).click();
+  await find.getByRole("button", { name: "Whole word" }).click();
+  await find.getByLabel("Find in project").fill("zzzz");
+  await find.getByText("No matches").waitFor();
+  await find.getByRole("button", { name: "Whole word" }).click();
+  await find.getByLabel("Find in project").fill("");
+}
+await circle("Search").click();
+await layer("search").waitFor({ state: "detached" });
+console.log("ok  project search asks before it replaces");
+
 // One popover: beside its shortcut, over no other, and out of the way of the desk.
 await circle("Grammar").click();
 await popover.getByText("Share with").waitFor();
@@ -969,19 +1015,52 @@ if (!await scroller.evaluate(el => {
 const files = layer("files");
 await open("PDF", "pdf");
 await shot("layers");
-await files.getByRole("button", { name: "Outline", exact: true }).click();
-await files.getByText("Introduction", { exact: true }).waitFor();
-await files.getByRole("button", { name: "Files", exact: true }).click();
-await files.getByTitle("File actions").click();
+await files.getByRole("region", { name: "Outline" }).getByText("Introduction", { exact: true }).waitFor();
+ensure(!await files.getByRole("button", { name: "Outline", exact: true }).count(), "the outline is still a tab");
+const newButton = files.getByRole("button", { name: "New", exact: true });
+await newButton.click();
 await popover.getByRole("menuitem", { name: "New folder" }).waitFor();
+await popover.getByRole("menuitem", { name: "Upload…" }).waitFor();
 await page.keyboard.press("Escape");
-await files.getByTitle("File actions").click();
+const newFile = files.getByLabel("File name");
+await newButton.click();
 await popover.getByRole("menuitem", { name: "New file", exact: true }).click();
-await files.getByLabel("File name").press("Escape");
-await files.waitFor();
-await files.getByRole("button", { name: "Actions for main.tex" }).click();
+await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "File name");
+await newFile.press("Escape");
+await newFile.waitFor({ state: "detached" });
+ensure(await files.isVisible() && !fileOps.length, "Escape did more than drop the name");
+// A typed name outlasts the panel, and a name in use stays in the field with its reason.
+await files.getByRole("button", { name: "Actions for chapters" }).click();
+await popover.getByRole("menuitem", { name: "New file" }).click();
+await newFile.fill("method.tex");
+await newFile.press("Enter");
+await files.getByRole("alert").getByText("already used").waitFor();
+await newFile.fill("draft");
+await circle("Files").click();
+await files.waitFor({ state: "detached" });
+await open("Files", "files");
+ensure(await newFile.inputValue() === "draft", "the name was lost with the panel");
+await newFile.fill("limits.tex");
+await newFile.press("Enter");
+await newFile.waitFor({ state: "detached" });
+ensure(JSON.stringify(fileOps.splice(0)) === '[["file","chapters/limits.tex"]]', "the new file went elsewhere");
+await files.getByRole("button", { name: "Actions for refs.bib" }).click();
 await popover.getByRole("menuitem", { name: "Rename" }).click();
-await files.locator("input").press("Escape");
+const rename = files.getByLabel("New name for refs.bib");
+await rename.fill("other.bib");
+await rename.press("Escape");
+await files.getByRole("button", { name: "Actions for refs.bib" }).click();
+await popover.getByRole("menuitem", { name: "Rename" }).click();
+ensure(!fileOps.length, "Escape renamed the file");
+await rename.fill("sources.bib");
+await rename.press("Enter");
+await rename.waitFor({ state: "detached" });
+ensure(JSON.stringify(fileOps.splice(0)) === '[["rename","refs.bib","sources.bib"]]', "the file was not renamed");
+// The mocked folder does not change, so focus stays with the old row.
+await page.waitForFunction(() => document.activeElement?.closest("[data-path]")?.dataset.path === "refs.bib");
+// A file can be dragged into a folder.
+await files.locator('[title="refs.bib"]').dragTo(files.locator('[title="chapters"]'));
+ensure(JSON.stringify(fileOps.splice(0)) === '[["rename","refs.bib","chapters/refs.bib"]]', "dragging did not move the file");
 await files.locator('[title="main.tex"]').click({ button: "right" });
 await popover.getByRole("menuitem", { name: "Delete…" }).click();
 await decision.getByText("Delete main.tex?").waitFor();
@@ -1601,7 +1680,7 @@ if (!process.env.DOCS) {
   await menu("view.font_reset");
   await page.keyboard.press("Escape");
 }
-await page.click("text=Shortcuts");
+await page.click("text=Keyboard shortcuts");
 await shot("7-settings-shortcuts");
 await page.keyboard.press("Escape"); // back to the category list
 await page.keyboard.press("Escape");
@@ -1628,10 +1707,10 @@ if (!process.env.DOCS) {
   await menu("edit.find_project");
   const search = page.getByRole("dialog", { name: "Find in project" });
   await search.getByLabel("Find in project").fill("Hello world");
-  await search.getByRole("button", { name: "Replace 1 in 1 file" }).click();
+  await search.getByRole("button", { name: "Replace", exact: true }).click();
   await search.getByLabel("Replace with").fill("Hello there");
-  await search.getByRole("button", { name: "Replace 1 in 1 file" }).click();
-  await search.getByRole("button", { name: "Confirm replace" }).click();
+  await search.getByRole("button", { name: "Replace 1 match" }).click();
+  await page.getByRole("dialog", { name: "Replace 1 match?" }).getByRole("button", { name: "Replace" }).click();
   await page.getByText("Replaced 1 match.", { exact: false }).waitFor();
   if (!written.get("main.tex")?.includes("Hello there")) throw new Error("project replace was not saved");
   await search.getByRole("button", { name: "Close" }).click();
@@ -1854,6 +1933,33 @@ await page.getByRole("heading", { name: "Recently opened" }).waitFor();
 await page.getByText("Underleaf", { exact: true }).waitFor();
 await page.locator('button[aria-label^="Actions for"]').first().click();
 await shot("12-projects-menu");
+if (!process.env.DOCS) {
+  await page.getByRole("menuitem", { name: "Rename" }).click();
+  const folder = page.getByLabel("Folder name");
+  await folder.fill("cooling-notes");
+  await folder.press("Escape");
+  ensureThat(!projectOps.length, "Escape renamed a recent project");
+  await page.locator('button[aria-label^="Actions for"]').first().click();
+  await page.getByRole("menuitem", { name: "Rename" }).click();
+  await folder.fill("cooling-notes");
+  await folder.press("Enter");
+  await page.getByText("cooling-notes", { exact: true }).waitFor();
+  await page.waitForFunction(() => document.activeElement?.getAttribute("data-root")?.endsWith("/cooling-notes"));
+  ensureThat(JSON.stringify(projectOps) === '[["rename","cooling-notes"]]', "the project was not renamed once");
+  await page.getByRole("button", { name: "New project" }).click();
+  await page.getByLabel("Project name").press("Escape");
+  await page.getByLabel("Project name").waitFor({ state: "detached" });
+  await page.getByRole("button", { name: "Open from Overleaf…" }).click();
+  const overleafPanel = page.locator("[data-layer=overleaf]");
+  await overleafPanel.getByLabel("Search Overleaf projects").fill("site");
+  await overleafPanel.getByRole("button", { name: /Site exposure notes/ }).click();
+  await overleafPanel.getByRole("button", { name: /Link an existing folder/ }).waitFor();
+  await page.keyboard.press("Escape");
+  await overleafPanel.getByRole("button", { name: /Site exposure notes/ }).waitFor();
+  await page.keyboard.press("Escape");
+  await overleafPanel.waitFor({ state: "detached" });
+  console.log("ok  projects rename in place and open from Overleaf step by step");
+}
 
 await browser.close();
 if (errors.length) {

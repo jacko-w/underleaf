@@ -94,24 +94,23 @@ export function projectBibKeys(): BibEntry[] {
   return out;
 }
 
-export async function newFile(name: string) {
-  const path = joinTarget(name);
+export async function newFile(name: string, dir = targetFolder()) {
+  const path = joinPath(dir, name);
   if ((await guarded(() => ipc.createFile(path))) === undefined) return;
   await refreshTree();
-  state.expanded[targetFolder()] = true;
+  state.expanded[dir] = true;
   if (fileKind(path) === "text") state.texts[path] = "";
   await openFile(path);
 }
 
-export async function newFolder(name: string) {
-  const path = joinTarget(name);
+export async function newFolder(name: string, dir = targetFolder()) {
+  const path = joinPath(dir, name);
   if ((await guarded(() => ipc.createFolder(path))) === undefined) return;
   state.expanded[path] = true;
   await refreshTree();
 }
 
-function joinTarget(name: string) {
-  const dir = targetFolder();
+function joinPath(dir: string, name: string) {
   return dir ? `${dir}/${name.trim()}` : name.trim();
 }
 

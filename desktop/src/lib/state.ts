@@ -123,7 +123,7 @@ export const state = reactive({
     showReview: false,
     researchOpen: false,
     layout: "split" as Layout,
-    /** "New file"/"New folder" prompts, opened from the file tree or the menu bar. */
+    /** The menu bar asking the file tree for a new file or folder. */
     fileModal: null as null | "file" | "folder",
     showRawLog: false,
     settingsTab: "index" as "index" | "editor" | "compiler" | "appearance" | "shortcuts" | "agent" | "ai",

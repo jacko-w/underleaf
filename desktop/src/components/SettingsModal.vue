@@ -5,6 +5,7 @@ import { ENGINE_LABELS } from "../lib/ipc";
 import { EDITOR_THEMES } from "../lib/editor";
 import { FONT_FAMILIES, FONT_SIZES, LINE_HEIGHTS, settings } from "../lib/settings";
 import { allFiles, notify, state } from "../lib/store";
+import Btn from "./Btn.vue";
 import Icon from "./Icon.vue";
 import Panel from "./Panel.vue";
 import ProviderSettings from "./ProviderSettings.vue";
@@ -15,8 +16,8 @@ const allTabs = [
   { id: "editor", label: "Editor", icon: "code", needsProject: false },
   { id: "compiler", label: "Compiler", icon: "build", needsProject: true },
   { id: "appearance", label: "Appearance", icon: "palette", needsProject: false },
-  { id: "shortcuts", label: "Shortcuts", icon: "keyboard", needsProject: false },
-  { id: "ai", label: "AI providers", icon: "neurology", needsProject: false },
+  { id: "shortcuts", label: "Keyboard shortcuts", icon: "keyboard", needsProject: false },
+  { id: "ai", label: "AI providers", icon: "chat", needsProject: false },
   { id: "agent", label: "AI agent (MCP)", icon: "smart_toy", needsProject: true },
 ] as const;
 // Compiler and agent settings belong to a project: hidden on the dashboard.
@@ -51,6 +52,9 @@ const SHORTCUTS: { group: string; items: [string, string][] }[] = [
   },
 ];
 
+const KEYBINDINGS = [["default", "Standard"], ["vim", "Vim"], ["emacs", "Emacs"]] as const;
+const THEMES = [["light", "Light"], ["dark", "Dark"], ["system", "System"]] as const;
+
 const texFiles = computed(() => allFiles(state.tree).filter((p) => p.endsWith(".tex")));
 
 const mcpJson = computed(() => {
@@ -76,148 +80,125 @@ async function copy(text: string) {
   <Panel title="Settings" width="29rem" :back="section?.label" @back="state.ui.settingsTab = 'index'">
     <div ref="page">
       <nav v-if="!section" aria-label="Settings">
-        <button v-for="t in tabs" :key="t.id" :data-tab="t.id"
-          class="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm hover:bg-sidebar-hover"
-          @click="state.ui.settingsTab = t.id">
-          <Icon :name="t.icon" :size="18" />
+        <button v-for="t in tabs" :key="t.id" :data-tab="t.id" class="list-row" @click="state.ui.settingsTab = t.id">
+          <Icon :name="t.icon" :size="18" class="text-surface-muted" />
           <span class="flex-1">{{ t.label }}</span>
           <Icon name="chevron_right" :size="16" class="text-surface-muted" />
         </button>
       </nav>
-      <div v-else class="px-1">
-        <template v-if="state.ui.settingsTab === 'editor'">
-          <SettingRow label="Auto-complete" hint="Suggest commands, environments, \ref labels and \cite keys">
-            <Toggle v-model="settings.autoComplete" />
-          </SettingRow>
-          <SettingRow label="Auto-close brackets"><Toggle v-model="settings.autoCloseBrackets" /></SettingRow>
-          <SettingRow label="Wrap long lines" hint="Soft-wrap lines wider than the editor">
-            <Toggle v-model="settings.lineWrapping" />
-          </SettingRow>
-          <SettingRow label="Highlight current line"><Toggle v-model="settings.highlightActiveLine" /></SettingRow>
-          <SettingRow label="Spell check" hint="System spell checker; it also underlines LaTeX commands">
-            <Toggle v-model="settings.spellCheck" />
-          </SettingRow>
-          <SettingRow label="Keybindings">
-            <select v-model="settings.keybindings" class="select">
-              <option value="default">None (standard)</option>
-              <option value="vim">Vim</option>
-              <option value="emacs">Emacs</option>
-            </select>
-          </SettingRow>
-          <p class="pt-3 text-[12px] text-surface-muted">
-            <button class="underline" @click="state.ui.settingsTab = 'shortcuts'">Keyboard shortcuts</button>
-          </p>
-        </template>
 
-        <template v-else-if="state.ui.settingsTab === 'compiler'">
-          <SettingRow label="Compiler">
-            <select v-model="state.engine" class="select">
-              <option v-for="e in state.engines" :key="e.engine" :value="e.engine" :disabled="!e.installed">
-                {{ ENGINE_LABELS[e.engine] }}{{ e.installed ? "" : " (not installed)" }}
-              </option>
-            </select>
-          </SettingRow>
-          <SettingRow label="Main document" hint="The file passed to the compiler">
-            <select v-model="state.mainDocument" class="select">
-              <option v-for="f in texFiles" :key="f" :value="f">{{ f }}</option>
-            </select>
-          </SettingRow>
-          <SettingRow label="Auto compile" hint="Recompile a couple of seconds after you stop typing">
-            <Toggle v-model="state.autoCompile" />
-          </SettingRow>
-          <SettingRow label="Fast [draft] mode" hint="Images are replaced by placeholders (LaTeX engines)">
-            <Toggle v-model="state.draft" />
-          </SettingRow>
-          <SettingRow label="Stop on first error"><Toggle v-model="state.stopOnFirstError" /></SettingRow>
-          <details class="py-3">
-            <summary class="mb-2 cursor-pointer text-[13px] font-medium">Detected on this Mac</summary>
-            <div v-for="e in state.engines" :key="e.engine" class="flex items-center gap-2 py-0.5 text-[12.5px]">
-              <Icon :name="e.installed ? 'check_circle' : 'cancel'" :size="16" :class="e.installed ? 'text-accent' : 'text-surface-muted'" />
-              <span class="w-20 font-medium">{{ e.engine }}</span>
-              <span class="truncate font-mono text-[11.5px] text-surface-muted">{{ e.path ?? "not found in PATH" }}</span>
+      <template v-else-if="section.id === 'editor'">
+        <SettingRow label="Auto-complete"><Toggle v-model="settings.autoComplete" /></SettingRow>
+        <SettingRow label="Auto-close brackets"><Toggle v-model="settings.autoCloseBrackets" /></SettingRow>
+        <SettingRow label="Wrap long lines"><Toggle v-model="settings.lineWrapping" /></SettingRow>
+        <SettingRow label="Highlight current line"><Toggle v-model="settings.highlightActiveLine" /></SettingRow>
+        <SettingRow label="Spell check" hint="Also underlines LaTeX commands"><Toggle v-model="settings.spellCheck" /></SettingRow>
+        <div role="radiogroup" aria-labelledby="keybindings-label">
+          <h3 id="keybindings-label" class="group-label">Keybindings</h3>
+          <label v-for="[id, label] in KEYBINDINGS" :key="id" class="list-row choice">
+            <input v-model="settings.keybindings" type="radio" name="keybindings" :value="id" class="sr-only" />
+            <span class="flex-1">{{ label }}</span>
+            <Icon v-if="settings.keybindings === id" name="check" :size="17" />
+          </label>
+        </div>
+      </template>
+
+      <template v-else-if="section.id === 'compiler'">
+        <SettingRow label="Compiler">
+          <select v-model="state.engine" class="select">
+            <option v-for="e in state.engines" :key="e.engine" :value="e.engine" :disabled="!e.installed">
+              {{ ENGINE_LABELS[e.engine] }}{{ e.installed ? "" : " (not installed)" }}
+            </option>
+          </select>
+        </SettingRow>
+        <SettingRow label="Main document">
+          <select v-model="state.mainDocument" class="select">
+            <option v-for="f in texFiles" :key="f" :value="f">{{ f }}</option>
+          </select>
+        </SettingRow>
+        <SettingRow label="Auto compile" hint="After you stop typing"><Toggle v-model="state.autoCompile" /></SettingRow>
+        <SettingRow label="Draft mode" hint="Images become placeholders"><Toggle v-model="state.draft" /></SettingRow>
+        <SettingRow label="Stop on first error"><Toggle v-model="state.stopOnFirstError" /></SettingRow>
+        <details>
+          <summary class="group-label cursor-pointer">Detected on this Mac</summary>
+          <dl class="text-[12.5px]">
+            <div v-for="e in state.engines" :key="e.engine" class="flex gap-3 px-2.5 py-1">
+              <dt class="w-20 shrink-0">{{ e.engine }}</dt>
+              <dd class="min-w-0 truncate text-surface-muted" :title="e.path ?? undefined">{{ e.path ?? "Not found" }}</dd>
             </div>
-            <div class="flex items-center gap-2 py-0.5 text-[12.5px]">
-              <Icon :name="state.synctexAvailable ? 'check_circle' : 'cancel'" :size="16" :class="state.synctexAvailable ? 'text-accent' : 'text-surface-muted'" />
-              <span class="w-20 font-medium">synctex</span>
-              <span class="text-[11.5px] text-surface-muted">{{ state.synctexAvailable ? "code ↔ PDF sync enabled" : "install TeX Live for SyncTeX" }}</span>
+            <div class="flex gap-3 px-2.5 py-1">
+              <dt class="w-20 shrink-0">SyncTeX</dt>
+              <dd class="text-surface-muted">{{ state.synctexAvailable ? "Found" : "Not found. It comes with TeX Live." }}</dd>
             </div>
-          </details>
-        </template>
+          </dl>
+        </details>
+      </template>
 
-        <template v-else-if="state.ui.settingsTab === 'appearance'">
-          <SettingRow label="Liquid Glass" :hint="nativeGlassActive ? 'macOS Liquid Glass is active. It applies to the floating controls.' : 'Requires Layers and macOS 26 or later. Uses opaque controls when unavailable.'">
-            <Toggle v-model="settings.liquidGlass" aria-label="Liquid Glass" />
-          </SettingRow>
-          <SettingRow label="Overall theme">
-            <select v-model="settings.overallTheme" class="select">
-              <option value="dark">Dark</option>
-              <option value="light">Light</option>
-              <option value="system">System</option>
-            </select>
-          </SettingRow>
-          <SettingRow label="Editor theme">
-            <select v-model="settings.editorTheme" class="select">
-              <option value="auto">Match overall theme</option>
-              <option v-for="t in EDITOR_THEMES" :key="t.id" :value="t.id">{{ t.label }}</option>
-            </select>
-          </SettingRow>
-          <SettingRow label="Font size">
-            <select v-model.number="settings.fontSize" class="select">
-              <option v-for="s in FONT_SIZES" :key="s" :value="s">{{ s }}px</option>
-            </select>
-          </SettingRow>
-          <SettingRow label="Font family">
-            <select v-model="settings.fontFamily" class="select">
-              <option v-for="(f, id) in FONT_FAMILIES" :key="id" :value="id">{{ f.label }}</option>
-            </select>
-          </SettingRow>
-          <SettingRow label="Line height">
-            <select v-model="settings.lineHeight" class="select">
-              <option v-for="(l, id) in LINE_HEIGHTS" :key="id" :value="id">{{ l.label }}</option>
-            </select>
-          </SettingRow>
-        </template>
+      <template v-else-if="section.id === 'appearance'">
+        <div role="radiogroup" aria-labelledby="theme-label">
+          <h3 id="theme-label" class="group-label">Theme</h3>
+          <label v-for="[id, label] in THEMES" :key="id" class="list-row choice">
+            <input v-model="settings.overallTheme" type="radio" name="theme" :value="id" class="sr-only" />
+            <span class="flex-1">{{ label }}</span>
+            <Icon v-if="settings.overallTheme === id" name="check" :size="17" />
+          </label>
+        </div>
+        <h3 class="group-label">Text</h3>
+        <SettingRow label="Editor theme">
+          <select v-model="settings.editorTheme" class="select">
+            <option value="auto">Match theme</option>
+            <option v-for="t in EDITOR_THEMES" :key="t.id" :value="t.id">{{ t.label }}</option>
+          </select>
+        </SettingRow>
+        <SettingRow label="Font size">
+          <select v-model.number="settings.fontSize" class="select">
+            <option v-for="s in FONT_SIZES" :key="s" :value="s">{{ s }}px</option>
+          </select>
+        </SettingRow>
+        <SettingRow label="Font family">
+          <select v-model="settings.fontFamily" class="select">
+            <option v-for="(f, id) in FONT_FAMILIES" :key="id" :value="id">{{ f.label }}</option>
+          </select>
+        </SettingRow>
+        <SettingRow label="Line height">
+          <select v-model="settings.lineHeight" class="select">
+            <option v-for="(l, id) in LINE_HEIGHTS" :key="id" :value="id">{{ l.label }}</option>
+          </select>
+        </SettingRow>
+        <h3 class="group-label">Window</h3>
+        <SettingRow label="Liquid Glass" :hint="nativeGlassActive ? undefined : 'Needs Layers and macOS 26'">
+          <Toggle v-model="settings.liquidGlass" aria-label="Liquid Glass" />
+        </SettingRow>
+      </template>
 
-        <template v-else-if="state.ui.settingsTab === 'shortcuts'">
-          <div v-for="g in SHORTCUTS" :key="g.group" class="py-2">
-            <div class="mb-1 text-[12px] font-semibold tracking-wide text-surface-muted uppercase">{{ g.group }}</div>
-            <div v-for="[label, keys] in g.items" :key="label" class="flex items-center justify-between border-b border-surface-border py-1.5 text-[13px] last:border-0">
-              <span>{{ label }}</span>
-              <kbd class="rounded border border-surface-border bg-surface-hover px-1.5 py-0.5 font-mono text-[11.5px]">{{ key(keys) }}</kbd>
+      <template v-else-if="section.id === 'shortcuts'">
+        <section v-for="g in SHORTCUTS" :key="g.group" :aria-label="g.group">
+          <h3 class="group-label">{{ g.group }}</h3>
+          <dl>
+            <div v-for="[label, keys] in g.items" :key="label" class="flex items-baseline justify-between gap-3 px-2.5 py-1.5 text-[13.5px]">
+              <dt class="min-w-0">{{ label }}</dt>
+              <dd class="max-w-[55%] text-right text-[12px] text-surface-muted">{{ key(keys) }}</dd>
             </div>
-          </div>
-        </template>
+          </dl>
+        </section>
+      </template>
 
-        <ProviderSettings v-else-if="state.ui.settingsTab === 'ai'" />
+      <ProviderSettings v-else-if="section.id === 'ai'" />
 
-        <template v-else>
-          <p class="py-3 text-[13px] leading-relaxed">
-            Underleaf doubles as a native MCP server. Connect an AI agent to this project and it can compile, read and edit
-            files; changes appear here live and the PDF refreshes when the agent recompiles.
-          </p>
-          <div class="mb-1 text-[12px] font-semibold tracking-wide text-surface-muted uppercase">Claude Code</div>
-          <div class="flex items-start gap-2">
-            <pre class="flex-1 overflow-x-auto rounded bg-surface-hover p-2.5 font-mono text-[11.5px] whitespace-pre-wrap">{{ claudeCommand }}</pre>
-            <button class="rounded p-1.5 hover:bg-surface-hover" title="Copy" @click="copy(claudeCommand)"><Icon name="content_copy" :size="18" /></button>
-          </div>
-          <div class="mt-4 mb-1 text-[12px] font-semibold tracking-wide text-surface-muted uppercase">.mcp.json</div>
-          <div class="flex items-start gap-2">
-            <pre class="flex-1 overflow-x-auto rounded bg-surface-hover p-2.5 font-mono text-[11.5px]">{{ mcpJson }}</pre>
-            <button class="rounded p-1.5 hover:bg-surface-hover" title="Copy" @click="copy(mcpJson)"><Icon name="content_copy" :size="18" /></button>
-          </div>
-          <p class="mt-3 text-[12px] text-surface-muted">
-            Tools: compile_tex, read_project_file, write_project_file, list_available_engines.
-          </p>
-        </template>
-      </div>
+      <template v-else>
+        <p class="short-note">Let an AI agent compile, read and edit this project.</p>
+        <div v-for="[label, action, text] in [['Claude Code', 'Copy command', claudeCommand], ['Other agents', 'Copy .mcp.json', mcpJson]]"
+          :key="label" class="list-row justify-between">
+          <span>{{ label }}</span>
+          <Btn @click="copy(text)">{{ action }}</Btn>
+        </div>
+      </template>
     </div>
   </Panel>
 </template>
 
 <style scoped>
-@reference "../style.css";
-.select {
-  @apply text-[13px];
-  max-width:min(12rem, 42vw);
-}
+.select { min-width:0; max-width:11rem; font-size:13px; text-overflow:ellipsis; }
+.choice:has(input:checked) { color:var(--action-ink); font-weight:600; }
+.choice:has(input:focus-visible) { outline:2px solid var(--focus); outline-offset:-2px; }
 </style>

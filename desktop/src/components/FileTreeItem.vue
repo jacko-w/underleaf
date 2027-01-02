@@ -1,27 +1,35 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+// One row of the file tree. Sidebar.vue lists the rows that are showing.
+import { computed, ref } from "vue";
 import type { FileNode } from "../lib/ipc";
 import { showFigure } from "../lib/imagePreview";
-import { fileKind, openFile, renamePath, state } from "../lib/store";
-import { dirname } from "../lib/latex";
+import { fileKind, openFile, state } from "../lib/store";
 import { iconForFile } from "./fileIcons";
 import Icon from "./Icon.vue";
+import NameField from "./NameField.vue";
 
-defineOptions({ name: "FileTreeItem" });
-
-const props = defineProps<{ node: FileNode; depth: number; renaming: string | null; compact?: boolean }>();
+const props = defineProps<{
+  node: FileNode;
+  depth: number;
+  /** The new name while the row is being renamed. */
+  name?: string;
+  check?: (name: string) => string | undefined;
+}>();
 const emit = defineEmits<{
-  contextmenu: [e: MouseEvent, node: FileNode];
-  startRename: [path: string];
-  endRename: [];
-  drop: [from: string, toDir: string];
+  menu: [e: MouseEvent, node: FileNode];
+  rename: [path: string];
+  "update:name": [name: string];
+  save: [name: string];
+  cancel: [];
+  move: [from: string, toDir: string];
 }>();
 
 const expanded = computed(() => !!state.expanded[props.node.path]);
 const selected = computed(() => state.selectedPath === props.node.path);
 const isMain = computed(() => state.mainDocument === props.node.path);
+const renaming = computed(() => props.name !== undefined);
 const icon = computed(() =>
-  props.node.isDir ? { icon: expanded.value ? "folder_open" : "folder", color: "#9aa3b2" } : iconForFile(props.node.path),
+  props.node.isDir ? (expanded.value ? "folder_open" : "folder") : iconForFile(props.node.path).icon,
 );
 const dragOver = ref(false);
 
@@ -33,26 +41,6 @@ function onClick() {
   state.selectedPath = props.node.path;
   if (props.node.isDir) state.expanded[props.node.path] = !expanded.value;
   else void openFile(props.node.path);
-}
-
-const renameValue = ref("");
-const renameInput = ref<HTMLInputElement>();
-const isRenaming = computed(() => props.renaming === props.node.path);
-watch(isRenaming, async (v) => {
-  if (!v) return;
-  renameValue.value = props.node.name;
-  await nextTick();
-  const dot = props.node.isDir ? -1 : props.node.name.lastIndexOf(".");
-  renameInput.value?.focus();
-  renameInput.value?.setSelectionRange(0, dot > 0 ? dot : props.node.name.length);
-});
-async function commitRename() {
-  if (!isRenaming.value) return;
-  const name = renameValue.value.trim();
-  emit("endRename");
-  if (!name || name === props.node.name || name.includes("/")) return;
-  const dir = dirname(props.node.path);
-  await renamePath(props.node.path, dir ? `${dir}/${name}` : name);
 }
 
 function onDragStart(e: DragEvent) {
@@ -70,70 +58,34 @@ function onDrop(e: DragEvent) {
   if (!from || !props.node.isDir) return;
   e.preventDefault();
   e.stopPropagation();
-  emit("drop", from, props.node.path);
+  emit("move", from, props.node.path);
 }
 </script>
 
 <template>
   <li>
-    <div
-      :aria-current="selected ? 'true' : undefined"
-      class="group flex h-7 cursor-pointer items-center gap-1 pr-2 text-[13px]"
-      :class="[
-        selected ? 'bg-sidebar-selected text-sidebar-selected-fg' : 'hover:bg-sidebar-hover',
-        { 'rounded-[10px]': compact },
-        dragOver ? 'outline-2 -outline-offset-2 outline-accent' : '',
-      ]"
-      :style="{ paddingLeft: `${8 + depth * 16}px` }"
-      :draggable="!isRenaming"
-      :title="node.path"
-      @click="onClick"
-      @dblclick.stop="!node.isDir && emit('startRename', node.path)"
-      @contextmenu.prevent="emit('contextmenu', $event, node)"
-      @dragstart="onDragStart"
-      @dragover="onDragOver"
-      @dragleave="dragOver = false"
-      @drop="onDrop"
-    >
-      <Icon
-        v-if="node.isDir"
-        :name="expanded ? 'expand_more' : 'chevron_right'"
-        :size="18"
-        class="text-sidebar-muted"
-        :class="{ 'text-sidebar-selected-fg': selected }"
-      />
-      <span v-else class="w-[18px]" />
-      <Icon :name="icon.icon" :size="18" :fill="node.isDir" :style="{ color: selected ? undefined : icon.color }" />
-      <input
-        v-if="isRenaming"
-        ref="renameInput"
-        v-model="renameValue"
-        class="ml-1 h-6 min-w-0 flex-1 rounded-md border border-accent bg-surface px-1 text-[13px] text-surface-fg"
-        @click.stop
-        @keydown.enter.stop.prevent="commitRename"
-        @keydown.esc.stop.prevent="emit('endRename')"
-        @blur="compact ? emit('endRename') : commitRename()"
-      />
-      <span v-else class="ml-1 flex-1 truncate">{{ node.name }}</span>
-      <Icon v-if="isMain && !isRenaming" name="star" :size="14" fill class="opacity-70" title="Main document" />
-      <button v-if="compact && !isRenaming" data-file-actions class="grid size-7 place-items-center rounded-full hover:bg-black/10 focus-visible:opacity-100 group-hover:opacity-100 opacity-0"
-        :aria-label="'Actions for ' + node.name" @click.stop="emit('contextmenu', $event, node)">
-        <Icon name="more_horiz" :size="16" />
+    <div class="tree-row" :class="{ current: selected, drop: dragOver }" :style="{ '--depth': depth }"
+      :data-path="node.path" :draggable="!renaming" :title="renaming ? undefined : node.path"
+      @contextmenu.prevent="emit('menu', $event, node)"
+      @dragstart="onDragStart" @dragover="onDragOver" @dragleave="dragOver = false" @drop="onDrop">
+      <component :is="renaming ? 'div' : 'button'" class="tree-name"
+        :aria-current="!renaming && selected ? 'true' : undefined"
+        :aria-expanded="!renaming && node.isDir ? expanded : undefined"
+        v-on="renaming ? {} : { click: onClick, dblclick: () => !node.isDir && emit('rename', node.path) }">
+        <Icon v-if="node.isDir" :name="expanded ? 'expand_more' : 'chevron_right'" :size="15" />
+        <span v-else class="w-[15px] shrink-0" />
+        <Icon :name="icon" :size="17" :fill="node.isDir || selected" />
+        <NameField v-if="renaming" :model-value="name!" :initial="node.name" :select-stem="!node.isDir"
+          :label="'New name for ' + node.name" :check="check"
+          @update:model-value="emit('update:name', $event)" @save="emit('save', $event)" @cancel="emit('cancel')" />
+        <span v-else class="truncate">{{ node.name }}</span>
+      </component>
+      <Icon v-if="isMain && !renaming" name="star" :size="14" fill class="shrink-0" role="img"
+        aria-label="Main document" title="Main document" />
+      <button v-if="!renaming" data-file-actions class="tree-more" :aria-label="'Actions for ' + node.name"
+        aria-haspopup="menu" @click.stop="emit('menu', $event, node)">
+        <Icon name="more_horiz" :size="17" />
       </button>
     </div>
-    <ul v-if="node.isDir && expanded">
-      <FileTreeItem
-        v-for="child in node.children"
-        :key="child.path"
-        :node="child"
-        :depth="depth + 1"
-        :renaming="renaming"
-        :compact="compact"
-        @contextmenu="(e, n) => emit('contextmenu', e, n)"
-        @start-rename="(p) => emit('startRename', p)"
-        @end-rename="emit('endRename')"
-        @drop="(f, t) => emit('drop', f, t)"
-      />
-    </ul>
   </li>
 </template>
