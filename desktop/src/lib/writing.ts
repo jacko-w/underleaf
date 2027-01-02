@@ -27,6 +27,34 @@ export const symbols = Object.entries(groups).flatMap(([group, items]) =>
 
 export const symbolGroups = Object.keys(groups);
 
+/** "Lee", "Lee and Ng" or "Lee et al.", from a BibTeX author field. */
+export function shortAuthors(author: string) {
+  const names = author.split(/\s+and\s+/).map(name =>
+    name.includes(",") ? name.split(",")[0].trim() : name.trim().split(/\s+/).at(-1)!).filter(Boolean);
+  return names.length > 2 || names.at(-1) === "others" ? names[0] + " et al." : names.join(" and ");
+}
+
+/**
+ * Arrow keys move between the `[data-pick]` controls inside the listening element, going by where
+ * they are drawn. Up from the first row goes to `above`.
+ */
+export function arrowThrough(event: KeyboardEvent, above?: HTMLElement) {
+  if (!event.key.startsWith("Arrow") || event.metaKey || event.altKey || event.ctrlKey) return;
+  const items = [...(event.currentTarget as HTMLElement).querySelectorAll<HTMLElement>("[data-pick]")];
+  const at = items.indexOf(event.target as HTMLElement);
+  if (at < 0) return;
+  event.preventDefault();
+  if (event.key === "ArrowLeft" || event.key === "ArrowRight") return items[at + (event.key === "ArrowLeft" ? -1 : 1)]?.focus();
+  const down = event.key === "ArrowDown";
+  const here = items[at].getBoundingClientRect();
+  const next = items.map(item => ({ item, box: item.getBoundingClientRect() }))
+    .filter(({ box }) => down ? box.top >= here.bottom - 1 : box.bottom <= here.top + 1)
+    .sort((a, b) => (down ? a.box.top - b.box.top : b.box.top - a.box.top) ||
+      Math.abs(a.box.left - here.left) - Math.abs(b.box.left - here.left))[0];
+  if (next) next.item.focus();
+  else if (!down) above?.focus();
+}
+
 export function matchesCitation(entry: BibEntry, query: string) {
   const text = [entry.key, entry.info, entry.author, entry.year].join(" ").toLowerCase();
   return query.toLowerCase().trim().split(/\s+/).every(word => text.includes(word));
@@ -35,13 +63,17 @@ export function matchesCitation(entry: BibEntry, query: string) {
 // Scan up to the caret so unfinished equations work too. Skip escapes and comments.
 export function inMath(before: string) {
   const tokens = /\\(begin|end)\{(?:math|displaymath|equation|align|alignat|gather|multline|eqnarray|flalign)\*?\}|\\verb\*?([^\w\s]).*?\2|\\.|%[^\n]*|\$\$?/g;
-  let math = false;
+  /** "$" or "$$" for what opened it, "\\" for anything else. */
+  let math = "";
   for (const [token, env] of before.matchAll(tokens)) {
-    if (token.startsWith("$")) math = !math;
-    else if (env === "begin" || token === "\\(" || token === "\\[") math = true;
-    else if (env === "end" || token === "\\)" || token === "\\]") math = false;
+    if (token.startsWith("$")) {
+      // After `$a`, the pair in `$$b` closes that and opens the next.
+      if (math !== "$" || token === "$") math = math ? "" : token;
+    }
+    else if (env === "begin" || token === "\\(" || token === "\\[") math = "\\";
+    else if (env === "end" || token === "\\)" || token === "\\]") math = "";
   }
-  return math;
+  return !!math;
 }
 
 export type MathStyle = "inline" | "display" | "numbered" | "bare";

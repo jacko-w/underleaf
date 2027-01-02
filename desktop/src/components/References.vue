@@ -1,70 +1,86 @@
 <script setup lang="ts">
 import { computed, onActivated, ref } from "vue";
-import { projectReferences, state } from "../lib/store";
+import { useDraft } from "../lib/drafts";
 import { lineColumn, loadsPackage, type Label, type LabelKind } from "../lib/references";
-import Btn from "./Btn.vue";
+import { projectReferences, state } from "../lib/store";
+import { arrowThrough } from "../lib/writing";
 
 const emit = defineEmits<{ insert: [text: string]; go: [path: string, line: number, column: number] }>();
-const filters: Record<LabelKind | "all", string> = {
-  all: "All", figure: "Figures", table: "Tables", equation: "Equations", section: "Sections", other: "Other",
+const kinds: Record<LabelKind, string> = {
+  figure: "Figures", table: "Tables", equation: "Equations", section: "Sections", other: "Other",
 };
 const field = ref<HTMLInputElement>();
 const query = ref("");
-const filter = ref<LabelKind | "all">("all");
-const selected = ref<Label>();
-const chosen = ref("");
+/** Empty picks `\eqref` for equations and `\ref` for the rest. */
+const command = useDraft("reference command", () => "");
 
-const { labels, uses, checkMissing } = projectReferences();
-const counts = new Map<string, number>();
-for (const { key } of labels) counts.set(key, (counts.get(key) ?? 0) + 1);
-const missing = (checkMissing ? uses.filter(use => !counts.has(use.key)) : [])
-  .map(use => ({ ...use, ...lineColumn(state.texts[use.path], use.from) }));
+const index = computed(() => projectReferences({ sync: false }));
+const counts = computed(() => {
+  const counts = new Map<string, number>();
+  for (const { key } of index.value.labels) counts.set(key, (counts.get(key) ?? 0) + 1);
+  return counts;
+});
+const missing = computed(() => (index.value.checkMissing ? index.value.uses.filter(use => !counts.value.has(use.key)) : [])
+  .map(use => ({ ...use, ...lineColumn(state.texts[use.path], use.from) })));
 
-const texts = Object.entries(state.texts).filter(([path]) => path.endsWith(".tex")).map(([, text]) => text);
-const commands = ["ref", "eqref", "pageref",
-  ...(loadsPackage(texts, "cleveref") ? ["cref"] : []),
-  ...(loadsPackage(texts, "hyperref") ? ["autoref"] : [])];
-const command = computed({
-  get: () => chosen.value || (selected.value?.kind === "equation" ? "eqref" : "ref"),
-  set: value => { chosen.value = value; },
+const commands = computed(() => {
+  const texts = Object.entries(state.texts).filter(([path]) => path.endsWith(".tex")).map(([, text]) => text);
+  return ["ref", "eqref", "pageref",
+    ...(loadsPackage(texts, "cleveref") ? ["cref"] : []),
+    ...(loadsPackage(texts, "hyperref") ? ["autoref"] : [])];
 });
 
-const matches = computed(() => {
+const groups = computed(() => {
   const term = query.value.trim().toLowerCase();
-  return labels.filter(label => (filter.value === "all" || label.kind === filter.value) &&
-    [label.key, label.caption, label.path].join(" ").toLowerCase().includes(term));
+  const matches = index.value.labels.filter(label => [label.key, label.caption, label.path].join(" ").toLowerCase().includes(term));
+  return Object.entries(kinds).map(([kind, name]) => ({ name, labels: matches.filter(label => label.kind === kind) }))
+    .filter(group => group.labels.length);
 });
-onActivated(() => field.value?.focus());
+
+function refer(label: Label) {
+  emit("insert", `\\${command.value || (label.kind === "equation" ? "eqref" : "ref")}{${label.key}}`);
+}
+function clear(event: KeyboardEvent) {
+  if (!query.value) return;
+  event.preventDefault();
+  query.value = "";
+}
+const list = ref<HTMLElement>();
+onActivated(() => {
+  // Takes in what was typed in the open file just now.
+  projectReferences();
+  field.value?.focus({ preventScroll: true });
+});
 </script>
 
 <template>
-  <div v-if="missing.length" class="mb-3 max-h-24 overflow-auto">
-    <button v-for="use in missing" :key="use.path + use.from" class="block break-all text-left text-[var(--ol-red)] hover:underline"
-      @click="emit('go', use.path, use.line, use.column)">Missing {{ use.key }} · {{ use.path }}, line {{ use.line }}</button>
+  <p v-if="!index.labels.length" class="note">Add \label{…} to a figure, table or section to refer to it.</p>
+  <div v-else class="search">
+    <input ref="field" v-model="query" type="search" aria-label="Search references" placeholder="Search labels"
+      @keydown.down.prevent="list?.querySelector<HTMLElement>('[data-pick]')?.focus()" @keydown.esc="clear"
+      @keydown.enter.prevent="groups.length && refer(groups[0].labels[0])" />
+    <select v-model="command" aria-label="Reference command">
+      <option value="">Auto</option>
+      <option v-for="name in commands" :key="name" :value="name">\{{ name }}</option>
+    </select>
   </div>
-  <p v-if="!labels.length" class="text-surface-muted">Add a \label to this project to refer to it.</p>
-  <template v-else>
-    <input ref="field" v-model="query" type="search" aria-label="Search references" placeholder="Search by label, caption or file" />
-    <div class="mt-3 flex flex-wrap gap-1">
-      <button v-for="(name, id) in filters" :key="id" class="rounded-lg px-2 py-1" :aria-pressed="filter === id"
-        :class="{ 'bg-sidebar-hover font-semibold': filter === id }" @click="filter = id">{{ name }}</button>
-    </div>
-    <div class="my-3 max-h-64 overflow-auto">
-      <label v-for="label in matches" :key="label.path + label.from" class="flex cursor-pointer gap-3 rounded-xl p-2 hover:bg-sidebar-hover">
-        <input v-model="selected" type="radio" name="reference" :value="label" class="mt-1 self-start" />
-        <span class="min-w-0 break-words">
-          <strong>{{ label.caption || label.key }}</strong>
-          <span class="block text-surface-muted">{{ label.kind }} · {{ label.key }} · {{ label.path }}</span>
-          <span v-if="counts.get(label.key)! > 1" class="block text-[var(--ol-red)]">Duplicate label</span>
-        </span>
-      </label>
-      <p v-if="!matches.length" class="text-surface-muted">No matching labels</p>
-    </div>
-    <div class="flex items-center justify-between">
-      <select v-model="command" aria-label="Reference command">
-        <option v-for="cmd in commands" :key="cmd" :value="cmd">\{{ cmd }}</option>
-      </select>
-      <Btn variant="primary" :disabled="!selected" @click="emit('insert', '\\' + command + '{' + selected!.key + '}')">Insert reference</Btn>
-    </div>
-  </template>
+  <button v-for="use in missing" :key="use.path + use.from" class="note bad block text-left hover:underline"
+    title="Go to it" @click="emit('go', use.path, use.line, use.column)">No label “{{ use.key }}” · {{ use.path }}, line {{ use.line }}</button>
+  <div ref="list" @keydown="arrowThrough($event, field)">
+    <section v-for="group in groups" :key="group.name">
+      <h3 class="group">{{ group.name }}</h3>
+      <div v-for="label in group.labels" :key="label.path + label.from" class="item">
+        <button class="pick" data-pick @click="refer(label)">
+          <span :class="{ context: label.kind === 'equation' }">{{ label.caption || label.key }}</span>
+          <span class="under"><code>{{ label.key }}</code> · {{ label.path }}</span>
+          <span v-if="counts.get(label.key)! > 1" class="under bad">Used twice. Rename one.</span>
+        </button>
+      </div>
+    </section>
+  </div>
+  <p v-if="index.labels.length && !groups.length" class="note">No label matches “{{ query.trim() }}”.</p>
 </template>
+
+<style scoped>
+.item .pick > .context { display:-webkit-box; overflow:hidden; font:12px/1.5 var(--font-mono); -webkit-box-orient:vertical; -webkit-line-clamp:2; }
+</style>

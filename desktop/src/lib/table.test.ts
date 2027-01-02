@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   cellProblem, deleteColumn, deleteRow, escapeLatex, findTabular, insertColumn, insertRow,
-  parseTabular, parseTsv, tabularSource, withLines, type Table,
+  moveColumn, moveRow, parseTabular, parseTsv, tabularSource, withLines, type Table,
 } from "./table";
 
 const canonical = String.raw`\begin{tabular}{lcr}
@@ -96,6 +96,21 @@ it("edits rows and columns without losing rules", () => {
   expect([grid.bars, grid.rows]).toEqual([[1, 1, 1], [["b", ""]]]);
 });
 
+it("moves cells and alignment between lines that stay put", () => {
+  const table = parsed(canonical);
+  moveRow(table, 1, -1);
+  expect(table.rows[0][0]).toBe("Ash");
+  expect(table.rules).toEqual(parsed(canonical).rules);
+  moveColumn(table, 2, -1);
+  expect([table.align, table.rows[0]]).toEqual([["l", "r", "c"], ["Ash", "5\\%", "3"]]);
+  const before = tabularSource(table, "");
+  moveRow(table, 0, -1);
+  moveRow(table, 1, 1);
+  moveColumn(table, 0, -1);
+  moveColumn(table, 2, 1);
+  expect(tabularSource(table, "")).toBe(before);
+});
+
 it("applies a line style", () => {
   const table = withLines(parsed(wrap("a & b \\\\\nc & d \\\\\ne & f \\\\", "|ll|")), "booktabs");
   expect(table.rules).toEqual([["\\toprule"], ["\\midrule"], [], ["\\bottomrule"]]);
@@ -105,6 +120,11 @@ it("applies a line style", () => {
 it("flags typed cells that would escape the cell", () => {
   for (const cell of ["", "x^2", "{a & b}", "a\\ ", "\\textbf{x}", "[1]"]) expect(cellProblem(cell)).toBe("");
   for (const cell of ["a & b", "50%", "a \\\\ b", "\\hline", "{", "a\\"]) expect(cellProblem(cell)).not.toBe("");
+});
+
+it("says what to do about a cell", () => {
+  expect(["a & b", "50%", "{", "a \\\\ b"].map(cellProblem))
+    .toEqual(["Write & as \\&.", "Write % as \\%.", "Balance the braces.", "Leave out row endings and rules."]);
 });
 
 it("reads spreadsheet text", () => {

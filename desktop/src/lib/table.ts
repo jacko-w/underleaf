@@ -165,11 +165,14 @@ export function tabularSource({ align, bars, rows, rules }: Table, indent: strin
 /** Why typed LaTeX would not stay inside its cell, or "" if it does. */
 export function cellProblem(cell: string) {
   const result = parseTabular(tabularSource({ align: ["l"], bars: [0, 0], rows: [[cell]], rules: [[], []] }, ""));
-  if ("reason" in result) return result.reason;
+  if ("reason" in result) return CELL_FIXES.find(([why]) => result.reason.includes(why))?.[1] ?? result.reason;
   const { rows, rules } = result.table;
   return rows.length === 1 && rows[0][0] === trimCell(cell) && !rules.flat().length
-    ? "" : "Escape & as \\& and leave out row endings and rules.";
+    ? "" : "Leave out row endings and rules.";
 }
+
+/** What to do about a typed cell, where the reason a whole table is refused would not say. */
+const CELL_FIXES = [["more cells", "Write & as \\&."], ["comments", "Write % as \\%."], ["braces", "Balance the braces."]];
 
 export type Lines = "keep" | "booktabs" | "grid" | "none";
 
@@ -213,6 +216,22 @@ export function deleteColumn(table: Table, at: number) {
   bars.splice(at, 2, merged);
   align.splice(at, 1);
   for (const row of rows) row.splice(at, 1);
+}
+
+function swap<T>(list: T[], a: number, b: number) {
+  [list[a], list[b]] = [list[b], list[a]];
+}
+
+/** Rules and bars are lines of the grid, so they stay where they are while the cells move. */
+export function moveRow({ rows }: Table, at: number, by: -1 | 1) {
+  if (rows[at + by]) swap(rows, at, at + by);
+}
+
+export function moveColumn({ align, rows }: Table, at: number, by: -1 | 1) {
+  const to = at + by;
+  if (to < 0 || to >= align.length) return;
+  swap(align, at, to);
+  for (const row of rows) swap(row, at, to);
 }
 
 /** Tab-separated text as spreadsheets copy it, padded to a rectangle. */
