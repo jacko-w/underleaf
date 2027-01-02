@@ -96,6 +96,8 @@ export interface Backup {
   files: string[];
   pulled: boolean;
   beforeRestore: boolean;
+  /** Since the version before it, where there was one. */
+  changes?: { path: string; action: "Added" | "Edited" | "Removed" }[];
 }
 
 export const ipc = {

@@ -1,22 +1,27 @@
 <script setup lang="ts">
-// Links between numbers or figures and results files. Underleaf reads the values itself and none
-// is sent to the AI.
-import { computed, onMounted, reactive, ref, watch } from "vue";
+// Links between numbers or figures and results files: a list, and one link at a time as a nested
+// step. Underleaf reads the values itself and none is sent to the AI.
+import { computed, onMounted, ref, watch } from "vue";
 import { research, type Folder } from "../lib/chat";
+import { useDraft } from "../lib/drafts";
 import { errorMessage } from "../lib/ipc";
+import { decide } from "../lib/overlay";
 import { allFiles, projectReferences, state } from "../lib/store";
 import {
   figureImage, results, saveFirst,
-  type Columns, type LinkView, type ResultLink, type Select, type Statistic, type Trial,
+  type Columns, type LinkView, type ResultLink, type Select, type Statistic, type Trial, shown,
 } from "../lib/verify";
 import Btn from "./Btn.vue";
+import Icon from "./Icon.vue";
+
+/** The link being changed: null shows the list and "" is a new one. */
+const editing = defineModel<string | null>({ required: true });
 
 const links = ref<LinkView[]>();
 const folders = ref<Folder[]>([]);
 const files = ref<string[]>([]);
 const columns = ref<Columns>();
 const trial = ref<Trial>();
-const adding = ref(false);
 const busy = ref(false);
 const failed = ref("");
 
@@ -24,12 +29,14 @@ const figures = computed(() => projectReferences({ sync: false }).labels.filter(
 const images = computed(() => allFiles(state.tree).filter(path => /\.(png|jpe?g|pdf|eps|svg)$/i.test(path)));
 
 const blank = () => ({
-  name: "", figure: "", image: "", folder: "", path: "", units: "", scale: "1", run: "",
+  id: "", name: "", figure: "", image: "", folder: "", path: "", units: "", scale: "1", run: "",
   statistic: "value" as Statistic, column: "", filters: [] as { column: string; value: string }[],
   pointer: "", variable: "", ranges: [] as { dimension: string; size: number; from: number; to: number }[],
 });
-const form = reactive(blank());
+/** Kept while another tool has the side. */
+const form = useDraft("verify:link", blank);
 const variables = computed(() => columns.value?.kind === "netcdf" ? columns.value.variables : []);
+const folderName = (path: string) => folders.value.find(f => f.path === path)?.name ?? path;
 
 async function attempt(work: () => Promise<void>) {
   busy.value = true;
@@ -43,72 +50,79 @@ async function attempt(work: () => Promise<void>) {
   }
 }
 
-const refresh = () => attempt(async () => { links.value = await results.links(); });
-
-async function listFiles() {
-  form.path = "";
-  files.value = [];
-  await attempt(async () => { files.value = await results.files(form.folder || null); });
-}
-
-function start() {
-  Object.assign(form, blank());
-  columns.value = trial.value = undefined;
-  adding.value = true;
-  void listFiles();
-}
-
-function addFolder() {
-  return attempt(async () => { folders.value = await research.addFolder(); });
-}
-
-watch(() => form.path, async path => {
+/** The files and columns behind the form as it is. */
+function read() {
   columns.value = undefined;
-  form.column = form.variable = form.pointer = "";
-  form.filters = [];
-  form.ranges = [];
-  if (!path) return;
-  await attempt(async () => {
-    const found = await results.columns(form.folder || null, path);
-    if (form.path === path) columns.value = found;
+  return attempt(async () => {
+    const { folder, path } = form.value;
+    files.value = await results.files(folder || null);
+    if (!path) return;
+    const found = await results.columns(folder || null, path);
+    if (form.value.path === path && form.value.folder === folder) columns.value = found;
   });
-});
-watch(() => form.variable, name => {
-  form.ranges = (variables.value.find(v => v.name === name)?.dimensions ?? [])
+}
+function pickFolder() {
+  form.value.path = "";
+  pickFile();
+}
+function pickFile() {
+  Object.assign(form.value, { column: "", variable: "", pointer: "", filters: [], ranges: [] });
+  void read();
+}
+function pickVariable() {
+  form.value.ranges = (variables.value.find(v => v.name === form.value.variable)?.dimensions ?? [])
     .map(([dimension, size]) => ({ dimension, size, from: 0, to: size - 1 }));
-});
-watch(() => form.figure, key => {
-  const label = figures.value.find(l => l.key === key);
-  form.image = (label && figureImage(label, state.texts, allFiles(state.tree), state.mainDocument)) || "";
-});
+}
+function pickFigure() {
+  const label = figures.value.find(l => l.key === form.value.figure);
+  form.value.image = (label && figureImage(label, state.texts, allFiles(state.tree), state.mainDocument)) || "";
+}
+
+function fill(link: LinkView) {
+  const { select: s } = link;
+  form.value = {
+    ...blank(), id: link.id, name: link.name, figure: link.figure ?? "", image: link.image ?? "", folder: link.folder ?? "",
+    path: link.path, units: link.units, scale: String(link.scale), run: link.run,
+    ...s.kind === "table" ? { column: s.column, statistic: s.statistic, filters: s.filters.map(([column, value]) => ({ column, value })) }
+      : s.kind === "json" ? { pointer: s.pointer }
+      : { variable: s.variable, statistic: s.statistic, ranges: s.ranges.map(([dimension, from, to]) => ({ dimension, from, to, size: to + 1 })) },
+  };
+}
+function edit(link?: LinkView) {
+  if (link) fill(link);
+  else form.value = blank();
+  trial.value = undefined;
+  editing.value = link?.id ?? "";
+  void read();
+}
+
+/** A saved choice stays on show when its list no longer, or does not yet, offer it. */
+const kept = (value: string, list: string[]) => value && !list.includes(value) ? [value, ...list] : list;
+
 // A value shown is only good for the form as it was read.
-watch(form, () => { trial.value = undefined; });
+watch(() => JSON.stringify(form.value), () => { trial.value = undefined; });
 
 function select(): Select | null {
+  const f = form.value;
   const kind = columns.value?.kind;
-  if (kind === "table" && form.column) {
-    return {
-      kind, column: form.column, statistic: form.statistic,
-      filters: form.filters.filter(f => f.column).map(f => [f.column, f.value]),
-    };
+  if (kind === "table" && f.column) {
+    return { kind, column: f.column, statistic: f.statistic, filters: f.filters.filter(x => x.column).map(x => [x.column, x.value]) };
   }
-  if (kind === "json" && form.pointer) return { kind, pointer: form.pointer };
-  if (kind === "netcdf" && form.variable) {
-    return {
-      kind, variable: form.variable, statistic: form.statistic,
-      ranges: form.ranges.map(r => [r.dimension, r.from, r.to]),
-    };
+  if (kind === "json" && f.pointer) return { kind, pointer: f.pointer };
+  if (kind === "netcdf" && f.variable) {
+    return { kind, variable: f.variable, statistic: f.statistic, ranges: f.ranges.map(r => [r.dimension, r.from, r.to]) };
   }
   return null;
 }
 
 const link = computed<ResultLink | null>(() => {
   const chosen = select();
-  if (!chosen || !form.name.trim() || !form.path) return null;
+  const f = form.value;
+  if (!chosen || !f.name.trim() || !f.path) return null;
   return {
-    id: "", name: form.name.trim(), figure: form.figure || null, image: form.image || null,
-    folder: form.folder || null, path: form.path, select: chosen,
-    units: form.units.trim(), scale: Number(form.scale), run: form.run.trim(),
+    id: f.id, name: f.name.trim(), figure: f.figure || null, image: f.image || null,
+    folder: f.folder || null, path: f.path, select: chosen,
+    units: f.units.trim(), scale: Number(f.scale), run: f.run.trim(),
   };
 });
 
@@ -116,17 +130,20 @@ const show = () => attempt(async () => {
   if (!link.value) return;
   await saveFirst();
   const asked = JSON.stringify(link.value);
-  const read = await results.read(link.value);
+  const value = await results.read(link.value);
   // The form may have changed while it was being read.
-  if (JSON.stringify(link.value) === asked) trial.value = read;
+  if (JSON.stringify(link.value) === asked) trial.value = value;
 });
 
-async function add() {
+const refresh = () => attempt(async () => { links.value = await results.links(); });
+
+async function save() {
   if (!link.value || !trial.value) return;
   await attempt(async () => {
     await saveFirst();
     await results.save(link.value!);
-    adding.value = false;
+    form.value = blank();
+    editing.value = null;
     links.value = await results.links();
   });
 }
@@ -135,12 +152,22 @@ const current = (id: string) => attempt(async () => {
   await results.figureCurrent(id);
   links.value = await results.links();
 });
-const remove = (id: string) => attempt(async () => {
-  await results.remove(id);
-  links.value = await results.links();
-});
+
+async function remove() {
+  const { id, name } = form.value;
+  if (!await decide({ title: `Remove ${name}?`, message: "The link is forgotten. Your results file stays.", confirm: "Remove", danger: true })) return;
+  await attempt(async () => {
+    await results.remove(id);
+    editing.value = null;
+    links.value = await results.links();
+  });
+}
+
+const addFolder = () => attempt(async () => { folders.value = await research.addFolder(); });
 
 onMounted(async () => {
+  // Back after another tool had the side.
+  if (editing.value !== null) void read();
   await refresh();
   try {
     folders.value = await research.folders();
@@ -148,89 +175,100 @@ onMounted(async () => {
     failed.value = errorMessage(error);
   }
 });
+watch(editing, value => { if (value === null) void refresh(); });
 </script>
 
 <template>
-  <div class="flex flex-col gap-3">
-    <p v-if="failed" role="alert" class="text-danger">{{ failed }}</p>
-    <p v-if="!links && busy" role="status" class="text-surface-muted">Reading results…</p>
-    <p v-else-if="links && !links.length" class="text-surface-muted">
-      No linked results yet. Link a figure or number to a value in a CSV, TSV, JSON or NetCDF file.
-    </p>
-    <ul v-if="links?.length" aria-label="Linked results" class="flex flex-col gap-2">
-      <li v-for="item in links" :key="item.id" class="rounded-xl bg-sidebar-hover p-2.5 [overflow-wrap:anywhere]">
-        <div class="flex items-center gap-2">
-          <strong class="min-w-0 flex-1 truncate">{{ item.name }}</strong>
-          <span v-if="item.value !== null" class="font-mono">{{ item.value }} {{ item.units }}</span>
-          <button class="underline" :aria-label="`Remove ${item.name}`" @click="remove(item.id)">Remove</button>
-        </div>
-        <p class="text-[12px] text-surface-muted">
-          {{ item.path }} · {{ item.selection }}<template v-if="item.calculation"> · {{ item.calculation }}</template>
-          <template v-if="item.figure"> · {{ item.figure }}</template><template v-if="item.run"> · {{ item.run }}</template>
-        </p>
-        <p v-if="item.error" role="alert" class="text-danger">{{ item.error }}</p>
-        <div v-if="item.stale" class="mt-1 flex items-center gap-2">
-          <span class="text-danger">Results changed since this figure was linked.</span>
-          <Btn @click="current(item.id)">Figure is current</Btn>
-        </div>
-      </li>
-    </ul>
-    <div v-if="!adding"><Btn @click="start">Add link…</Btn></div>
+  <div>
+    <p v-if="failed" role="alert" class="mb-3 text-danger">{{ failed }}</p>
 
-    <form v-else aria-label="New link" class="flex flex-col gap-2" @submit.prevent="add">
-      <label class="row">Name
-        <input v-model="form.name" class="field" placeholder="Region, period and quantity" maxlength="200" />
+    <template v-if="editing === null">
+      <p v-if="!links && busy" role="status" class="text-surface-muted">Reading results…</p>
+      <p v-else-if="links && !links.length" class="mb-3 text-surface-muted">
+        Link a figure or number to a value in a CSV, TSV, JSON or NetCDF file.
+      </p>
+      <ul v-if="links?.length" aria-label="Linked results">
+        <li v-for="item in links" :key="item.id" class="tile">
+          <button class="block w-full text-left" :aria-label="`Edit ${item.name}`" @click="edit(item)">
+            <span class="flex flex-wrap items-baseline gap-x-2">
+              <strong class="grow">{{ item.name }}</strong>
+              <span v-if="item.value !== null" class="text-[15px] font-semibold tabular-nums">{{ shown(item.value) }} {{ item.units }}</span>
+            </span>
+            <span class="mt-1 block text-[12px] text-surface-muted">
+              {{ item.folder ? `${folderName(item.folder)}/` : "" }}{{ item.path }} · {{ item.selection }}<template v-if="item.calculation"> · {{ item.calculation }}</template>
+              <template v-if="item.figure"> · {{ item.figure }}</template><template v-if="item.run"> · {{ item.run }}</template>
+            </span>
+          </button>
+          <p v-if="item.error" role="alert" class="mt-1 text-danger">{{ item.error }}</p>
+          <div v-if="item.stale" class="mt-2 flex flex-wrap items-center gap-2">
+            <span class="text-danger">Results changed since this figure was linked.</span>
+            <Btn @click="current(item.id)">Figure is current</Btn>
+          </div>
+        </li>
+      </ul>
+      <button class="add-row ml-1" @click="edit()"><Icon name="add" :size="16" />Add link…</button>
+    </template>
+
+    <form v-else :aria-label="editing ? 'Edit link' : 'New link'" class="flex flex-col gap-3" @submit.prevent="save">
+      <label class="row"><span>Name <small>Required</small></span>
+        <input v-model="form.name" required placeholder="Region, period and quantity" maxlength="200" />
       </label>
       <label class="row">Figure
-        <select v-model="form.figure" class="field">
+        <select v-model="form.figure" @change="pickFigure">
           <option value="">None</option>
-          <option v-for="label in figures" :key="label.key" :value="label.key">{{ label.key }}</option>
+          <option v-for="key in kept(form.figure, figures.map(l => l.key))" :key="key" :value="key">{{ key }}</option>
         </select>
       </label>
       <label v-if="form.figure" class="row">Figure file
-        <select v-model="form.image" class="field">
+        <select v-model="form.image">
           <option value="">Unknown</option>
-          <option v-for="path in images" :key="path" :value="path">{{ path }}</option>
+          <option v-for="path in kept(form.image, images)" :key="path" :value="path">{{ path }}</option>
         </select>
       </label>
       <label class="row">Folder
-        <select v-model="form.folder" class="field" @change="listFiles">
+        <select v-model="form.folder" @change="pickFolder">
           <option value="">This project</option>
-          <option v-for="folder in folders.filter(f => f.available)" :key="folder.id" :value="folder.path">{{ folder.name }}</option>
+          <option v-for="path in kept(form.folder, folders.filter(f => f.available).map(f => f.path))" :key="path" :value="path">{{ folderName(path) }}</option>
         </select>
       </label>
-      <div><Btn @click="addFolder">Add folder…</Btn></div>
-      <label class="row">Results file
-        <select v-model="form.path" class="field">
+      <button type="button" class="add-row -mt-2" @click="addFolder"><Icon name="create_new_folder" :size="16" />Add folder…</button>
+      <label class="row"><span>Results file <small>Required</small></span>
+        <select v-model="form.path" required @change="pickFile">
           <option value="">Choose…</option>
-          <option v-for="file in files" :key="file" :value="file">{{ file }}</option>
+          <option v-for="file in kept(form.path, files)" :key="file" :value="file">{{ file }}</option>
         </select>
       </label>
 
-      <template v-if="columns?.kind === 'table'">
-        <label class="row">Column
-          <select v-model="form.column" class="field">
+      <label v-if="!columns" class="row"><span>What to read <small>Required</small></span>
+        <select disabled>
+          <option>{{ !form.path ? "Choose a results file first" : busy ? "Reading the file…" : "The file could not be read" }}</option>
+        </select>
+      </label>
+      <template v-else-if="columns.kind === 'table'">
+        <label class="row"><span>Column <small>Required</small></span>
+          <select v-model="form.column" required>
             <option value="">Choose…</option>
-            <option v-for="name in columns.columns" :key="name" :value="name">{{ name }}</option>
+            <option v-for="name in kept(form.column, columns.columns)" :key="name" :value="name">{{ name }}</option>
           </select>
         </label>
         <div v-for="(filter, i) in form.filters" :key="i" class="flex items-center gap-2">
           Where
-          <select v-model="filter.column" aria-label="Filter column" class="field min-w-0 flex-1">
-            <option v-for="name in columns.columns" :key="name" :value="name">{{ name }}</option>
+          <select v-model="filter.column" aria-label="Filter column" class="min-w-0 flex-1">
+            <option value="">Column…</option>
+            <option v-for="name in kept(filter.column, columns.columns)" :key="name" :value="name">{{ name }}</option>
           </select>
           =
-          <input v-model="filter.value" aria-label="Filter value" class="field min-w-0 flex-1" />
-          <button type="button" class="underline" @click="form.filters.splice(i, 1)">Remove</button>
+          <input v-model="filter.value" aria-label="Filter value" class="min-w-0 flex-1" />
+          <button type="button" aria-label="Remove filter" @click="form.filters.splice(i, 1)"><Icon name="close" :size="15" /></button>
         </div>
-        <div><Btn @click="form.filters.push({ column: '', value: '' })">Add row filter</Btn></div>
+        <button type="button" class="add-row -mt-2" @click="form.filters.push({ column: '', value: '' })"><Icon name="add" :size="16" />Add row filter</button>
       </template>
-      <label v-else-if="columns?.kind === 'json'" class="row">JSON pointer
-        <input v-model="form.pointer" class="field font-mono" placeholder="/results/0/mean" />
+      <label v-else-if="columns.kind === 'json'" class="row"><span>JSON pointer <small>Required</small></span>
+        <input v-model="form.pointer" required class="font-mono" placeholder="/results/0/mean" />
       </label>
-      <template v-else-if="columns?.kind === 'netcdf'">
-        <label class="row">Variable
-          <select v-model="form.variable" class="field">
+      <template v-else-if="columns.kind === 'netcdf'">
+        <label class="row"><span>Variable <small>Required</small></span>
+          <select v-model="form.variable" required @change="pickVariable">
             <option value="">Choose…</option>
             <option v-for="variable in variables" :key="variable.name" :value="variable.name">
               {{ variable.name }}{{ variable.units ? ` (${variable.units})` : "" }}
@@ -238,15 +276,15 @@ onMounted(async () => {
           </select>
         </label>
         <div v-for="range in form.ranges" :key="range.dimension" class="flex items-center gap-2">
-          <span class="w-28 shrink-0 truncate">{{ range.dimension }} (0–{{ range.size - 1 }})</span>
-          <input v-model.number="range.from" type="number" min="0" :max="range.size - 1" :aria-label="`First ${range.dimension}`" class="field w-24" />
+          <span class="min-w-0 flex-1 truncate">{{ range.dimension }}</span>
+          <input v-model.number="range.from" type="number" min="0" :aria-label="`First ${range.dimension}`" class="w-20" />
           to
-          <input v-model.number="range.to" type="number" min="0" :max="range.size - 1" :aria-label="`Last ${range.dimension}`" class="field w-24" />
+          <input v-model.number="range.to" type="number" min="0" :aria-label="`Last ${range.dimension}`" class="w-20" />
         </div>
       </template>
 
       <label v-if="columns && columns.kind !== 'json'" class="row">Statistic
-        <select v-model="form.statistic" class="field">
+        <select v-model="form.statistic">
           <option value="value">Value</option>
           <option value="mean">{{ columns.kind === "netcdf" ? "Mean (unweighted)" : "Mean" }}</option>
           <option value="min">Minimum</option>
@@ -254,33 +292,33 @@ onMounted(async () => {
         </select>
       </label>
       <label class="row">Units
-        <input v-model="form.units" class="field" placeholder="As the manuscript writes them, such as K or %" />
+        <input v-model="form.units" placeholder="As the paper writes them" />
       </label>
       <label class="row">Multiply by
-        <input v-model="form.scale" inputmode="decimal" class="field" />
+        <input v-model="form.scale" inputmode="decimal" />
       </label>
       <label class="row">Run
-        <input v-model="form.run" class="field" placeholder="Which analysis run made the file" />
+        <input v-model="form.run" placeholder="Which run made the file" />
       </label>
 
-      <div v-if="trial" role="status" class="rounded-xl bg-sidebar-hover p-2.5">
-        <p><strong>{{ trial.value }} {{ form.units }}</strong> · {{ trial.calculation }}</p>
+      <div v-if="trial" role="status" class="tile mb-0!">
+        <p><strong class="text-[19px] tabular-nums">{{ shown(trial.value) }} {{ form.units }}</strong></p>
+        <p class="text-surface-muted">{{ trial.calculation }}</p>
         <p v-for="range in trial.coordinates" :key="range.dimension" class="text-[12px] text-surface-muted">
           {{ range.dimension }}: {{ range.from }} to {{ range.to }}
         </p>
       </div>
-      <div class="flex gap-2">
-        <Btn :disabled="!link || busy" @click="show">Show value</Btn>
-        <Btn type="submit" variant="primary" :disabled="!trial || busy">Save link</Btn>
-        <Btn @click="adding = false">Cancel</Btn>
+      <div class="panel-actions mt-0!">
+        <Btn v-if="editing" class="mr-auto -ml-3" :disabled="busy" @click="remove">Remove</Btn>
+        <Btn v-if="!trial" variant="primary" :disabled="!link || busy" @click="show">Show value</Btn>
+        <Btn v-else type="submit" variant="primary" :disabled="busy">Save link</Btn>
       </div>
     </form>
   </div>
 </template>
 
 <style scoped>
-.row { display:flex; align-items:center; gap:8px; }
-.row > .field { flex:1; min-width:0; }
-.row { white-space:nowrap; }
-.field { border:1px solid var(--surface-border); border-radius:8px; background:var(--surface); color:var(--surface-fg); padding:4px 8px; }
+.row { display:flex; flex-direction:column; gap:3px; font-size:12px; font-weight:600; color:var(--muted-ink, var(--surface-muted)); }
+.row small { font-size:11.5px; font-weight:400; }
+.row > :is(input, select) { min-width:0; font-size:13px; font-weight:400; color:var(--ink, var(--surface-fg)); }
 </style>

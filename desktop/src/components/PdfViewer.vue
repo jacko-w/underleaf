@@ -52,6 +52,8 @@ const pagesHost = ref<HTMLDivElement>();
 const loading = ref(false);
 const loadError = ref<string | null>(null);
 const pageCount = ref(0);
+/** Wider than the fit, so it scrolls sideways too. */
+const zoomed = ref(false);
 
 let doc: PDFDocumentProxy | null = null;
 let docTask: PDFDocumentLoadingTask | null = null;
@@ -300,7 +302,7 @@ async function renderPage(index: number) {
     const offset = offsetWithinPage(currentPage);
     slot.width = natural.width;
     slot.height = natural.height;
-    if (props.compact && sc && natural.width * scale > sc.clientWidth) {
+    if (props.compact && sc && mode === "fit-width" && natural.width * scale > sc.clientWidth) {
       setScale(scale, "fit-width");
       if (scale !== renderScale) return;
     }
@@ -363,10 +365,8 @@ function setScale(next: number, nextMode: ZoomMode, debounceRender = false) {
     while (page < slots.length && pageTop(page + 1) <= sc.scrollTop) page++;
   }
   const offset = offsetWithinPage(page);
-  if (props.compact) {
-    nextMode = "fit-width";
-    sc.scrollLeft = 0;
-  }
+  zoomed.value = typeof nextMode === "number";
+  if (!zoomed.value) sc.scrollLeft = 0;
   mode = nextMode;
   scale = Math.min(5, Math.max(0.1, next));
   if (typeof nextMode !== "number") computeFitScale();
@@ -574,7 +574,6 @@ function onWheel(e: WheelEvent) {
   // Pinch-to-zoom on trackpads arrives as ctrl+wheel.
   if (!e.ctrlKey) return;
   e.preventDefault();
-  if (props.compact) return;
   const factor = Math.exp(-e.deltaY / 100);
   // Stretch the existing canvas immediately at 60fps, then re-render crisply once the pinch settles.
   setScale(scale * factor, scale * factor, true);
@@ -589,11 +588,12 @@ let resizeTimer: ReturnType<typeof setTimeout> | undefined;
 
 onMounted(() => {
   resizeObserver = new ResizeObserver(() => {
+    if (typeof mode === "number") return scheduleRender();
+    // A panel changes width as it moves, and its page follows at once.
     if (props.compact) {
-      if (scroller.value?.clientWidth) setScale(scale, "fit-width");
+      if (scroller.value?.clientWidth) setScale(scale, mode);
       return;
     }
-    if (typeof mode === "number") return scheduleRender();
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => setScale(scale, mode), 60);
   });
@@ -629,12 +629,12 @@ watch(
   <div
     ref="scroller"
     class="relative h-full overflow-auto bg-pdf"
-    :class="{ 'fit-only': compact }"
+    :class="{ 'fit-only': compact && !zoomed }"
     @scroll.passive="scheduleRender"
     @dblclick="onDblClick"
     @wheel="onWheel"
   >
-    <div ref="pagesHost" class="flex flex-col items-center gap-3" :class="compact ? 'pb-16' : 'py-4'" />
+    <div ref="pagesHost" class="flex w-max min-w-full flex-col items-center gap-3" :class="compact ? 'pb-16' : 'py-4'" />
     <div v-if="loading && !pageCount" class="absolute inset-0 flex items-center justify-center text-[13px]" :class="{ 'text-white/80': !compact }">
       Loading PDF…
     </div>
@@ -646,7 +646,6 @@ watch(
 
 <style scoped>
 .fit-only { overflow-x:hidden; touch-action:pan-y; }
-.fit-only :deep(.pdf-canvas) { width:100% !important; height:100% !important; }
 :deep(.pdf-page) {
   position: relative;
   flex-shrink: 0;

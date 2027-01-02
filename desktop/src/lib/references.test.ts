@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { loadsPackage, parseReferences } from "./references";
+import { captionFor, loadsPackage, parseReferences } from "./references";
 
 const parse = (text: string) => parseReferences("main.tex", text);
 
@@ -50,4 +50,10 @@ it("keeps duplicates from different files apart", () => {
 it("detects loaded packages outside comments", () => {
   expect(loadsPackage(["\\usepackage[x]{amsmath, cleveref}"], "cleveref")).toBe(true);
   expect(loadsPackage(["% \\usepackage{hyperref}"], "hyperref")).toBe(false);
+});
+
+it("finds the caption of the figure that shows an image", () => {
+  const texts = { "main.tex": "\\begin{figure}\n\\includegraphics[width=2cm]{figures/leaf}\n\\caption[Short]{A \\textbf{leaf} in autumn.}\n\\end{figure}" };
+  expect(captionFor("figures/leaf.png", texts)).toBe("A leaf in autumn.");
+  expect(captionFor("figures/other.png", texts)).toBe("");
 });

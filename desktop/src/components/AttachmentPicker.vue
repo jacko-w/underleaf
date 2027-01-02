@@ -101,18 +101,18 @@ defineExpose({ close: () => { adding.value = undefined; } });
     </div>
 
     <form v-if="adding" class="flex flex-col gap-1.5 rounded-xl bg-sidebar-hover p-2.5" @submit.prevent="attachExcerpt">
-      <select v-model="adding.folder" aria-label="Folder" class="field" @change="adding.path = ''; findFiles()">
+      <select v-model="adding.folder" aria-label="Folder" @change="adding.path = ''; findFiles()">
         <option v-for="folder in usable" :key="folder.id" :value="folder.id">{{ folder.name }}</option>
       </select>
-      <input v-model="adding.contains" aria-label="Find a file" placeholder="Find a file" class="field" @input="findFiles" />
-      <select v-model="adding.path" aria-label="File" class="field" size="5">
+      <input v-model="adding.contains" aria-label="Find a file" placeholder="Find a file" @input="findFiles" />
+      <select v-model="adding.path" aria-label="File" size="5">
         <option v-for="file in adding.files" :key="file" :value="file">{{ file }}</option>
       </select>
       <div class="flex items-center gap-1.5">
         Lines
-        <input v-model.number="adding.from" type="number" min="1" aria-label="First line" class="field w-20" />
+        <input v-model.number="adding.from" type="number" min="1" aria-label="First line" class="w-20" />
         to
-        <input v-model.number="adding.to" type="number" min="1" aria-label="Last line" class="field w-20" />
+        <input v-model.number="adding.to" type="number" min="1" aria-label="Last line" class="w-20" />
       </div>
       <div class="flex gap-1.5">
         <Btn type="submit" :disabled="!adding.path">Attach</Btn>
@@ -134,6 +134,3 @@ defineExpose({ close: () => { adding.value = undefined; } });
   </div>
 </template>
 
-<style scoped>
-.field { border:1px solid var(--surface-border); border-radius:8px; background:var(--surface); color:var(--surface-fg); padding:4px 8px; }
-</style>

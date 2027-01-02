@@ -98,6 +98,8 @@ export const state = reactive({
   pdfData: null as Uint8Array | null,
   pdfPath: null as string | null,
   pdfVersion: 0,
+  /** A file was saved since the PDF on screen was built. */
+  pdfStale: false,
   synctexAvailable: false,
   highlights: [] as PdfLocation[],
   highlightVersion: 0,

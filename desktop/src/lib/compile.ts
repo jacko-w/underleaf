@@ -1,4 +1,5 @@
 // Compilation: running the TeX engine, loading the PDF, diagnostics and auto-compile.
+import { watch } from "vue";
 import { ipc, errorMessage, type Diagnostic } from "./ipc";
 import { basename } from "./latex";
 import { guarded, notify, recentlyRan, session, state } from "./state";
@@ -7,6 +8,9 @@ import { flushSave } from "./files";
 // ---------------------------------------------------------------------------
 // Compilation
 // ---------------------------------------------------------------------------
+
+watch(() => state.lastSavedAt, () => { state.pdfStale = true; }, { flush: "sync" });
+watch(() => state.info?.root, () => { state.pdfStale = false; }, { flush: "sync" });
 
 /** `queued` marks the internal re-run of a request that arrived mid-compile (never deduplicated). */
 let autoCompileTimer: ReturnType<typeof setTimeout> | undefined;
@@ -34,6 +38,7 @@ export async function compile(queued = false) {
     return;
   }
   await flushSave();
+  const saved = state.lastSavedAt;
   const gen = session.generation;
   state.compiling = true;
   state.compileError = null;
@@ -48,6 +53,7 @@ export async function compile(queued = false) {
       if (result.pdf_path) {
         state.pdfPath = result.pdf_path;
         await reloadPdf();
+        state.pdfStale = state.lastSavedAt !== saved;
       }
       // With no new PDF there is nothing else to look at: open the logs, as Overleaf does.
       if (!result.pdf_path) state.ui.showLogs = true;

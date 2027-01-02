@@ -122,6 +122,24 @@ export function parseReferences(path: string, text: string): { labels: Label[]; 
   return { labels, uses };
 }
 
+const FIGURE_RE = /\\begin\{(figure\*?|wrapfigure|subfigure)\}([\s\S]*?)\\end\{\1\}/g;
+const without = (path: string) => path.replace(/\.[a-z]+$/i, "");
+
+/** The caption of the figure that shows this image, wherever in the project it is. */
+export function captionFor(image: string, texts: Record<string, string>) {
+  for (const text of Object.values(texts)) {
+    for (const [, , body] of visible(text).matchAll(FIGURE_RE)) {
+      const shows = [...body.matchAll(/\\includegraphics\*?\s*(?:\[[^\]]*\])?\s*\{([^{}]+)\}/g)]
+        .some(([, name]) => `/${without(image)}`.endsWith(`/${without(name.trim())}`));
+      const at = shows ? body.lastIndexOf("\\caption") : -1;
+      if (at < 0) continue;
+      const found = argument(body, afterOptions(body, at + "\\caption".length));
+      if (found) return cleanTitle(found.value);
+    }
+  }
+  return "";
+}
+
 /** 1-based position of a string offset. */
 export function lineColumn(text: string, offset: number) {
   const before = text.slice(0, offset).split("\n");

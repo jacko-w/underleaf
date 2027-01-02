@@ -30,6 +30,8 @@ export const desk = reactive({
   last: null as Side | null,
   /** The tool a compact PDF took the place of. It returns when the PDF closes. */
   folded: null as Tool | null,
+  /** What an open figure took the place of. Closing the figure brings it back. */
+  before: null as null | { same: Tool | null; far: Tool | null; folded: Tool | null; fit: Fit },
   fit: "auto" as Fit,
   /** The Classic layout's one dialog. */
   dialog: null as Tool | null,
@@ -119,8 +121,12 @@ export function openTool(id: Tool, options: OpenOptions = {}) {
     if (options.fit) desk.fit = options.fit;
     return focusPanel(side, options.quiet);
   }
-  const displaced = desk.width < pairedWidth ? desk[far] : null;
-  // Only the PDF gives a tool its place back. Any other choice is meant to stay.
+  const displaced = desk.width < pairedWidth || id === "figure" ? desk[far] : null;
+  // A figure is a large look at something: it has the window, and what it displaced comes back.
+  // Another tool on its side ends that.
+  if (id === "figure") desk.before = { same: desk[side], far: displaced, folded: desk.folded, fit: desk.fit };
+  else if (desk[side] === "figure") desk.before = null;
+  // Otherwise only the PDF gives a tool its place back. Any other choice is meant to stay.
   desk.folded = id === "pdf" ? displaced : null;
   if (displaced) desk[far] = null;
   desk[side] = id;
@@ -140,8 +146,18 @@ export function closeTool(id: Tool) {
   if (id === "pdf" && desk.folded) desk[sideOf(desk.prefs, desk.folded)] = desk.folded;
   desk.folded = null;
   desk.fit = "auto";
-  desk.last = sides.find(s => desk[s]) ?? null;
+  const before = id === "figure" ? desk.before : null;
+  if (before) {
+    desk[side] = before.same;
+    if (before.far && !desk[other(side)]) desk[other(side)] = before.far;
+    desk.folded = before.folded;
+    desk.fit = before.fit;
+  }
+  desk.before = null;
+  const restored = desk[side] ? side : before?.far ? other(side) : null;
+  desk.last = restored ?? sides.find(s => desk[s]) ?? null;
   if (!focused) return;
+  if (restored) return focusPanel(restored);
   const circle = desk.prefs[side].includes(id) && place(`circle:${id}`);
   if (circle) circle.focus({ preventScroll: true });
   else void nextTick(() => editorBridge.focus?.());
@@ -155,14 +171,14 @@ export function toggleTool(id: Tool, options?: OpenOptions) {
 /** Closes everything and gives the caret back. Drafts stay. */
 export function clearDesk() {
   closePopover();
-  Object.assign(desk, { left: null, right: null, last: null, folded: null, fit: "auto" });
+  Object.assign(desk, { left: null, right: null, last: null, folded: null, before: null, fit: "auto" });
   void nextTick(() => editorBridge.focus?.());
 }
 
 /** Another project: nothing of this one stays open. */
 export function resetDesk() {
   closePopover();
-  Object.assign(desk, { left: null, right: null, last: null, folded: null, fit: "auto", dialog: null, reading: {}, badges: {} });
+  Object.assign(desk, { left: null, right: null, last: null, folded: null, before: null, fit: "auto", dialog: null, reading: {}, badges: {} });
   state.ui.showReview = state.ui.researchOpen = state.ui.showLogs = false;
 }
 

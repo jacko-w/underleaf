@@ -1,14 +1,17 @@
 <script setup lang="ts">
-// What Underleaf made of the reply, in document order. There is no overall pass.
+// What Underleaf made of the reply, one item each, what doesn't match first. There is no overall pass.
 import { computed, ref, watch } from "vue";
 import { errorMessage } from "../lib/ipc";
+import { useHost } from "../lib/host";
 import { PROVIDERS } from "../lib/providers";
 import { gotoLocation } from "../lib/store";
-import { applyUpdates, textChanged, type Claim, type Run } from "../lib/verify";
+import { applyUpdates, textChanged, type Claim, type Finding, type Run } from "../lib/verify";
 import Btn from "./Btn.vue";
 import Icon from "./Icon.vue";
 
-const props = defineProps<{ run: Run; apply: boolean }>();
+const props = defineProps<{ run: Run }>();
+const emit = defineEmits<{ links: [] }>();
+const host = useHost();
 
 const ticked = ref<number[]>([]);
 const applying = ref(false);
@@ -17,40 +20,48 @@ watch(() => props.run, () => { ticked.value = []; failed.value = ""; });
 
 const report = computed(() => props.run.report);
 const provider = computed(() => PROVIDERS[props.run.provider].name);
-const can = (claim: Claim) => props.apply && claim.status === "outdated" && claim.replacement !== null
-  && !props.run.applied.includes(claim.id);
+const can = (claim: Claim) => claim.status === "outdated" && claim.replacement !== null && !props.run.applied.includes(claim.id);
 const offered = computed(() => report.value.claims.filter(can).map(c => c.id));
-const groups = computed(() => [...report.value.outline, null]
-  .map(title => ({
-    title,
-    claims: report.value.claims.filter(c => c.section === title),
-    findings: report.value.findings.filter(f => f.section === title),
-  }))
-  .filter(g => g.claims.length || g.findings.length));
 
 const words = {
-  verified: ["Verified", "check_circle"],
-  outdated: ["Outdated", "update"],
-  conflicting: ["Conflicting", "warning"],
-  unverifiable: ["Unverifiable", "help"],
+  outdated: ["Doesn’t match", "error"],
+  conflicting: ["Claims disagree", "warning"],
+  unverifiable: ["Can’t check", "help"],
+  verified: ["Matches", "check_circle"],
 } as const;
 
-/** The reported value, the current one, and where it came from. */
-function detail({ number, current, link }: Claim) {
-  return [
-    `Reported ${number}${current === null ? "" : `, now ${current}`}`,
-    link && `${link.name}: ${link.file}, ${link.selection}${link.calculation ? ` (${link.calculation})` : ""}`,
-    link?.figure,
-    link?.stale && "results changed since the figure was linked",
-  ].filter(Boolean).join(" · ");
-}
+type Item = { claim?: Claim; finding?: Finding };
+const rank = ({ claim, finding }: Item) => claim
+  ? { outdated: 0, conflicting: 1, unverifiable: 3, verified: 4 }[claim.status]
+  : { inconsistent: 2, unverifiable: 3, consistent: 5 }[finding!.status];
+/** The sort keeps document order within each rank. */
+const items = computed<Item[]>(() => [
+  ...report.value.claims.map(claim => ({ claim })), ...report.value.findings.map(finding => ({ finding })),
+].sort((a, b) => rank(a) - rank(b)));
+const number = (...statuses: Claim["status"][]) => report.value.claims.filter(c => statuses.includes(c.status)).length;
+const tally = computed(() => {
+  const no = number("outdated", "conflicting");
+  const yes = number("verified");
+  const unknown = number("unverifiable");
+  return [no && `${no} ${no === 1 ? "doesn’t" : "don’t"} match`, yes && `${yes} ${yes === 1 ? "matches" : "match"}`,
+    unknown && `${unknown} can’t be checked`].filter(Boolean).join(" · ");
+});
 
-function jump(path: string | null, line: number | null) {
-  if (!path || !line) return;
+/** Where the linked value came from. */
+const source = ({ link }: Claim) => link && [
+  `${link.file}, ${link.selection}${link.calculation ? ` (${link.calculation})` : ""}`, link.figure,
+].filter(Boolean).join(" · ");
+
+function jump(path: string, line: number) {
+  // The Classic dialog would stay over the line. The report is still there when it opens again.
+  if (host.kind === "dialog") host.close();
   void gotoLocation(path, line);
 }
 
-async function applyTicked() {
+/** The dialog or panel keeps the button for what is ticked in view. */
+const count = computed(() => ticked.value.length);
+
+async function apply() {
   if (applying.value) return;
   applying.value = true;
   failed.value = "";
@@ -63,66 +74,78 @@ async function applyTicked() {
     applying.value = false;
   }
 }
+
+defineExpose({ count, applying, failed, apply });
 </script>
 
 <template>
-  <section aria-label="Report" class="flex flex-col gap-3 [overflow-wrap:anywhere]">
-    <p role="status" class="font-semibold">
-      {{ report.checked }} of {{ report.total }} sections checked.
-      <template v-if="report.total > report.checked">{{ report.total - report.checked }} withheld and not assessed.</template>
-    </p>
-    <p v-if="run.changed" role="status" class="text-danger">Results changed: run again</p>
-    <p v-else-if="textChanged(run)" role="status" class="text-danger">Text changed since this check</p>
-    <p v-if="report.discarded" class="text-surface-muted">
-      {{ report.discarded }} reply {{ report.discarded === 1 ? "item was" : "items were" }} discarded as unsupported.
-    </p>
-    <p v-if="!groups.length" class="text-surface-muted">{{ provider }} reported no numbers or findings. That is not a pass.</p>
+  <section aria-label="Report" class="[overflow-wrap:anywhere]">
+    <header class="mx-1 mb-3">
+      <h3 v-if="tally" class="text-[15px] font-semibold">{{ tally }}</h3>
+      <p role="status" class="text-surface-muted">
+        {{ report.checked }} of {{ report.total }} sections checked.
+        <template v-if="report.total > report.checked">{{ report.total - report.checked }} withheld and not assessed.</template>
+      </p>
+      <p v-if="run.changed" role="status" class="text-danger">Corrections applied. Check again to confirm them.</p>
+      <p v-else-if="textChanged(run)" role="status" class="text-danger">Text changed since this check</p>
+      <p v-if="report.discarded" class="text-surface-muted">
+        {{ report.discarded }} reply {{ report.discarded === 1 ? "item was" : "items were" }} discarded as unsupported.
+      </p>
+      <p v-if="!items.length" class="text-surface-muted">{{ provider }} reported no numbers or findings. That is not a pass.</p>
+    </header>
 
-    <div v-for="group in groups" :key="group.title ?? ''" class="flex flex-col gap-2">
-      <h3 class="font-semibold">{{ group.title ?? "Not placed" }}</h3>
-
-      <article v-for="claim in group.claims" :key="claim.id" class="rounded-xl bg-sidebar-hover p-2.5">
-        <div class="flex items-center gap-1.5">
-          <Icon :name="words[claim.status][1]" :size="16" :class="{ 'text-danger': claim.status !== 'verified' }" />
+    <article v-for="({ claim, finding }, i) in items" :key="claim?.id ?? `f${i}`" class="tile" :data-status="(claim ?? finding)!.status">
+      <div class="flex items-center gap-1.5">
+        <template v-if="claim">
+          <Icon :name="words[claim.status][1]" :size="17" :class="claim.status === 'verified' ? 'text-accent' : 'text-danger'" />
           <strong>{{ words[claim.status][0] }}</strong>
-          <span v-if="run.applied.includes(claim.id)">· Applied</span>
-          <span class="flex-1" />
-          <button v-if="claim.path" class="font-mono text-[11px] text-surface-muted underline"
-            @click="jump(claim.path, claim.line)">{{ claim.path }}:{{ claim.line }}</button>
-        </div>
-        <label v-if="can(claim)" class="mt-1 flex items-start gap-2">
-          <input v-model="ticked" type="checkbox" :value="claim.id" class="mt-1"
-            :aria-label="`Update ${claim.number} to ${claim.replacement}`" />
-          <span class="whitespace-pre-wrap">{{ claim.before }}<del class="text-danger">{{ claim.number }}</del><ins class="font-semibold">{{ claim.replacement }}</ins>{{ claim.after }}</span>
+          <span v-if="run.applied.includes(claim.id)" class="text-surface-muted">· Applied</span>
+        </template>
+        <strong v-else class="capitalize">{{ finding!.category }}</strong>
+        <span class="flex-1" />
+        <button v-if="(claim ?? finding)!.path && (claim ?? finding)!.line" class="place" title="Go to this line"
+          @click="jump((claim ?? finding)!.path!, (claim ?? finding)!.line!)">
+          {{ (claim ?? finding)!.path }}:{{ (claim ?? finding)!.line }}<Icon name="chevron_right" :size="15" />
+        </button>
+      </div>
+
+      <template v-if="claim">
+        <dl class="values">
+          <div><dt>In the paper</dt><dd>{{ claim.number }}</dd></div>
+          <div><dt>Linked result</dt><dd>{{ claim.current ?? "—" }}</dd></div>
+        </dl>
+        <p class="whitespace-pre-wrap">{{ claim.before }}<mark>{{ claim.number }}</mark>{{ claim.after }}</p>
+        <p v-if="claim.reason" class="mt-1.5">{{ claim.reason }}</p>
+        <p class="meta">{{ [claim.section, claim.link?.name].filter(Boolean).join(" · ") }}</p>
+        <p v-if="claim.link" class="meta mt-0!">{{ source(claim) }}</p>
+        <p v-if="claim.link?.stale" class="mt-1 text-[12px] text-danger">Results changed since the figure was linked.</p>
+        <label v-if="can(claim)" class="mt-2 flex items-center gap-2 font-semibold">
+          <input v-model="ticked" type="checkbox" :value="claim.id" :aria-label="`Update ${claim.number} to ${claim.replacement}`" />
+          Change to {{ claim.replacement }}
         </label>
-        <p v-else class="mt-1 whitespace-pre-wrap">{{ claim.before }}<strong v-if="claim.path">{{ claim.number }}</strong>{{ claim.after }}</p>
-        <p v-if="claim.reason" class="mt-1">{{ claim.reason }}</p>
-        <p class="mt-1 text-[12px] text-surface-muted">{{ detail(claim) }}</p>
-      </article>
-
-      <article v-for="(finding, i) in group.findings" :key="i" class="rounded-xl border border-surface-border p-2.5">
-        <div class="flex items-center gap-1.5">
-          <strong class="capitalize">{{ finding.category }}</strong>
-          <span>· {{ provider }}'s assessment: {{ finding.status }}</span>
-          <span class="flex-1" />
-          <button v-if="finding.path" class="font-mono text-[11px] text-surface-muted underline"
-            @click="jump(finding.path, finding.line)">{{ finding.path }}:{{ finding.line }}</button>
-        </div>
-        <p class="mt-1 italic">“{{ finding.quote }}”</p>
+      </template>
+      <template v-else-if="finding">
+        <p class="mt-1.5 italic">“{{ finding.quote }}”</p>
         <p class="mt-1">{{ finding.explanation }}</p>
-        <p v-if="finding.evidence.length" class="mt-1 text-[12px] text-surface-muted">{{ finding.evidence.join("; ") }}</p>
-      </article>
-    </div>
+        <p class="meta">
+          {{ [finding.section, `${provider}’s assessment: ${finding.status}`, finding.evidence.join("; ")].filter(Boolean).join(" · ") }}
+        </p>
+      </template>
+    </article>
 
-    <p v-if="failed" role="alert" class="text-danger">{{ failed }}</p>
-    <div v-if="offered.length" class="flex flex-wrap gap-2">
-      <Btn @click="ticked = [...offered]">Select all outdated</Btn>
-      <Btn variant="primary" :disabled="applying || !ticked.length" @click="applyTicked">
-        Apply numerical updates ({{ ticked.length }})
-      </Btn>
+    <div class="panel-actions">
+      <Btn class="mr-auto -ml-3" @click="emit('links')">Linked results</Btn>
+      <Btn v-if="offered.length" @click="ticked = [...offered]">Select all outdated</Btn>
     </div>
-    <p class="text-[11px] text-surface-muted">
-      {{ run.usage.inputTokens.toLocaleString() }} input and {{ run.usage.outputTokens.toLocaleString() }} output tokens
-    </p>
   </section>
 </template>
+
+<style scoped>
+.place { display:inline-flex; min-width:0; align-items:center; font-size:12.5px; font-weight:500; color:var(--action-ink); text-align:right; }
+.place:hover { text-decoration:underline; }
+.values { display:flex; flex-wrap:wrap; gap:6px 28px; margin:8px 0; }
+.values dt { font-size:11.5px; color:var(--muted-ink, var(--surface-muted)); }
+.values dd { font-size:19px; font-weight:600; font-variant-numeric:tabular-nums; }
+mark { color:inherit; padding:0 2px; border-radius:3px; background:var(--mark); }
+.meta { margin-top:6px; font-size:12px; color:var(--muted-ink, var(--surface-muted)); }
+</style>

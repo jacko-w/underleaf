@@ -154,7 +154,8 @@ const handlers = {
     return null;
   },
   local_backups: () => [
-    { created: 1783501200000, reviewed: 1783500700000, files: ["chapters/method.tex", "figures/leaf.png", "main.tex", "refs.bib"] },
+    { created: 1783501200000, reviewed: 1783500700000, files: ["chapters/method.tex", "figures/leaf.png", "main.tex", "refs.bib"],
+      changes: [{ path: "main.tex", action: "Edited" }, { path: "chapters/method.tex", action: "Added" }] },
     { created: 1783491000000, reviewed: null, files: ["main.tex"], pulled: true },
   ],
   preview_version: ({ id }) => ({
@@ -303,6 +304,7 @@ const handlers = {
     };
   },
   grammar_cancel: () => null,
+  remove_result_link: () => null,
   result_links: () => [{
     id: "1", name: "Line count", figure: "fig:leaf", image: "figures/leaf.png", folder: null, path: "results.csv",
     select: { kind: "table", filters: [], column: "lines", statistic: "value" }, units: "", scale: 1, run: "sample run",
@@ -312,10 +314,10 @@ const handlers = {
   result_columns: () => ({ kind: "table", columns: ["lines"], rows: 1 }),
   read_result_link: () => ({ value: 2, calculation: "1 row", coordinates: [] }),
   save_result_link: () => ({ value: 2 }),
-  remove_result_link: () => null,
   result_figure_current: () => null,
   verify_prepare: ({ choice }) => ({
-    id: "numbers", choice, instructions: "Sample instructions.", input: "Manuscript:\nSample text.",
+    id: "numbers", choice, instructions: "Sample instructions.",
+    input: "Manuscript:\n[Section: Introduction]\nSample text.\n\nLinked results:\n" + JSON.stringify({ id: "1", name: "Line count", column: "lines" }),
     estimatedTokens: 12, withheld: 1,
   }),
   verify_apply: () => {
@@ -329,6 +331,9 @@ const handlers = {
         suggestions: [], discarded: 0, inputTokens: 30, outputTokens: 8, model: "claude-sample",
         report: {
           claims: [{
+            id: 1, section: "Introduction", path: "main.tex", line: 13, before: "Hello ", number: "2",
+            after: " lines", status: "verified", reason: null, replacement: null, current: "2", why: "Sample.", link: null,
+          }, {
             id: 0, section: "Introduction", path: "main.tex", line: 12, before: "this is ", number: "a",
             after: " line of text", status: "outdated", reason: null, replacement: "one", current: "one",
             why: "Sample.", link: { name: "Line count", file: "results.csv", selection: "column lines",
@@ -672,7 +677,14 @@ await exported.getByText("Outline changed. Select again.").waitFor();
 await exported.getByRole("checkbox", { name: "Introduction" }).click();
 await exported.getByRole("button", { name: "Preview" }).click();
 await exported.getByLabel("Markdown preview").getByText("# Introduction").waitFor();
-await exported.getByRole("button", { name: "Choose folder…" }).click();
+await settled();
+if (!await exported.evaluate(el => el.getBoundingClientRect().width > 500)) throw new Error("the preview is not at reading width");
+await shot("export-preview");
+// Back to the sections; exporting does not need the preview.
+await exported.getByRole("button", { name: "Preview", exact: true }).click();
+await settled();
+await shot("export-sections");
+await exported.getByRole("button", { name: "Export…" }).click();
 await exported.waitFor({ state: "detached" });
 if (exportWrites.join() !== "manuscript.md") throw new Error("unexpected export files: " + exportWrites);
 console.log("ok  markdown export");
@@ -728,8 +740,24 @@ await page.mouse.move(720, 890);
 const controls = page.getByLabel("PDF controls");
 await page.waitForFunction(() => getComputedStyle(document.querySelector("[aria-label='PDF controls']")).opacity === "0");
 await layer("pdf").hover();
+await controls.getByTitle("Zoom in").click();
+await page.waitForFunction(() => { const el = document.querySelector("[data-layer=pdf] .bg-pdf.overflow-auto"); return el.scrollWidth > el.clientWidth + 20; });
+await controls.getByTitle("Zoom", { exact: true }).click();
+await popover.getByRole("menuitem", { name: "Fit to width" }).or(popover.getByRole("menuitemradio", { name: "Fit to width" })).click();
+await page.waitForFunction(() => { const el = document.querySelector("[data-layer=pdf] .bg-pdf.overflow-auto"); return el.scrollWidth === el.clientWidth; });
+// Logs take the page's place, grouped, and Back returns to the same place.
+await proof.evaluate(el => { el.scrollTop = 96; });
+await layer("pdf").hover();
+await controls.getByTitle("Logs").click();
+await layer("pdf").getByRole("heading", { name: "Warnings · 1" }).waitFor();
+await layer("pdf").getByRole("heading", { name: "Typesetting · 1" }).waitFor();
+ensure(!await controls.isVisible(), "the page's controls stayed over the logs");
+await shot("pdf-logs");
+await layer("pdf").getByRole("button", { name: "Logs", exact: true }).click();
+ensure(await proof.evaluate(el => Math.abs(el.scrollTop - 96) < 2), "Back from the logs lost the place");
+await layer("pdf").hover();
+await shot("pdf-controls");
 await controls.getByTitle("PDF actions").click();
-if (await popover.getByRole("menuitem", { name: /Fit to|%/ }).count()) throw new Error("manual zoom in Layers");
 await page.waitForFunction(() => getComputedStyle(document.querySelector("[aria-label='PDF controls']")).opacity === "1");
 await page.keyboard.press("Escape");
 await controls.getByTitle("Enlarge").click();
@@ -1126,7 +1154,27 @@ if (!await files.locator('[title="figures/leaf.png"]').count()) await files.loca
 await files.locator('[title="figures/leaf.png"]').click();
 const figure = layer("figure");
 await figure.locator("img").waitFor();
-if (await source.innerText() !== beforeVisual || !await files.isVisible()) throw new Error("image displaced the editor");
+if (await source.innerText() !== beforeVisual || !await source.isVisible()) throw new Error("image displaced the editor");
+await figure.getByText("A leaf.").waitFor();
+await settled();
+await figure.getByTitle("Zoom in").click();
+ensure(await figure.locator(".view").evaluate(el => el.scrollWidth > el.clientWidth), "the figure did not zoom");
+await figure.getByTitle("Fit").click();
+ensure((await box(figure)).width > 500 && !await files.isVisible(), "the figure is not large");
+await shot("figure");
+// Back brings back what the figure covered, and so does closing it.
+await figure.getByRole("button", { name: "PDF", exact: true }).click();
+await layer("pdf").waitFor();
+await files.waitFor();
+await figure.waitFor({ state: "detached" });
+await settled();
+await files.locator('[title="figures/leaf.png"]').click();
+await figure.locator("img").waitFor();
+await page.keyboard.press("Escape");
+await figure.waitFor({ state: "hidden" });
+await layer("pdf").waitFor();
+await files.locator('[title="figures/leaf.png"]').click();
+await figure.locator("img").waitFor();
 await menu("theme:light");
 await page.locator(".title-row").getByText("Visual").click();
 await page.locator(".visual-section").first().waitFor();
@@ -1269,8 +1317,13 @@ failCompile = true;
 await menu("build.compile");
 await page.getByRole("button", { name: "Compile failed" }).click();
 await page.getByText("This project did not compile", { exact: false }).waitFor();
+await layer("pdf").getByRole("heading", { name: "Errors · 1" }).waitFor();
+await settled();
+await shot("pdf-failed-logs");
 failCompile = false;
-await layer("pdf").getByTitle("Close logs").click();
+await layer("pdf").getByRole("button", { name: "Logs", exact: true }).click();
+await layer("pdf").getByRole("button", { name: "Compile failed" }).waitFor();
+await shot("pdf-failed-label");
 await page.keyboard.press("Shift+Escape");
 await page.setViewportSize({ width: 1440, height: 900 });
 await menu("theme:dark");
@@ -1300,7 +1353,32 @@ await page.getByLabel("Project name").press("Escape");
 if (renamedTo) throw new Error("Escape renamed the project");
 await project.click();
 await popover.getByRole("menuitem", { name: "Version history" }).click();
-await layer("history").getByText("We measured the effect in three regions.").waitFor();
+const history = layer("history");
+await history.getByText("Edited main.tex").waitFor();
+await history.getByText("Added method.tex").waitFor();
+await settled();
+await shot("history-timeline");
+await history.locator(".version").first().click();
+await history.getByText("We measured the effect in three regions.").waitFor();
+await settled();
+await shot("history-compare");
+// Restore is in the Back row, however long the comparison is.
+await history.getByTitle("Version actions").click();
+await popover.getByRole("menuitem", { name: "Export a copy…" }).waitFor();
+await page.keyboard.press("Escape");
+await popover.waitFor({ state: "detached" });
+await history.getByRole("button", { name: "Restore…" }).click();
+await decision.getByRole("heading", { name: /^Restore the version from .+ at .+\?$/ }).waitFor();
+await decision.getByText("notes.tex").waitFor();
+await shot("history-restore");
+await page.keyboard.press("Escape");
+await decision.waitFor({ state: "detached" });
+ensure(!restored, "Escape restored a version");
+await history.getByRole("button", { name: /Saved comments/ }).click();
+await history.getByText("Which regions did you include?", { exact: false }).waitFor();
+await page.keyboard.press("Escape");
+await page.keyboard.press("Escape");
+await history.locator(".version").first().waitFor();
 await page.keyboard.press("Escape");
 await layer("history").waitFor({ state: "detached" });
 await project.click();
@@ -1407,19 +1485,25 @@ await page.getByText("Read-only · Last checked", { exact: false }).waitFor({ st
 await noted.getByRole("button", { name: "Resolve" }).waitFor();
 await page.getByTitle("Review", { exact: true }).click();
 await page.getByTitle("Version history", { exact: true }).click();
-await dialog.getByText("Saved review", { exact: false }).click();
-await dialog.getByText("Which regions did you include?", { exact: false }).waitFor();
+await dialog.locator(".version").first().click();
 await dialog.getByText("We measured the effect in three regions.").waitFor();
 await shot("version-history");
-await dialog.getByLabel("Saved version").selectOption("1783491000000");
-await dialog.getByText("Saved review", { exact: false }).waitFor({ state: "detached" });
-await confirm("Restore…");
-await dialog.locator("li", { hasText: "notes.tex" }).waitFor();
+await dialog.getByRole("button", { name: /Saved comments/ }).click();
+await dialog.getByText("Which regions did you include?", { exact: false }).waitFor();
 await confirm("Back");
+await confirm("Back");
+await dialog.locator(".version").nth(1).click();
+await dialog.getByRole("button", { name: "Restore…" }).waitFor();
+if (await dialog.getByRole("button", { name: /Saved comments/ }).count()) throw new Error("another version kept the comments");
+await confirm("Restore…");
+const asked = page.locator("dialog.decision[open]");
+await asked.locator("li", { hasText: "notes.tex" }).waitFor();
+await asked.getByRole("button", { name: "Cancel" }).click();
+await asked.waitFor({ state: "detached" });
 if (restored) throw new Error("cancelled restore wrote files");
 await confirm("Restore…");
-await confirm("Confirm restore");
-await dialog.waitFor({ state: "hidden" });
+await asked.getByRole("button", { name: "Restore", exact: true }).click();
+await dialog.first().waitFor({ state: "hidden" });
 await page.locator(".cm-line:has-text('Restored sample')").waitFor();
 if (!restored || await page.evaluate(() => window.__actions.length !== 3)) throw new Error("restore must be local");
 console.log("ok  cached review, version comparison, cancellation and local restore");
@@ -1853,32 +1937,48 @@ if (!process.env.DOCS) {
   console.log("ok  grammar in the classic layout");
 }
 
-// Verify paper: a build, a preview, then one approved number is changed.
+// Verify paper: sections, an explicit send, then one approved number is changed.
 if (!process.env.DOCS) {
   await menu("build.verify");
-  const paper = page.getByRole("dialog", { name: "Verify paper" });
+  const paper = page.locator(".classic-dialog");
   await paper.getByRole("button", { name: "Select all", exact: true }).click();
-  await paper.getByRole("button", { name: "Build and preview" }).click();
-  await paper.getByRole("button", { name: "Send to Claude" }).click();
+  await paper.getByRole("button", { name: "Continue", exact: true }).click();
+  const send = paper.getByRole("button", { name: "Send to Claude" });
+  await send.waitFor();
+  if (await paper.getByText(/Sample instructions|tokens|"id"/).count()) throw new Error("Verify shows request details");
+  await shot("verify-check");
+  await paper.getByRole("button", { name: "View text" }).click();
+  await paper.getByRole("document", { name: "Text to send" }).getByText("Sample text.").waitFor();
+  await paper.getByText("name: Line count").waitFor();
+  await paper.getByRole("button", { name: "Back" }).click();
+  await send.click();
   await paper.getByText("1 of 2 sections checked.").waitFor();
+  const first = await paper.locator("article").first().getAttribute("data-status");
+  if (first !== "outdated") throw new Error("what doesn't match is not first: " + first);
+  await shot("verify-report");
+  if (await paper.getByRole("button", { name: /^Apply/ }).count()) throw new Error("offered to apply nothing");
   await paper.getByRole("button", { name: "Select all outdated" }).click();
-  await paper.getByRole("button", { name: "Apply numerical updates (1)" }).click();
-  await paper.getByText("Results changed: run again").waitFor();
+  await paper.getByRole("button", { name: "Apply 1 correction" }).click();
+  await paper.getByText("Corrections applied.", { exact: false }).waitFor();
   await page.waitForTimeout(500);
   if (!written.get("main.tex")?.includes("one line of text")) throw new Error("number was not updated");
-  await paper.getByRole("tab", { name: "Linked results" }).click();
+  await paper.getByRole("button", { name: "Linked results" }).click();
   await paper.getByRole("button", { name: "Figure is current" }).waitFor();
+  await shot("verify-links");
   await paper.getByRole("button", { name: "Add link…" }).click();
   await paper.getByLabel("Name").fill("Sample count");
-  await paper.getByLabel("Results file").selectOption("results.csv");
+  await paper.getByLabel(/^Results file/).selectOption("results.csv");
   await paper.getByLabel(/^Column/).selectOption("lines");
-  if (await paper.getByRole("button", { name: "Save link" }).isEnabled()) throw new Error("link saved before its value was shown");
+  if (await paper.getByRole("button", { name: "Save link" }).count()) throw new Error("link saved before its value was shown");
   await paper.getByRole("button", { name: "Show value" }).click();
   await paper.getByRole("form", { name: "New link" }).getByRole("status").waitFor();
   await paper.getByRole("button", { name: "Save link" }).click();
   await paper.getByRole("button", { name: "Add link…" }).waitFor();
+  await paper.getByRole("button", { name: "Edit Line count" }).click();
+  if (await paper.getByLabel("Name").inputValue() !== "Line count") throw new Error("editing lost the link");
+  await paper.getByRole("button", { name: "Back" }).click();
   await paper.getByRole("button", { name: "Close", exact: true }).click();
-  console.log("ok  verify paper previews, reports coverage and applies an approved number");
+  console.log("ok  verify paper sends on a click, puts mismatches first and applies an approved number");
 }
 
 // Ask: nothing goes before Send, one click sends once, and only what is chosen.

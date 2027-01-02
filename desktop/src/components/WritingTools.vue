@@ -173,7 +173,7 @@ function goTo(path: string, line: number, column: number) {
 
 .writing .search { display:flex; gap:6px; margin-bottom:12px; }
 .writing .search input { flex:1; min-width:0; height:32px; padding-block:4px; border-radius:16px; }
-.writing .search select { flex:none; height:32px; padding:0 6px; border-radius:16px; font-size:12.5px; }
+.writing .search select { flex:none; height:32px; min-height:0; padding-block:0; border-radius:16px; font-size:12.5px; }
 .writing textarea { display:block; width:100%; resize:vertical; }
 .writing select { font-size:13px; }
 .writing .group { margin:14px 2px 6px; color:var(--muted-ink); font-size:12px; font-weight:600; }

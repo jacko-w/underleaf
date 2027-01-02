@@ -366,6 +366,16 @@ pre {
 :is(.bar-button, .bar-tool):is(:hover, [aria-expanded=true]) { color: var(--ink); background: var(--hover); }
 .bar-tool[aria-pressed=true] { color: var(--action-ink); background: var(--selected); }
 
+/* A separate thing in a panel, such as a version or a result. Layered, so utilities win. */
+@layer components {
+  .tile {
+    display: block; width: 100%; margin-bottom: 10px; padding: 12px; border-radius: 14px; text-align: left;
+    overflow-wrap: anywhere; background: var(--tile); box-shadow: 0 0 0 1px var(--tile-edge);
+  }
+  button.tile:hover { box-shadow: 0 0 0 1px var(--panel-edge); }
+  .classic-dialog .tile, .classic-column .tile { background: var(--surface-hover); box-shadow: none; }
+}
+
 /* ---- The popover, and menus in it ---- */
 
 .popover {
@@ -458,6 +468,18 @@ pre {
   border-radius: 10px;
   color: var(--ink);
   background-color: var(--field);
+}
+/* WebKit sizes its own select and ignores the padding above, so the field draws it, arrow and all. */
+:where(.layer, .popover, .decision, .classic-dialog, .classic-column) :where(select:not([size])) {
+  -webkit-appearance: none;
+  appearance: none;
+  min-height: 34px;
+  padding-right: 28px;
+  text-overflow: ellipsis;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23768a81' stroke-width='1.5'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  background-size: 12px;
 }
 /* An empty box reads as a field; a ticked one is filled. */
 :where(.layer, .popover, .decision, .classic-dialog, .classic-column) input[type=checkbox] {

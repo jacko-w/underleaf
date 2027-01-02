@@ -6,7 +6,7 @@ use crate::{err, AppState, CmdResult};
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -37,6 +37,16 @@ pub(crate) struct Version {
     pulled: bool,
     #[serde(default)]
     before_restore: bool,
+    /// Since the version before it. Filled in when history is first looked at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    changes: Option<Vec<Change>>,
+}
+
+/// What a version did to one file: "Added", "Edited" or "Removed".
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+pub(crate) struct Change {
+    path: PathBuf,
+    action: String,
 }
 
 #[derive(Clone)]
@@ -126,6 +136,39 @@ impl History {
         Ok(versions)
     }
 
+    /// The versions, newest first, each with what changed since the one before it.
+    fn timeline(&self) -> Result<Vec<Version>> {
+        let _lock = WRITER.lock().unwrap();
+        let mut versions = self.versions()?;
+        let read =
+            |id: u64| contents_with_hashes(&self.dir.join(id.to_string()).join("project")).ok();
+        // The older of one pair is the newer of the next, so each is read once.
+        let mut older: Option<(u64, TreeSnapshot)> = None;
+        for i in 0..versions.len().saturating_sub(1) {
+            if versions[i].changes.is_some() {
+                continue;
+            }
+            let id = versions[i].created;
+            let new = match older.take() {
+                Some((known, tree)) if known == id => Some(tree),
+                _ => read(id),
+            };
+            let before = versions[i + 1].created;
+            let (Some(new), Some(old)) = (new, read(before)) else {
+                continue;
+            };
+            versions[i].changes = Some(changes(&old, &new));
+            older = Some((before, old));
+            // Only a convenience: without it the comparison is made again next time.
+            let dir = self.dir.join(id.to_string());
+            let temp = dir.join(".snapshot.tmp");
+            if fs::write(&temp, serde_json::to_vec_pretty(&versions[i])?).is_ok() {
+                let _ = fs::rename(temp, dir.join("snapshot.json"));
+            }
+        }
+        Ok(versions)
+    }
+
     pub(crate) async fn sync_snapshot(self, verified: bool) -> CmdResult<()> {
         tokio::task::spawn_blocking(move || self.capture(verified).map_err(err))
             .await
@@ -165,6 +208,7 @@ impl History {
             digest,
             pulled,
             before_restore: before_restore.is_some(),
+            changes: None,
         };
         let stage = self.dir.join(".pending");
         if stage.try_exists()? {
@@ -294,6 +338,25 @@ pub(super) fn contents_with_hashes(root: &Path) -> Result<TreeSnapshot> {
     })
 }
 
+fn changes(old: &TreeSnapshot, new: &TreeSnapshot) -> Vec<Change> {
+    let paths: BTreeSet<_> = old.files.iter().chain(&new.files).collect();
+    paths
+        .into_iter()
+        .filter_map(|path| {
+            let action = match (old.hashes.get(path), new.hashes.get(path)) {
+                (None, _) => "Added",
+                (_, None) => "Removed",
+                (old, new) if old != new => "Edited",
+                _ => return None,
+            };
+            Some(Change {
+                path: path.clone(),
+                action: action.into(),
+            })
+        })
+        .collect()
+}
+
 fn copy_project(root: &Path, dest: &Path, version: &Version) -> Result<()> {
     let project = dest.join("project");
     fs::create_dir(&project)?;
@@ -347,7 +410,7 @@ pub(crate) async fn local_backups(
         if capture {
             history.capture(false).map_err(err)?;
         }
-        history.versions().map_err(err)
+        history.timeline().map_err(err)
     })
     .await
     .map_err(err)?
@@ -512,6 +575,29 @@ mod tests {
         assert!(project.join("main.pdf").is_file());
         fs::remove_dir_all(temp)?;
         Ok(())
+    }
+
+    #[test]
+    fn the_timeline_says_what_each_version_changed() {
+        let (temp, history) = sample("timeline");
+        fs::write(history.root.join("notes.tex"), "notes").unwrap();
+        history.capture(false).unwrap();
+        fs::write(history.root.join("main.tex"), "second").unwrap();
+        fs::write(history.root.join("refs.bib"), "book").unwrap();
+        fs::remove_file(history.root.join("notes.tex")).unwrap();
+        history.capture(false).unwrap();
+        let said = |version: &Version| {
+            let changes = version.changes.as_ref()?;
+            let line = |c: &Change| format!("{} {}", c.action, c.path.display());
+            Some(changes.iter().map(line).collect::<Vec<_>>())
+        };
+        let versions = history.timeline().unwrap();
+        let expected = ["Edited main.tex", "Removed notes.tex", "Added refs.bib"];
+        assert_eq!(said(&versions[0]).unwrap(), expected);
+        // Nothing came before the first, and what was worked out is kept.
+        assert_eq!(said(&versions[1]), None);
+        assert_eq!(said(&history.versions().unwrap()[0]).unwrap(), expected);
+        fs::remove_dir_all(temp).unwrap();
     }
 
     #[test]
