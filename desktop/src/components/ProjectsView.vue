@@ -129,7 +129,8 @@ function shortPath(root: string) {
 </script>
 
 <template>
-  <div class="projects-workspace h-full overflow-auto bg-app text-surface-fg">
+  <!-- The colour is behind the fade, so nothing shows through it. -->
+  <div class="h-full bg-app text-surface-fg"><div class="projects-workspace h-full overflow-auto">
     <div class="absolute inset-x-0 top-0 h-12" data-tauri-drag-region />
     <!-- The list keeps its width and slides beside an open panel, as the page does. Its title
          sits on the window buttons' row, as a project's does. -->
@@ -191,10 +192,12 @@ function shortPath(root: string) {
       <p v-if="state.recent.length && !filtered.length" class="pl-4 text-[13px] text-surface-muted">No matching projects.</p>
       <p v-else-if="!state.recent.length && !creating.open" class="pl-4 text-[13px] text-surface-muted">No recent projects.</p>
     </main>
-  </div>
+  </div></div>
 </template>
 
 <style scoped>
+/* The list fades out beneath the corner buttons, as the page does in a project. */
+.projects-workspace { -webkit-mask-image:linear-gradient(black calc(100% - 92px), transparent calc(100% - 28px)); mask-image:linear-gradient(black calc(100% - 92px), transparent calc(100% - 28px)); }
 .actions button {
   display:flex; height:32px; align-items:center; gap:6px; padding:0 11px 0 9px; border-radius:999px;
   background:var(--panel); font-size:13px; font-weight:600;

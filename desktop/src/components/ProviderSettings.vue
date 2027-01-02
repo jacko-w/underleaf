@@ -59,7 +59,7 @@ onMounted(() => void loadProviders());
       <p v-if="info.installed && info.problem" role="alert" class="pt-1 text-[12.5px] text-danger">{{ info.problem }}</p>
       <div v-for="limit in info.installed ? info.limits : []" :key="limit.label" class="flex items-center gap-2 pt-1.5 text-[12px] text-surface-muted"
         :title="limit.resetsAt ? `Resets ${new Date(limit.resetsAt * 1000).toLocaleString()}` : undefined">
-        <progress class="h-1.5 w-20 shrink-0" max="100" :value="limit.used" :aria-label="limit.label" />
+        <progress class="usage" max="100" :value="limit.used" :aria-label="limit.label" />
         <span class="min-w-0">{{ Math.round(limit.used) }}% used · {{ limit.label }}</span>
       </div>
     </section>
@@ -67,3 +67,10 @@ onMounted(() => void loadProviders());
     <Btn class="-ml-3.5" :disabled="providers.loading" @click="loadProviders(true)">Check again</Btn>
   </div>
 </template>
+
+<style scoped>
+/* WebKit draws its own green and grey bar unless each part is styled. */
+.usage { flex:none; width:80px; height:6px; border-radius:3px; overflow:hidden; -webkit-appearance:none; appearance:none; }
+.usage::-webkit-progress-bar { background:var(--hover); }
+.usage::-webkit-progress-value { border-radius:3px; background:var(--focus); }
+</style>
