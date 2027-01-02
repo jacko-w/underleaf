@@ -29,6 +29,8 @@ const status = computed(() => ({
   saving: "Saving…",
   saved: "Saved locally",
 })[state.saveState]);
+/** A scheduled sync that could not run. */
+const needsYou = computed(() => state.incognito?.state === "blocked" || state.incognito?.state === "overdue");
 const failed = computed(() => !state.compiling && !!(state.compileError || (state.result && !state.result.pdf_path)));
 
 /** The page slides between its panels and never changes its width, so the text never re-wraps. */
@@ -233,8 +235,9 @@ onBeforeUnmount(() => {
             <div class="menu-gap" />
             <MenuItem icon="view_column" @select="setLayers(false)">Classic layout</MenuItem>
           </Dropdown>
-          <button v-if="state.incognito" :ref="setPlace('incognito')" class="local-only" title="Incognito"
-            @click="openTool('incognito', { anchor: () => place('incognito') })">{{ incognitoLabel(state.incognito) }}</button>
+          <button v-if="state.incognito" :ref="setPlace('incognito')" class="local-only" :class="{ due: needsYou }"
+            :title="incognitoLabel(state.incognito)" :aria-label="needsYou ? `Local only. ${incognitoLabel(state.incognito)}` : undefined"
+            @click="openTool('incognito', { anchor: () => place('incognito') })">Local only</button>
           <span class="flex-1" data-tauri-drag-region />
           <div v-if="state.openPath?.endsWith('.tex')" class="modes">
             <button v-for="mode in ['Code', 'Visual']" :key="mode" class="mode"
@@ -285,6 +288,7 @@ onBeforeUnmount(() => {
   outline:2px solid var(--focus); outline-offset:-2px;
 }
 .local-only { flex:none; height:28px; padding:0 11px; border-radius:14px; font-size:12px; font-weight:550; color:var(--action-ink); background:var(--selected); }
+.local-only.due:before { content:""; display:inline-block; width:7px; height:7px; margin-right:6px; border-radius:50%; background:var(--mark-edge); }
 .modes { display:flex; flex:none; padding:2px; border-radius:16px; background:var(--hover); }
 .mode { padding:4px 11px; font-size:12px; border-radius:14px; }
 .mode[aria-pressed=true] { background:var(--field); box-shadow:0 1px 4px #0002; font-weight:550; }

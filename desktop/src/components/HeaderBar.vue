@@ -96,9 +96,9 @@ const saveStatus = computed(() => {
         <span v-if="state.info?.overleafName" class="ml-2" :title="state.info.overleafName">Linked to Overleaf</span>
       </span>
       <button v-if="state.incognito" class="flex shrink-0 items-center gap-1 rounded px-2 py-1 text-[12px] font-semibold hover:bg-header-hover"
-        title="Edit incognito" @click="openTool('incognito')">
+        :title="incognitoLabel(state.incognito, now)" @click="openTool('incognito')">
         <Icon name="visibility_off" :size="15" />
-        {{ incognitoLabel(state.incognito, now) }}
+        Local only
       </button>
     </div>
 

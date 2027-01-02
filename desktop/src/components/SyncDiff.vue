@@ -1,60 +1,128 @@
 <script setup lang="ts">
-import { computed } from "vue";
-import { diffLines } from "diff";
+// Two texts as one, line by line: what goes in red, what comes in green, and long stretches that
+// stay the same folded away. Changed words stand out in lines that were only partly rewritten.
+import { computed, reactive } from "vue";
+import { diffLines, diffWordsWithSpace } from "diff";
+import { lines } from "../lib/documentSync";
+import Icon from "./Icon.vue";
 
-const props = defineProps<{ before: string; after: string }>();
+const props = withDefaults(defineProps<{
+  before: string;
+  after: string;
+  beforeLine?: number;
+  afterLine?: number;
+  /** Prose reads better outside a monospaced font. */
+  prose?: boolean;
+  /** Something follows directly above or below, so the lines beside it stay in view. */
+  above?: boolean;
+  below?: boolean;
+}>(), { beforeLine: 1, afterLine: 1 });
 
-const blocks = computed(() => {
+interface Piece { text: string; changed?: boolean }
+interface Line { number: number; pieces: Piece[] }
+interface Block { sign?: "+" | "−"; lines: Line[]; folded: Line[]; tail: Line[]; first?: boolean }
+
+/** Lines of one added or removed stretch before the rest folds. */
+const LONG = 400;
+
+/** The words that differ between two versions of a line, unless most of it does. */
+function words(before: string, after: string): [Piece[], Piece[]] | undefined {
+  const parts = diffWordsWithSpace(before, after, { timeout: 30 });
+  const same = parts?.reduce((sum, part) => sum + (part.added || part.removed ? 0 : part.value.length), 0) ?? 0;
+  if (!parts || same < Math.max(before.length, after.length) * .35) return;
+  const side = (skip: "added" | "removed") => parts.filter(part => !part[skip])
+    .map(part => ({ text: part.value, changed: part.added || part.removed }));
+  return [side("added"), side("removed")];
+}
+
+const blocks = computed<Block[] | undefined>(() => {
   const changes = diffLines(props.before, props.after, { timeout: 200 });
   if (!changes) return;
-  return changes.map((change, i) => {
-    const { added, removed, value } = change;
-    if (added || removed) return { sign: added ? "+" : "−", value };
-
-    // Leave two lines on either side of an edit.
-    const lines = value.match(/[^\n]*\n|[^\n]+$/g) ?? [];
-    const start = i === 0 ? 0 : 2;
-    const end = i === changes.length - 1 ? lines.length : lines.length - 2;
-    if (end - start < 4) return { value };
+  let before = props.beforeLine;
+  let after = props.afterLine;
+  const made = changes.map(({ added, removed, value }, i): Block => {
+    const all = lines(value).map((text, n): Line =>
+      ({ number: (removed ? before : after) + n, pieces: [{ text: text.replace(/\n$/, "") }] }));
+    if (!added) before += all.length;
+    if (!removed) after += all.length;
+    const changed = added || removed;
+    const start = changed ? LONG : i === 0 && !props.above ? 0 : 2;
+    const end = changed || (i === changes.length - 1 && !props.below) ? all.length : all.length - 2;
+    const fold = end - start >= 4;
     return {
-      value: lines.slice(0, start).join(""),
-      folded: lines.slice(start, end).join(""),
-      count: end - start,
-      tail: lines.slice(end).join(""),
+      sign: added ? "+" : removed ? "−" : undefined,
+      first: changed && !changes[i - 1]?.added && !changes[i - 1]?.removed,
+      lines: fold ? all.slice(0, start) : all,
+      folded: fold ? all.slice(start, end) : [],
+      tail: fold ? all.slice(end) : [],
     };
   });
+  made.forEach((block, i) => {
+    const next = made[i + 1];
+    if (block.sign !== "−" || next?.sign !== "+" || block.lines.length !== next.lines.length) return;
+    block.lines.forEach((line, n) => {
+      const pair = words(line.pieces[0].text, next.lines[n].pieces[0].text);
+      if (pair) [line.pieces, next.lines[n].pieces] = pair;
+    });
+  });
+  return made;
 });
+
+/** Folded lines are only drawn once they have been asked for. */
+const opened = reactive(new Set<number>());
+const parts = (block: Block) => [
+  { lines: block.lines }, { lines: block.folded, folded: true }, { lines: block.tail },
+].filter(part => part.lines.length);
 </script>
 
 <template>
-  <p v-if="before === after" class="text-surface-muted">No text changes against this copy.</p>
-  <div v-else-if="blocks" class="comparison">
-    <template v-for="(block, i) in blocks" :key="i">
-      <pre v-if="block.value" :data-sign="block.sign">{{ block.value }}</pre>
-      <details v-if="block.folded">
-        <summary class="cursor-pointer py-1.5 text-xs text-surface-muted">{{ block.count }} unchanged lines</summary>
-        <pre>{{ block.folded }}</pre>
-      </details>
-      <pre v-if="block.tail">{{ block.tail }}</pre>
-    </template>
+  <div v-if="blocks" class="comparison" :class="{ prose }">
+    <div v-for="(block, i) in blocks" :key="i" class="block" :data-sign="block.sign" :data-change="block.first || undefined">
+      <template v-for="(part, n) in parts(block)" :key="n">
+        <button v-if="part.folded && !opened.has(i)" class="fold" @click="opened.add(i)">
+          {{ part.lines.length.toLocaleString() }} {{ block.sign ? "more" : "unchanged" }} lines<Icon name="unfold_more" :size="15" />
+        </button>
+        <template v-else>
+          <div v-for="line in part.lines" :key="line.number" class="line">
+            <span class="number" aria-hidden="true">{{ line.number }}</span>
+            <span class="sign">{{ block.sign }}</span>
+            <component :is="block.sign === '+' ? 'ins' : block.sign ? 'del' : 'span'" class="text">
+              <template v-for="(piece, p) in line.pieces" :key="p"><mark v-if="piece.changed">{{ piece.text }}</mark><template v-else>{{ piece.text }}</template></template>
+            </component>
+          </div>
+        </template>
+      </template>
+    </div>
   </div>
-  <template v-else>
-    <p>Comparison timed out. Showing the proposed text in full.</p>
-    <pre>{{ after }}</pre>
-  </template>
+  <div v-else class="comparison" :class="{ prose }">
+    <p class="fold">Too different to compare line by line. This is the new text.</p>
+    <p class="whole">{{ after }}</p>
+  </div>
 </template>
 
 <style scoped>
-pre {
-  position:relative;
-  margin:0;
-  padding-inline:22px 8px;
-  white-space:pre-wrap;
-  overflow-wrap:anywhere;
-  font-size:12px;
-  line-height:1.75;
+.comparison { font:12.5px/1.65 var(--font-mono); user-select:text; -webkit-user-select:text; }
+.comparison.prose { font:14px/1.6 Inter, -apple-system, system-ui, sans-serif; }
+.block[data-sign] { margin-block:2px; }
+.block[data-sign] > .line:first-child { border-radius:8px 8px 0 0; }
+.block[data-sign] > .line:last-child { border-radius:0 0 8px 8px; }
+.block[data-sign] > .line:only-child { border-radius:8px; }
+.line { display:grid; grid-template-columns:38px 15px minmax(0, 1fr); padding:3px 10px 3px 0; }
+.number {
+  padding-right:10px; text-align:right; font:11px/1 var(--font-mono); line-height:22px; color:var(--muted-ink); font-variant-numeric:tabular-nums;
+  user-select:none; -webkit-user-select:none;
 }
-pre::before { content:attr(data-sign); position:absolute; left:6px; font-weight:600; }
-[data-sign="+"] { background:color-mix(in srgb, var(--action-ink, var(--ol-green)) 11%, transparent); }
-[data-sign="−"] { background:color-mix(in srgb, var(--ol-red) 10%, transparent); }
+.sign { font-weight:600; }
+.text { white-space:pre-wrap; overflow-wrap:anywhere; text-decoration:none; }
+mark { color:inherit; border-radius:3px; }
+[data-sign="+"] .line { background:color-mix(in srgb, #138654 15%, transparent); }
+[data-sign="−"] .line { background:color-mix(in srgb, #c23b2e 13%, transparent); }
+[data-sign="+"] :is(.sign, .number) { color:var(--action-ink); }
+[data-sign="−"] :is(.sign, .number) { color:var(--bad); }
+[data-sign="+"] mark { background:color-mix(in srgb, #138654 30%, transparent); }
+[data-sign="−"] mark { background:color-mix(in srgb, #c23b2e 27%, transparent); }
+.fold { display:block; margin:3px 0; padding:5px 10px 5px 53px; border-radius:8px; font:12px/1.5 Inter, -apple-system, system-ui, sans-serif; color:var(--muted-ink); text-align:left; }
+button.fold { display:flex; width:100%; align-items:center; gap:4px; }
+button.fold:hover { color:var(--ink); background:var(--hover); }
+.whole { padding:0 10px; white-space:pre-wrap; overflow-wrap:anywhere; }
 </style>

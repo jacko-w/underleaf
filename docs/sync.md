@@ -3,17 +3,21 @@
 Use **Open from Overleaf** to download a project into an empty folder with [olcli](https://github.com/aloth/olcli) installed and signed in. This integration was tested with olcli 1.3.0. Git setup is unnecessary.
 
 1. Edit normally. Saving, compiling and returning to the window never send document changes.
-2. Press **Sync** or **⇧⌘S**. Review the proposed changes for each file. Choose **Overleaf** or **This Mac** to see what the final text would change on that side.
-3. Select the files to include. New documents and files missing locally start unchecked. Tick a remote-only document to download it. Sync never deletes files.
-4. Choose **Review sync**, check the destinations and press **Confirm sync**. To comment on new text, wait for verification and select the passage again.
+2. Press **Sync** or **⇧⌘S**. The panel lists the files that differ under **Choose a version**, **To Overleaf** and **From Overleaf**. Click a file to compare it.
+3. Untick a file to leave it out. New documents and files missing on this Mac start unticked. Sync never deletes files.
+4. Press **Sync … files**. Check what goes to Overleaf and what comes to this Mac, then confirm. Underleaf compares both copies once more and sends nothing if a chosen file has changed. To comment on new text, wait for the sync to finish and select the passage again.
 
 ## Concurrent edits
 
-The editor compares each side with the last common text. Independent changes appear together. For each overlap, choose **Use local**, **Use Overleaf** or edit the resolution directly. **Save draft and close** keeps the comparison on this Mac. Reopen Sync to work offline. Compare again before sending anything.
+Each side is compared with the last common text. Independent changes are combined. For each overlap, choose **Use Overleaf’s**, **Use yours** or **Edit together**. Your choices are saved on this Mac as you make them, and are there when you reopen Sync, also offline. They can only be sent after a new comparison.
 
-![Resolving a text conflict](screenshots/sync-conflict.png)
+Underleaf saves a local version before applying changes. It verifies each document separately. A connection failure can leave earlier files synced. Use **Try again** to compare and see what reached Overleaf. No write is retried automatically. Restoring a local version never reverses edits online.
 
-Underleaf saves a local version before applying changes. It verifies each document separately. A connection failure can leave earlier files synced. Use **Compare again** to check what reached Overleaf. Nothing retries automatically. Restoring a local version never reverses edits online.
+## Incognito
+
+**Incognito** keeps a linked project on this Mac. While the title says **Local only**, nothing is sent to or read from Overleaf. Turning it off sends nothing.
+
+**Sync** then shows how long it has been on. There you can schedule one sync for a named time, which also sends edits made until then, cancel it, or see why it stopped. New files, figures and conflicts always wait for you. **Turn off and sync…** ends Incognito and opens the usual list, which you confirm as above.
 
 ## Files that need separate handling
 

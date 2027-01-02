@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { nextTick } from "vue";
 import {
   available, clearDesk, closeTool, desk, isOpen, layoutNow, leavePanel, openTool, resetDesk, resizeDesk, savePrefs,
   scene, setBack, setBadge, setLayers, setLayout, showSource, toggleTool,
@@ -69,14 +68,11 @@ it("opens small tools in the popover, on top of no other", () => {
   expect(currentPopover.value).toBeUndefined();
 });
 
-it("never compares with Overleaf during a pause", async () => {
-  openTool("sync");
-  expect(desk.left).toBe("sync");
+it("keeps Sync on its side during a pause, with Incognito beside its own circle", () => {
   state.incognito = { state: "private" } as typeof state.incognito;
-  await nextTick();
-  expect(desk.left).toBeNull();
   openTool("sync");
-  expect([desk.left, currentPopover.value?.tool]).toEqual([null, "incognito"]);
+  openTool("incognito", { quiet: true });
+  expect([desk.left, currentPopover.value?.tool]).toEqual(["sync", "incognito"]);
 });
 
 it("only offers what the project can use, and waits for a decision", () => {

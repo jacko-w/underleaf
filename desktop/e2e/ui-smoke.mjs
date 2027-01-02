@@ -70,6 +70,9 @@ let reviewDraft;
 let paused = null;
 let syncCount = 0;
 let comparisons = 0;
+// A collaborator's edit between looking and confirming, and a failing connection.
+let overleafMoved = false;
+let syncFailure = null;
 const signedOut = [];
 const handlers = {
   initial_project: () => (process.env.NO_PROJECT ? null : root),
@@ -120,12 +123,13 @@ const handlers = {
   },
   compare_overleaf: () => {
     comparisons++;
+    if (syncFailure) throw syncFailure;
     return { projectId: "sample", files: [
       { path: "main.tex", version: 7, blocked: null, hasRemote: true,
         base: "The study covered two regions.\n", local: "The study covered three regions.\n",
         remote: "The study covered two coastal regions.\n" },
       { path: "refs.bib", version: 5, blocked: null, hasRemote: true,
-        base: "% First edition", local: "% Second edition", remote: "% First edition" },
+        base: "% First edition", local: "% Second edition", remote: "% First edition", ...(overleafMoved && { remote: "% Third edition" }) },
       { path: "figures/leaf.png", blocked: "Compare separate copies.", hasRemote: true },
     ] };
   },
@@ -734,7 +738,7 @@ ensure(await popover.count() === 1, "popovers stacked");
 await page.keyboard.press("Escape");
 await popover.getByText("Share with").waitFor();
 await circle("Incognito").click();
-await popover.getByText("Until I turn it off").waitFor();
+await popover.getByRole("button", { name: "Turn on", exact: true }).waitFor();
 ensure(await popover.count() === 1, "popovers stacked");
 await page.keyboard.press("Escape");
 await popover.waitFor({ state: "detached" });
@@ -1294,39 +1298,122 @@ if (!restored || await page.evaluate(() => window.__actions.length !== 3)) throw
 console.log("ok  cached review, version comparison, cancellation and local restore");
 
 if (comparisons || syncCount) throw new Error("unexpected background sync");
+const row = name => page.locator(`.row [data-path="${name}"]`);
+const gone = locator => locator.waitFor({ state: "detached" });
 await page.getByTitle("Sync", { exact: true }).click();
-await dialog.getByText("Conflict 1 of 1").waitFor();
-if (await dialog.getByText("Review sync").isEnabled()) throw new Error("unresolved sync enabled");
-await confirm("Use this Mac’s copy");
-await dialog.getByLabel("Resolution 1").fill("The study covered three coastal regions.\n");
+await dialog.getByRole("heading", { name: "Choose a version" }).waitFor();
+ensure(await dialog.getByRole("button", { name: "Sync 2 files" }).isDisabled(), "an unsettled conflict could be sent");
+await row("main.tex").click();
+await page.getByText("The study covered two coastal regions.").waitFor();
+await dialog.getByRole("button", { name: "Use yours" }).click();
+await dialog.getByRole("button", { name: "Edit together" }).click();
+await dialog.getByLabel("Combined text, conflict 1 of 1").fill("The study covered three coastal regions.\n");
 await page.getByText("Version restored locally.", { exact: false }).waitFor({ state: "hidden" });
 await shot("sync-conflict");
-await confirm("Save draft and close");
-await dialog.waitFor({ state: "hidden" });
-await menu("file.sync");
-await dialog.getByText("Local draft", { exact: false }).waitFor();
-if (comparisons !== 1 || syncCount) throw new Error("offline draft made a request");
-await confirm("Compare again");
-await confirm("Review sync");
-await confirm("Back");
-if (syncCount) throw new Error("preview sent edits");
-await confirm("Review sync");
-await confirm("Confirm sync");
-await dialog.waitFor({ state: "hidden" });
-if (syncCount !== 1 || syncDraft) throw new Error("sync not confirmed exactly once");
-console.log("ok  manual conflict resolution, offline draft and explicit sync");
+await dialog.getByRole("button", { name: "Close" }).click();
+await gone(dialog);
+await page.waitForTimeout(500);
+ensure(syncDraft?.includes("three coastal"), "the combined text was not saved by itself");
 
-const compared = comparisons;
-await menu("file.incognito");
-await dialog.getByRole("button", { name: "Turn on", exact: true }).click();
-await dialog.waitFor({ state: "hidden" });
-await page.getByRole("button", { name: "Local only until turned off" }).waitFor();
+// The same work in Layers, in the one left panel: a list, and a wide comparison.
+await page.getByTitle("Layers", { exact: true }).click();
 await menu("file.sync");
-await dialog.getByRole("heading", { name: "Incognito editing" }).waitFor();
-await dialog.getByRole("button", { name: "Turn off", exact: true }).click();
-await dialog.waitFor({ state: "hidden" });
-if (paused || comparisons !== compared || syncCount !== 1) throw new Error("incognito reached Overleaf");
-console.log("ok  incognito editing replaces Sync and turning it off sends nothing");
+const syncing = layer("sync");
+// It reopens on the file that was being settled.
+await syncing.getByLabel("Combined text, conflict 1 of 1").waitFor();
+await syncing.getByRole("button", { name: "main.tex" }).click();
+await settled();
+await syncing.getByRole("button", { name: "Sync 2 files" }).waitFor();
+const narrow = (await box(syncing)).width;
+await syncing.getByText("Combined", { exact: true }).waitFor();
+await row("refs.bib").click();
+await settled();
+ensure((await box(syncing)).width > narrow + 100, "a comparison did not use the wide measure");
+ensure(await syncing.locator("del", { hasText: "First" }).count() && await syncing.locator("ins", { hasText: "Second" }).count(), "the comparison lost a side");
+await shot("sync-comparison");
+await page.keyboard.press("Escape");
+await settled();
+ensure(near((await box(syncing)).width, narrow), "going back kept the wide measure");
+ensure(await row("refs.bib").evaluate(el => el === document.activeElement), "going back lost the place in the list");
+// A file can be left out, and nothing is sent before the decision names it.
+await syncing.getByLabel("Sync refs.bib").uncheck();
+await syncing.getByRole("button", { name: "Sync 1 file" }).waitFor();
+await syncing.getByLabel("Sync refs.bib").check();
+await syncing.getByRole("button", { name: "Sync 2 files" }).click();
+await decision.getByText("Sync “Sample”?").waitFor();
+ensure(await decision.getByText("main.tex").count() === 2 && await decision.getByText("refs.bib").count() === 1, "the decision does not say what goes where");
+ensure(await decision.getByRole("button", { name: "Cancel" }).evaluate(el => el === document.activeElement), "the decision does not start on Cancel");
+await shot("sync-decision");
+await page.keyboard.press("Escape");
+await gone(decision);
+ensure(!syncCount, "a cancelled sync was sent");
+// What is confirmed is compared once more.
+overleafMoved = true;
+await syncing.getByRole("button", { name: "Sync 2 files" }).click();
+await decision.getByRole("button", { name: "Sync with Overleaf" }).click();
+await syncing.getByText("nothing was sent", { exact: false }).waitFor();
+ensure(!syncCount, "a changed file was sent unseen");
+overleafMoved = false;
+await syncing.getByTitle("Compare again").click();
+await syncing.getByTitle("Compare again").waitFor();
+// The session ends, and the work is still there afterwards.
+syncFailure = { kind: "signInRequired" };
+await syncing.getByTitle("Compare again").click();
+await syncing.getByText("session has ended", { exact: false }).waitFor();
+syncFailure = null;
+await syncing.getByRole("button", { name: "Sign in" }).click();
+await syncing.getByText("Combined", { exact: true }).waitFor();
+syncFailure = { kind: "timeout" };
+await syncing.getByTitle("Compare again").click();
+await syncing.getByText("Can’t reach Overleaf", { exact: false }).waitFor();
+syncFailure = null;
+await syncing.getByRole("button", { name: "Try again" }).click();
+await syncing.getByRole("button", { name: "Sync 2 files" }).and(page.locator(":enabled")).click();
+await decision.getByRole("button", { name: "Sync with Overleaf" }).click();
+await gone(row("main.tex"));
+ensure(syncCount === 1 && !syncDraft, "sync not confirmed exactly once");
+await syncing.getByRole("heading", { name: "Left as they are" }).waitFor();
+console.log("ok  sync list, comparison, saved choices, revalidation, sign-in and one confirmed sync");
+
+// Local only: from the popover, with Sync, its key and the menu all leading to the same step.
+await circle("Sync with Overleaf").click();
+await gone(syncing);
+const compared = comparisons;
+await circle("Incognito").click();
+await popover.getByRole("button", { name: "Turn on", exact: true }).click();
+await gone(popover);
+const pill = page.locator(".title-row").getByRole("button", { name: "Local only", exact: true });
+await pill.waitFor();
+await circle("Sync with Overleaf").click();
+await syncing.getByRole("heading", { name: "Local only" }).waitFor();
+await circle("Sync with Overleaf").click();
+await gone(syncing);
+await page.keyboard.press("Meta+Shift+s");
+await syncing.getByRole("heading", { name: "Local only" }).waitFor();
+await menu("file.sync");
+await settled();
+await syncing.getByRole("button", { name: "Schedule…" }).click();
+await decision.getByText("including edits you make until then", { exact: false }).waitFor();
+ensure(await decision.getByText("“Sample”", { exact: false }).count(), "the schedule does not name its project");
+await shot("incognito-schedule");
+await decision.getByRole("button", { name: "Cancel" }).click();
+await gone(decision);
+ensure(paused && !paused.releaseAt, "a cancelled schedule was authorised");
+await syncing.getByRole("button", { name: "Schedule…" }).click();
+await decision.getByRole("button", { name: "Schedule sync" }).click();
+await syncing.getByRole("heading", { name: "One sync is scheduled" }).waitFor();
+ensure(paused.releaseAt > Date.now(), "the schedule was not saved");
+await syncing.getByRole("button", { name: "Cancel schedule" }).click();
+await syncing.getByRole("heading", { name: "Sync once at" }).waitFor();
+ensure(!paused.releaseAt, "the schedule was not cancelled");
+await syncing.getByRole("button", { name: "Turn off", exact: true }).click();
+await gone(syncing);
+await gone(pill);
+ensure(!paused && comparisons === compared && syncCount === 1, "incognito reached Overleaf");
+console.log("ok  incognito popover, paused shortcuts, one-time schedule, and turning it off sends nothing");
+await menu("theme:dark");
+await page.getByTitle("Project menu").click();
+await popover.getByRole("menuitem", { name: "Classic layout" }).click();
 
 // Our own autosave echoed by the file watcher must not look like an external edit.
 await newLine("autosaved text");

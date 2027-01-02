@@ -13,7 +13,7 @@ const WritingTools = defineAsyncComponent(() => import("./WritingTools.vue"));
 export const toolViews: Record<Tool, Component> = {
   files: Sidebar,
   review: ReviewPanel,
-  sync: defineAsyncComponent(() => import("./SyncDialog.vue")),
+  sync: defineAsyncComponent(() => import("./SyncPanel.vue")),
   search: defineAsyncComponent(() => import("./ProjectSearch.vue")),
   settings: defineAsyncComponent(() => import("./SettingsModal.vue")),
   history: defineAsyncComponent(() => import("./VersionHistory.vue")),
@@ -21,7 +21,7 @@ export const toolViews: Record<Tool, Component> = {
   pdf: PdfPane,
   grammar: defineAsyncComponent(() => import("./GrammarCheck.vue")),
   ask: ResearchPanel,
-  incognito: defineAsyncComponent(() => import("./IncognitoDialog.vue")),
+  incognito: defineAsyncComponent(() => import("./IncognitoCard.vue")),
   figure: defineAsyncComponent(() => import("./ImagePreview.vue")),
   verify: defineAsyncComponent(() => import("./VerifyModal.vue")),
   export: defineAsyncComponent(() => import("./ExportModal.vue")),

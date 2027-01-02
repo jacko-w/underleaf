@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { propose, result, sameInputs, type SyncFile } from "./documentSync";
+import { propose, renew, result, sameInputs, segments, type SyncFile } from "./documentSync";
 
 const file: SyncFile = {
   path: "main.tex", base: "First\nMiddle\nLast\n", local: "Local\nMiddle\nLast\n",
@@ -42,5 +42,46 @@ describe("document sync", () => {
     expect(sameInputs(file, { ...file, version: 4 })).toBe(true);
     expect(sameInputs(file, { ...file, remote: "another edit" })).toBe(false);
     expect(sameInputs(file, { ...file, base: null })).toBe(false);
+  });
+
+  const overlap = { ...file, base: "First\nMiddle\nLast\nEnd\n", local: "Mine\nMiddle\nLast\nOur end\n", remote: "Theirs\nMiddle\nAdded\nLast\nEnd\n" };
+
+  it("puts every conflict in its place against either copy", () => {
+    const proposal = propose(overlap);
+    for (const side of ["local", "remote"] as const) {
+      const all = segments(proposal, side);
+      expect(all.map(s => s.before).join("")).toBe(overlap[side]);
+      expect(all.map(s => !!s.part)).toEqual([true, false]);
+      expect(all[1]).toMatchObject({ beforeLine: 2, afterLine: 2 });
+    }
+    proposal.parts[0].text = "Mine\nTheirs\n";
+    const all = segments(proposal, "remote");
+    expect(all.map(s => s.after).join("")).toBe(result(proposal));
+    expect(all[1].afterLine).toBe(3);
+  });
+
+  it("compares a file without conflicts as one stretch", () => {
+    expect(segments(propose({ ...file, remote: file.base }), "remote")).toEqual([
+      { before: file.base, after: file.local, beforeLine: 1, afterLine: 1, part: undefined },
+    ]);
+    expect(segments(propose({ ...file, remote: null }), "remote")).toMatchObject([{ before: "", after: file.local }]);
+  });
+
+  it("keeps decisions only about text that is still the same", () => {
+    const old = propose(overlap);
+    old.parts[0].text = "Both\n";
+    const moved = renew(old, { ...overlap, local: overlap.local + "More\n" });
+    expect(moved.parts.find(p => p.conflict)?.text).toBe("Both\n");
+    expect(result(moved)).toContain("More\n");
+    const changed = renew(old, { ...overlap, remote: "Theirs again\nMiddle\nLast\nEnd\n" });
+    expect(result(changed)).toBeNull();
+  });
+
+  it("keeps a file out of the sync, and never adds one by itself", () => {
+    const push = { ...file, remote: file.base };
+    const out = { ...propose(push), selected: false };
+    expect(renew(out, { ...push, local: "More\n" }).selected).toBe(false);
+    expect(renew(out, file).selected).toBe(false);
+    expect(renew({ ...propose(push), selected: true }, { ...push, remote: null }).selected).toBe(false);
   });
 });
