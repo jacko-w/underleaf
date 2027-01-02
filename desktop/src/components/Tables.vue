@@ -93,6 +93,8 @@ function submit() {
 // --- The grid ---------------------------------------------------------------
 
 const grid = ref<HTMLElement>();
+/** Opening the options keeps the button that finishes the table in view. */
+const finish = ref<HTMLElement>();
 /** The cell last typed in, which the Row and Column menus act on. */
 const at = ref({ row: 0, column: 0 });
 const row = computed(() => Math.min(at.value.row, table.rows.length - 1));
@@ -196,7 +198,7 @@ onActivated(() => void nextTick(() => {
     </div>
 
     <textarea v-if="!editing" v-model="caption" rows="2" aria-label="Caption" placeholder="Caption" />
-    <details>
+    <details @toggle="finish?.scrollIntoView({ block: 'nearest' })">
       <summary>Options</summary>
       <label class="row"><span>Lines</span>
         <select v-model="lines" aria-label="Lines">
@@ -222,7 +224,7 @@ onActivated(() => void nextTick(() => {
     </details>
     <p v-if="needsBooktabs" class="note mt-2">Add \usepackage{booktabs} to your preamble.</p>
 
-    <div class="panel-actions">
+    <div ref="finish" class="panel-actions">
       <span v-if="problem" class="problem">{{ problem }}</span>
       <Btn v-if="changed" @click="emit('discard')">Discard</Btn>
       <Btn variant="primary" :disabled="(!!editing && !changed) || !!problem" @click="submit">{{ editing ? "Update table" : "Insert table" }}</Btn>

@@ -308,7 +308,7 @@ onMounted(() => {
 }
 .go:hover:enabled { background:var(--primary-hover); }
 .go:disabled { background:var(--disabled); color:var(--disabled-ink); }
-.ask-context { display:flex; align-items:center; gap:9px; min-width:0; min-height:42px; padding:8px 0 0 4px; }
+.ask-context { display:flex; align-items:center; gap:9px; min-width:0; min-height:42px; margin-top:8px; padding-left:4px; }
 .sources {
   display:inline-flex; flex:none; align-items:center; gap:3px; border-radius:8px; padding:4px 2px;
   font-size:12px; color:var(--surface-muted); white-space:nowrap;
