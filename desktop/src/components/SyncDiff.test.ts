@@ -3,25 +3,28 @@ import { renderToString } from "vue/server-renderer";
 import { expect, it } from "vitest";
 import SyncDiff from "./SyncDiff.vue";
 
-it("folds distant lines and keeps both sides of an edit visible", async () => {
-  const prefix = "first\n2\n3\n4\n5\n6\n";
-  const suffix = "7\n8\n9\n10\n11\nlast\n";
-  const html = await renderToString(h(SyncDiff, {
-    before: prefix + "old\n" + suffix,
-    after: prefix + "new\n" + suffix,
-  }));
+const prefix = "first\n2\n3\n4\n5\n6\n";
+const suffix = "7\n8\n9\n10\n11\nlast\n";
+const render = async (props: InstanceType<typeof SyncDiff>["$props"]) =>
+  (await renderToString(h(SyncDiff, props))).replace(/<!--.*?-->/g, "");
+/** Number, sign and text of every line. */
+const rows = (html: string) => [...html.matchAll(/class="number"[^>]*>(\d+)<\/span><span class="sign"[^>]*>(.?)<\/span><\w+ class="text"[^>]*>(.*?)<\/(?:span|ins|del)>/g)]
+  .map(([, number, sign, text]) => `${number}${sign} ${text.replace(/<.*?>/g, "")}`);
+
+it("numbers the lines around an edit and folds the distant ones", async () => {
+  const html = await render({ before: prefix + "old\n" + suffix, after: prefix + "new\n" + suffix });
+  expect(rows(html)).toEqual(["5 5", "6 6", "7− old", "7+ new", "8 7", "9 8"]);
   expect(html.match(/4 unchanged lines/g)).toHaveLength(2);
-  expect(html).toContain("first");
-  expect(html).toContain("last");
-  const visible = html.replace(/<details.*?<\/details>/gs, "");
-  expect(visible).toContain("5\n6\n");
-  expect(visible).toContain("7\n8\n");
-  expect(visible).toContain("old");
-  expect(visible).toContain("new");
-  expect(visible).not.toContain("first");
+  expect(html.match(/data-change/g)).toHaveLength(1);
 });
 
-it("summarises an identical copy", async () => {
-  const html = await renderToString(h(SyncDiff, { before: "same", after: "same" }));
-  expect(html).toContain("No text changes");
+it("keeps the lines beside whatever follows, and continues the numbering", async () => {
+  const html = await render({ before: prefix, after: prefix, beforeLine: 20, afterLine: 30, below: true });
+  expect(rows(html)).toEqual(["34 5", "35 6"]);
+});
+
+it("marks the words that changed in a line, but not a line that was rewritten", async () => {
+  const some = await render({ before: "We measured the effect in two regions.\n", after: "We measured the effect in three regions.\n" });
+  expect([...some.matchAll(/<mark[^>]*>(.*?)<\/mark>/g)].map(m => m[1])).toEqual(["two", "three"]);
+  expect(await render({ before: "Nothing in common\n", after: "Wholly different text\n" })).not.toContain("<mark");
 });

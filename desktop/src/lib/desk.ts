@@ -14,7 +14,7 @@
 // The component's root is <Panel> (see components/Panel.vue), which fits the same content into a
 // side panel, the popover or a Classic dialog. Keep what someone typed with useDraft() from
 // drafts.ts, because any panel can be replaced at any moment.
-import { computed, nextTick, reactive, shallowRef, watch } from "vue";
+import { computed, nextTick, reactive, shallowRef } from "vue";
 import {
   defaults, loadShortcuts, measure, other, pairedWidth, settled, sideOf, sides, tools,
   type Fit, type Frame, type Shortcuts, type Side, type Tool,
@@ -104,8 +104,6 @@ export function isOpen(id: Tool): boolean {
 }
 
 export function openTool(id: Tool, options: OpenOptions = {}) {
-  // While the project is local only, nothing can be compared: say so instead.
-  if (id === "sync" && state.incognito) id = "incognito";
   if (deciding.value || !available(id)) return;
   if (tools[id].view) desk.insert = id;
   if (!onDesk.value) return setClassic(id, true);
@@ -215,9 +213,6 @@ export function setReading(id: Tool, reading?: boolean) {
   if (reading === undefined) delete desk.reading[id];
   else desk.reading[id] = reading;
 }
-
-// A pause blocks every exchange with Overleaf, so a comparison can't stay open through one.
-watch(() => state.incognito, paused => { if (paused) closeTool("sync"); });
 
 // ---------------------------------------------------------------------------
 // Steps back

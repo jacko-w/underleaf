@@ -459,6 +459,23 @@ export async function reloadSyncedFiles(paths: string[]) {
   await onExternalChange(paths);
 }
 
+/**
+ * Keeps the text still while synced files are checked and rewritten. Typing then could put back
+ * a line a collaborator had just changed.
+ */
+export async function holdEditing<T>(task: () => Promise<T>): Promise<T> {
+  const app = typeof document === "undefined" ? null : document.getElementById("app");
+  if (!app || app.inert) return task();
+  const focused = document.activeElement as HTMLElement | null;
+  app.inert = true;
+  try {
+    return await task();
+  } finally {
+    app.inert = false;
+    focused?.focus({ preventScroll: true });
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Project-wide replace
 // ---------------------------------------------------------------------------

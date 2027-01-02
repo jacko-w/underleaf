@@ -6,6 +6,7 @@ import { loadSavedReview, resetReview } from "./reviews";
 import { flushReviewDrafts, loadReviewDrafts, moveDrafts, resetReviewDrafts } from "./drafts";
 import { resetDesk } from "./desk";
 import { refreshIncognito } from "./incognito";
+import { flushSyncDraft, resetSync } from "./overleafSync";
 import { nextTick, watch } from "vue";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -125,6 +126,7 @@ async function settleProject() {
   await nextTick(); // settings changed in this very tick reach `savePrefs` through a watcher
   await flushPrefs();
   await flushReviewDrafts();
+  await flushSyncDraft();
   return true;
 }
 
@@ -266,6 +268,7 @@ function resetProjectState() {
   clearFileCaches();
   cancelAutoCompile();
   resetReviewDrafts();
+  resetSync();
   resetReview();
   resetGrammar();
   Object.assign(state, {

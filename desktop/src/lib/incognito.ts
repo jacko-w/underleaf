@@ -5,8 +5,9 @@ import { listen } from "@tauri-apps/api/event";
 import { reactive } from "vue";
 import { cancelAutoCompile } from "./compile";
 import { documentSync, propose, result, type SyncFile } from "./documentSync";
-import { flushSave, reloadSyncedFiles } from "./files";
+import { flushSave, holdEditing, reloadSyncedFiles } from "./files";
 import type { OverleafError } from "./overleaf";
+import type { Question } from "./overlay";
 import { notify, state } from "./state";
 
 export interface IncognitoStatus {
@@ -20,7 +21,6 @@ export interface IncognitoStatus {
 export const incognito = {
   status: () => invoke<IncognitoStatus | null>("incognito_status"),
   set: (releaseAt: number | null) => invoke<void>("set_incognito", { releaseAt }),
-  releaseNow: () => invoke<void>("release_now"),
   end: () => invoke<void>("end_incognito"),
 };
 
@@ -35,6 +35,25 @@ export function incognitoLabel(status: IncognitoStatus, now = Date.now()) {
     : at.toLocaleDateString(undefined, { day: "numeric", month: "short" }) + " ";
   return "Local only until " + date + at.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 }
+
+/** How long it has been on. */
+export function elapsed(since: number, now = Date.now()) {
+  const minutes = Math.floor((now - since) / 60_000);
+  const say = (count: number, unit: string) => `${count} ${unit}${count === 1 ? "" : "s"}`;
+  if (minutes < 1) return "less than a minute";
+  if (minutes < 60) return say(minutes, "minute");
+  if (minutes < 48 * 60) return say(Math.floor(minutes / 60), "hour");
+  return say(Math.floor(minutes / 60 / 24), "day");
+}
+
+/** Names exactly what one scheduled release will do. It is asked each time, for one time only. */
+export const scheduleQuestion = (at: number, project: string, now = Date.now): Question => ({
+  title: "Schedule one sync?",
+  message: `On ${fullTime(at)}, every edit in “${project}” goes to Overleaf, including edits you make until then. `
+    + "New files, figures and conflicts wait for you. Underleaf must be running with this project open.",
+  confirm: "Schedule sync",
+  still: () => at >= now() + 60_000,
+});
 
 export function fullTime(at: number) {
   return new Intl.DateTimeFormat(undefined, {
@@ -74,6 +93,28 @@ export function refreshIncognito() {
   return (reading = reading.then(readStatus));
 }
 
+/** A change to the pause itself, from the popover or the Sync panel. */
+export const change = reactive({ busy: false, waiting: false, error: "" });
+
+export async function changeIncognito(task: () => Promise<unknown>): Promise<boolean> {
+  if (change.busy) return false;
+  Object.assign(change, { busy: true, error: "" });
+  // It waits for a sync that is already running.
+  const slow = setTimeout(() => (change.waiting = true), 300);
+  try {
+    await task();
+    return true;
+  } catch (reason) {
+    const problem = reason as OverleafError;
+    change.error = problem.kind === "folder" || problem.kind === "setup" ? problem.message : "Couldn’t change Incognito.";
+    return false;
+  } finally {
+    await refreshIncognito();
+    clearTimeout(slow);
+    change.busy = change.waiting = false;
+  }
+}
+
 export const release = reactive({ running: false, error: null as OverleafError | null });
 
 function failure(reason: unknown) {
@@ -82,7 +123,7 @@ function failure(reason: unknown) {
     case "syncInterrupted":
       return "Sync needs review. The last write may have reached Overleaf.";
     case "signInRequired":
-      return "The scheduled sync is waiting. Sign in from the incognito window.";
+      return "The scheduled sync is waiting. Open Sync to sign in.";
     case "folder":
     case "setup":
       return "Scheduled sync: " + problem.message;
@@ -99,12 +140,9 @@ export async function runRelease() {
   if (!root || release.running) return;
   release.running = true;
   release.error = null;
-  const app = document.getElementById("app");
   const open = () => state.info?.root === root;
   const ready = () => open() && !state.conflict && state.saveState === "saved";
   let sent: string[] = [];
-  let focused: HTMLElement | null = null;
-  let locked = false;
   try {
     await flushSave();
     if (!open()) return;
@@ -116,30 +154,26 @@ export async function runRelease() {
     const resolutions = releaseResolutions(comparison.files);
     await flushSave();
     if (!ready()) return;
-    // Typing while files are verified or rewritten could overwrite a collaborator's change.
-    if (app && !app.inert && resolutions.length) {
-      focused = document.activeElement as HTMLElement | null;
-      app.inert = locked = true;
-      notify("Syncing with Overleaf. Editing resumes in a moment.");
-    }
     cancelAutoCompile();
     sent = resolutions.map(r => r.file.path);
-    await documentSync.apply(comparison.projectId, resolutions, true);
-    notify("Scheduled sync finished. Incognito editing is off.", "success");
+    const apply = () => documentSync.apply(comparison.projectId, resolutions, true);
+    if (sent.length) {
+      notify("Syncing with Overleaf. Editing resumes in a moment.");
+      await holdEditing(async () => {
+        try {
+          await apply();
+        } finally {
+          if (open()) await reloadSyncedFiles(sent);
+        }
+      });
+    } else await apply();
+    notify("Scheduled sync finished. Incognito is off.", "success");
   } catch (reason) {
     release.error = reason as OverleafError;
     notify(failure(reason), "error");
   } finally {
-    try {
-      if (sent.length && state.info?.root === root) await reloadSyncedFiles(sent);
-    } finally {
-      if (locked) {
-        app!.inert = false;
-        focused?.focus();
-      }
-      release.running = false;
-      await refreshIncognito();
-    }
+    release.running = false;
+    await refreshIncognito();
   }
 }
 
