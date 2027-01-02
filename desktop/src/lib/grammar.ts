@@ -1,4 +1,5 @@
 // Where grammar suggestions belong in text that may have been edited since they were made.
+import type { ChangeDesc, Text } from "@codemirror/state";
 import type { Suggestion } from "./ai";
 
 /** As much source on each side as src-tauri/src/ai/grammar.rs sends along. */
@@ -12,21 +13,31 @@ export function placeSuggestion(text: string, s: Pick<Suggestion, "before" | "or
   return at + s.before.length;
 }
 
-/**
- * The other suggestions once `accepted` has been applied to `text`. Those nearby get the new
- * surroundings, so that accepting one of two corrections in a sentence keeps the other.
- */
-export function afterAccept(text: string, accepted: Suggestion, suggestions: Suggestion[]): Suggestion[] {
-  const rest = suggestions.filter(s => s.id !== accepted.id);
-  const at = placeSuggestion(text, accepted);
-  if (at === null) return rest;
-  const end = at + accepted.original.length;
-  const next = text.slice(0, at) + accepted.replacement + text.slice(end);
-  return rest.map(s => {
-    const found = s.path === accepted.path ? placeSuggestion(text, s) : null;
-    if (found === null) return s;
-    const from = found >= end ? found + accepted.replacement.length - accepted.original.length : found;
-    const to = from + s.original.length;
-    return { ...s, from, to, before: next.slice(Math.max(0, from - CONTEXT), from), after: next.slice(to, to + CONTEXT) };
+/** The suggestions of one file that still fit its text, where they now are. */
+export function placeAll(text: string, suggestions: Suggestion[]): Suggestion[] {
+  return suggestions.flatMap(s => {
+    const from = placeSuggestion(text, s);
+    return from === null ? [] : [{ ...s, from, to: from + s.original.length }];
   });
+}
+
+const letter = /[\p{L}\p{N}]/u;
+const joined = (left: string, right: string) => letter.test(left.slice(-1)) && letter.test(right.slice(0, 1));
+
+/**
+ * A suggestion after an edit of its file: moved along with its words, or null if they were
+ * changed or are now part of a longer word.
+ */
+export function follow(s: Suggestion, changes: ChangeDesc, doc: Text): Suggestion | null {
+  let changed = false;
+  changes.iterChangedRanges((from, to) => { changed ||= from < s.to && to > s.from; });
+  if (changed) return null;
+  const from = changes.mapPos(s.from, 1);
+  const to = changes.mapPos(s.to, -1);
+  if (doc.sliceString(from, to) !== s.original) return null;
+  const before = doc.sliceString(Math.max(0, from - CONTEXT), from);
+  const after = doc.sliceString(to, Math.min(doc.length, to + CONTEXT));
+  const grew = (joined(before, s.original) && !joined(s.before, s.original))
+    || (joined(s.original, after) && !joined(s.original, s.after));
+  return grew ? null : { ...s, from, to, before, after };
 }

@@ -13,8 +13,6 @@ import {
   keymap,
   lineNumbers,
   rectangularSelection,
-  showTooltip,
-  type Tooltip,
 } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { bracketMatching, indentOnInput, indentUnit } from "@codemirror/language";
@@ -39,11 +37,11 @@ import {
 } from "../lib/editor";
 import { checkedChanges, openSession, startSession, useProject } from "../lib/editorSessions";
 import { foldRanges } from "../lib/folding";
-import { commentButton, revealMark, reviewMarks, showMarks } from "../lib/reviewMarks";
+import { commentButton, marksOn, revealMark, reviewMarks, showMarks } from "../lib/reviewMarks";
 import { drafts, marked, passagesIn, review, select, startComment } from "../lib/reviews";
-import type { Suggestion } from "../lib/ai";
-import { placeSuggestion } from "../lib/grammar";
-import { acceptSuggestion, dismissSuggestion } from "../lib/grammarActions";
+import { placeAll } from "../lib/grammar";
+import { cardOpen, grammar, showSuggestion, suggestionsMoved } from "../lib/grammarActions";
+import { grammarMarks, revealSuggestion, setSuggestions, suggestionBox } from "../lib/grammarMarks";
 import { insertTemplate } from "../lib/snippets";
 import { isOpen, openTool } from "../lib/desk";
 import { FONT_FAMILIES, LINE_HEIGHTS, effectiveEditorTheme, isDarkUi, settings } from "../lib/settings";
@@ -116,66 +114,14 @@ function referencesExt(): Extension {
   return EditorView.decorations.compute(["doc"], state => state.doc === doc ? decorations : Decoration.none);
 }
 
-const grammarConf = new Compartment();
-/** Underlines the passages that have a grammar suggestion and are still as they were checked. */
-function grammarExt(): Extension {
-  const doc = view?.state.doc;
-  const path = state.openPath;
-  const suggestions = state.grammar?.suggestions.filter(s => s.path === path);
-  if (!doc || !suggestions?.length) return [];
-  const text = doc.toString();
-  const decorations = Decoration.set(suggestions.flatMap(s => {
-    const from = placeSuggestion(text, s);
-    if (from === null) return [];
-    const attributes = { "data-grammar": String(s.id) };
-    return [Decoration.mark({ class: "grammar-issue", attributes }).range(from, from + s.original.length)];
-  }), true);
-  return EditorView.decorations.compute(["doc"], state => state.doc === doc ? decorations : Decoration.none);
-}
-
-function issueTooltip(pos: number, issue: Suggestion): Tooltip {
-  return {
-    pos,
-    above: true,
-    create() {
-      const dom = document.createElement("div");
-      dom.className = "grammar-tooltip";
-      // Set as text: the reason and the correction come from a model.
-      const line = (text: string) => { dom.appendChild(document.createElement("p")).textContent = text; };
-      line(issue.reason);
-      line(`${issue.original} → ${issue.replacement || "(remove)"}`);
-      const button = (label: string, run: () => void) => {
-        const el = dom.appendChild(document.createElement("button"));
-        el.type = "button";
-        el.textContent = label;
-        el.onmousedown = e => e.preventDefault();
-        el.onclick = run;
-      };
-      button("Accept", () => void acceptSuggestion(issue));
-      button("Dismiss", () => dismissSuggestion(issue.id));
-      return { dom };
-    },
-  };
-}
-
-const showIssue = StateEffect.define<Tooltip | null>();
-const issueField = StateField.define<Tooltip | null>({
-  create: () => null,
-  update(tooltip, tr) {
-    if (tr.docChanged || tr.selection) tooltip = null;
-    for (const effect of tr.effects) if (effect.is(showIssue)) tooltip = effect.value;
-    return tooltip;
-  },
-  provide: field => showTooltip.from(field),
-});
-
-function openIssue(event: MouseEvent) {
-  const marked = event.composedPath().find((el): el is HTMLElement => el instanceof HTMLElement && !!el.dataset.grammar);
-  const issue = state.grammar?.suggestions.find(s => String(s.id) === marked?.dataset.grammar);
-  const pos = view?.posAtCoords({ x: event.clientX, y: event.clientY });
-  if (!view || !issue || pos == null) return false;
-  view.dispatch({ effects: showIssue.of(issueTooltip(pos, issue)) });
-  return true;
+/** `placing` finds the suggestions in a text that has just been put in the editor. */
+function paintGrammar(placing = false) {
+  if (!view) return;
+  const { doc } = view.state;
+  const listed = grammar.suggestions.filter(s => s.path === state.openPath);
+  const found = placing ? placeAll(doc.toString(), listed) : listed.filter(s => doc.sliceString(s.from, s.to) === s.original);
+  view.dispatch({ effects: setSuggestions.of({ found, selected: cardOpen() ? grammar.selected : null }) });
+  if (placing) suggestionsMoved(state.openPath, found);
 }
 
 /** ⌘-click (Ctrl-click off macOS) on a reference goes to its label. */
@@ -290,7 +236,6 @@ const staticExtensions: Extension[] = [
   latexFolding,
   codeFolding(),
   flashField,
-  issueField,
   keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap, ...completionKeymap, indentWithTab]),
 ];
 
@@ -301,14 +246,9 @@ function extensions(): Extension[] {
     ...staticExtensions,
     layoutConf.of(layoutExt()),
     refConf.of([]),
-    grammarConf.of([]),
     Prec.highest(EditorView.domEventHandlers({ mousedown: followReference })),
-    EditorView.domEventHandlers({
-      click(event) {
-        if (!view?.state.selection.main.empty) return false;
-        return openIssue(event);
-      },
-    }),
+    // A suggestion comes first where a comment shares its words. Its card leads to the comment.
+    grammarMarks(id => void showSuggestion(id), found => suggestionsMoved(state.openPath, found)),
     reviewMarks(openMarks),
     history(),
     activeLineConf.of(activeLineExt()),
@@ -359,7 +299,7 @@ function setContent(text: string, path: string) {
   }
   paintReview();
   reconfigure(refConf, referencesExt);
-  reconfigure(grammarConf, grammarExt);
+  paintGrammar(true);
   if (formatted.value && !cachedVisualExt) void syncLayoutExt();
   if (settings.keybindings !== "default") void syncKeybindingsExt();
 }
@@ -420,7 +360,7 @@ onMounted(() => {
   });
   paintReview();
   reconfigure(refConf, referencesExt);
-  reconfigure(grammarConf, grammarExt);
+  paintGrammar(true);
   if (formatted.value && !cachedVisualExt) void syncLayoutExt();
   if (settings.keybindings !== "default") void syncKeybindingsExt();
   editorBridge.selection = () => {
@@ -437,6 +377,9 @@ onMounted(() => {
   };
   editorBridge.goto = goto;
   editorBridge.revealReview = () => view && revealMark(view);
+  editorBridge.revealSuggestion = id => !!view && revealSuggestion(view, id);
+  editorBridge.suggestionBox = id => view && suggestionBox(view, id);
+  editorBridge.reviewOn = (from, to) => view ? marksOn(view, from, to) : [];
   editorBridge.focus = () => view?.focus();
   editorBridge.command = runCommand;
   editorBridge.insert = insertSnippet;
@@ -451,6 +394,7 @@ onBeforeUnmount(() => {
   clearTimeout(flashTimer);
   editorBridge.getContent = editorBridge.setContent = editorBridge.goto = editorBridge.focus = undefined;
   editorBridge.applyChanges = editorBridge.revealReview = undefined;
+  editorBridge.revealSuggestion = editorBridge.suggestionBox = editorBridge.reviewOn = undefined;
   editorBridge.selection = editorBridge.command = editorBridge.insert = editorBridge.replaceSelection = undefined;
   view?.destroy();
   view = null;
@@ -475,15 +419,7 @@ watch(
     cleanup(() => clearTimeout(timer));
   },
 );
-watch(() => state.grammar?.suggestions, () => {
-  view?.dispatch({ effects: showIssue.of(null) });
-  reconfigure(grammarConf, grammarExt);
-});
-watch(() => state.content, (_, __, cleanup) => {
-  if (!state.grammar?.suggestions.some(s => s.path === state.openPath)) return;
-  const timer = setTimeout(() => reconfigure(grammarConf, grammarExt), 180);
-  cleanup(() => clearTimeout(timer));
-});
+watch([() => grammar.suggestions, () => grammar.selected, cardOpen], () => paintGrammar());
 watch([formatted, layered, () => state.info?.overleafName], () => void syncLayoutExt());
 watch(() => settings.keybindings, () => void syncKeybindingsExt());
 watch(() => settings.lineWrapping, () => reconfigure(wrapConf, wrapExt));
@@ -501,9 +437,6 @@ watch(() => settings.spellCheck, () => reconfigure(spellConf, spellExt));
 :deep(.cm-editor) {
   height: 100%;
 }
-:deep(.grammar-issue) { cursor:pointer; text-decoration:underline dashed #7b61c9; text-underline-offset:5px; }
-:deep(.grammar-tooltip) { max-width:20rem; padding:8px 10px; font:13px/1.5 Inter, -apple-system, sans-serif; }
-:deep(.grammar-tooltip button) { margin:6px 8px 0 0; font-weight:600; text-decoration:underline; }
 :deep(.ref-missing), :deep(.label-duplicate) {
   text-decoration: underline wavy var(--ol-red);
 }

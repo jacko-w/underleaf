@@ -1,6 +1,6 @@
 //! Everything that talks to an AI: Claude Code, Codex or Antigravity, whichever the author chose.
-//! A command builds the exact text to send, the author reads it, and only `ai_send` or
-//! `chat_send` passes it on. Nothing here starts on its own.
+//! A command builds the exact text to send, the author sees what it is, and only `grammar_send`,
+//! `ai_send` or `chat_send` passes it on. Nothing here starts on its own.
 
 mod agent;
 mod antigravity;
@@ -58,6 +58,15 @@ struct Desk {
 }
 
 impl Desk {
+    const fn new() -> Self {
+        Self {
+            epoch: 0,
+            pending: None,
+            running: None,
+            checked: None,
+        }
+    }
+
     fn store(&mut self, epoch: u64, prepared: Prepared) -> bool {
         let current = epoch == self.epoch;
         if current {
@@ -101,18 +110,16 @@ impl Desk {
     }
 }
 
-static DESK: Mutex<Desk> = Mutex::new(Desk {
-    epoch: 0,
-    pending: None,
-    running: None,
-    checked: None,
-});
+/// Verify paper.
+static DESK: Mutex<Desk> = Mutex::new(Desk::new());
+/// The grammar check. It runs while the author writes on, so nothing else may stop or block it.
+static GRAMMAR: Mutex<Desk> = Mutex::new(Desk::new());
 
 fn lock(desk: &Mutex<Desk>) -> MutexGuard<'_, Desk> {
     desk.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Forgets what was prepared and reported, and stops the request in progress.
+/// Forgets what Verify paper prepared and reported, and stops its request.
 pub(crate) fn forget() {
     lock(&DESK).clear();
 }
@@ -120,6 +127,7 @@ pub(crate) fn forget() {
 /// The project has changed: forget what was prepared, stop and close the conversation.
 pub(crate) fn clear() {
     lock(&DESK).clear();
+    lock(&GRAMMAR).clear();
     chat::clear();
 }
 
@@ -127,6 +135,11 @@ pub(crate) fn clear() {
 pub(crate) fn selection_changed(ids: Option<&[String]>) {
     lock(&DESK).clear();
     chat::selection_changed(ids);
+}
+
+/// What the grammar check may read has changed.
+pub(crate) fn grammar_selection_changed() {
+    lock(&GRAMMAR).clear();
 }
 
 /// The app is quitting: leave no process behind.
@@ -233,6 +246,21 @@ pub(crate) fn ai_cancel() {
     lock(&DESK).cancel();
 }
 
+#[tauri::command]
+pub(crate) async fn grammar_send(
+    state: State<'_, AppState>,
+    id: String,
+    choice: Choice,
+) -> CmdResult<Answer> {
+    let setup = Setup::from_env();
+    send(&GRAMMAR, &setup, state.open_root(), &id, &choice).await
+}
+
+#[tauri::command]
+pub(crate) fn grammar_cancel() {
+    lock(&GRAMMAR).cancel();
+}
+
 fn prepare(
     desk: &Mutex<Desk>,
     epoch: u64,
@@ -285,12 +313,13 @@ pub(crate) async fn grammar_prepare(
     sections: Vec<String>,
     choice: Choice,
 ) -> CmdResult<Preview> {
-    let epoch = lock(&DESK).epoch;
+    let epoch = lock(&GRAMMAR).epoch;
     let (dir, project, main) = visibility::context(&app, &state)?;
-    let visible = Visible::load(&dir, &project, &main, Use::Ai, Some(&sections))
+    let visible = Visible::load(&dir, &project, &main, Use::Grammar, Some(&sections))
         .await
         .map_err(err)?;
-    prepare(&DESK, epoch, project.root().to_path_buf(), &visible, choice)
+    let root = project.root().to_path_buf();
+    prepare(&GRAMMAR, epoch, root, &visible, choice)
 }
 
 #[tauri::command]

@@ -1,6 +1,6 @@
 // Shared application state: the local-first equivalent of Overleaf's editor context.
 // Actions live in projects.ts, files.ts, compile.ts and sync.ts (all re-exported by store.ts).
-import type { Suggestion } from "./ai";
+import type { Passage } from "./review";
 import type { IncognitoStatus } from "./incognito";
 import { reactive } from "vue";
 import type { CheckedChange } from "./editorSessions";
@@ -80,8 +80,6 @@ export const state = reactive({
   binaryData: null as Uint8Array | null,
   cursor: { line: 1, col: 1 },
   reviewDrafts: new Map<string, string>(),
-  /** The last grammar check of this project, kept in memory only. */
-  grammar: null as { suggestions: Suggestion[]; discarded: number } | null,
   /** Set while the open project is local only. */
   incognito: null as IncognitoStatus | null,
 
@@ -150,6 +148,12 @@ export const editorBridge: {
   /** Applies every change as one undo step, or none if any range no longer holds `expected`. */
   applyChanges?: (changes: CheckedChange[]) => boolean;
   goto?: (line: number, column?: number, length?: number) => void;
+  /** Scrolls to a grammar suggestion, if the text has it. */
+  revealSuggestion?: (id: number) => boolean;
+  /** Where the suggestion is drawn, while it is in sight. */
+  suggestionBox?: (id: number) => DOMRect | null;
+  /** The review comments and changes on the same words. */
+  reviewOn?: (from: number, to: number) => Passage[];
   /** Scrolls to the passage selected in Review, if it is out of sight. The caret stays. */
   revealReview?: () => void;
   focus?: () => void;

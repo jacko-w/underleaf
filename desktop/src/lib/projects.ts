@@ -1,6 +1,7 @@
 // Project lifecycle: recent projects, per-project settings, opening and closing projects.
 import { resetChat } from "./chat";
 import { resetVerify } from "./verify";
+import { resetGrammar } from "./grammarActions";
 import { loadSavedReview, resetReview } from "./reviews";
 import { flushReviewDrafts, loadReviewDrafts, moveDrafts, resetReviewDrafts } from "./drafts";
 import { resetDesk } from "./desk";
@@ -266,6 +267,7 @@ function resetProjectState() {
   cancelAutoCompile();
   resetReviewDrafts();
   resetReview();
+  resetGrammar();
   Object.assign(state, {
     info: null,
     tree: [],
@@ -287,7 +289,6 @@ function resetProjectState() {
     compileQueued: false,
     conflict: null,
     incognito: null,
-    grammar: null,
   });
   resetDesk();
   resetVerify();

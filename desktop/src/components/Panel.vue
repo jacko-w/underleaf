@@ -86,7 +86,8 @@ const positions = new Map<string, number>();
   </aside>
 
   <div v-else class="panel-body" :class="host.kind === 'panel' && ['panel', host.side]">
-    <h2 v-if="host.kind === 'popover'" class="panel-title">{{ title }}</h2>
+    <!-- In the small popover the first controls take the title's place. -->
+    <h2 v-if="host.kind === 'popover' && !$slots.controls" class="panel-title">{{ title }}</h2>
     <div v-if="bar" class="panel-bar" data-tauri-drag-region>
       <button v-if="back" ref="backButton" class="panel-back" @click="emit('back')"><Icon name="chevron_left" :size="19" />{{ back }}</button>
       <slot name="controls" />

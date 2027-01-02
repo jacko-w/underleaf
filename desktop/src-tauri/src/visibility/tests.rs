@@ -136,11 +136,21 @@ async fn only_the_selection_is_visible_and_export_grants_no_ai_access() {
     let paper = Paper::body(&format!("title words\n{TWO}"));
     paper.select(&["Open"]).await;
     assert_eq!(paper.text().await, "\\section{Open}\npublic words\n");
-    let ai = paper.visible(Use::Ai).await;
-    assert!(ai.passages().is_empty());
-    assert_eq!(ai.withheld(), 0);
+    for usage in [Use::Ai, Use::Grammar] {
+        let ai = paper.visible(usage).await;
+        assert!(ai.passages().is_empty());
+        assert_eq!(ai.withheld(), 0);
+    }
     paper.select(&[FRONT_MATTER]).await;
     assert_eq!(paper.text().await.trim(), "title words");
+}
+
+#[tokio::test]
+async fn sections_for_other_ai_features_are_not_checked_for_grammar() {
+    let paper = Paper::body(TWO);
+    select_titles(&paper.dir(), &paper.project, "main.tex", &["Open"]).await;
+    assert_eq!(paper.visible(Use::Ai).await.passages().len(), 1);
+    assert!(paper.visible(Use::Grammar).await.passages().is_empty());
 }
 
 #[tokio::test]
