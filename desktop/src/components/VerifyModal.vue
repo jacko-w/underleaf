@@ -228,7 +228,7 @@ watch(step, async name => {
           <SectionPicker ref="tree" use="ai" tree @change="chooseSections" />
         </fieldset>
 
-        <h3 class="group-label mt-5">Also share</h3>
+        <h3 class="group-label">Also share</h3>
         <ul v-if="attached.length" aria-label="Attachments" class="mb-1 flex flex-col gap-1 px-1">
           <li v-for="(item, i) in attached" :key="i" class="flex items-center gap-2">
             <span class="min-w-0 flex-1 truncate" :title="item.label">{{ item.label }}</span>
@@ -313,6 +313,6 @@ watch(step, async name => {
 <style scoped>
 .link { display:inline-flex; align-items:center; font-weight:600; color:var(--action-ink, var(--ol-green)); }
 .link:hover:enabled { text-decoration:underline; }
-.all { flex:none; margin:-4px 0 4px; border-radius:8px; padding:3px 6px; font-size:12.5px; color:var(--muted-ink, var(--surface-muted)); }
+.all { flex:none; margin:0 0 4px; border-radius:8px; padding:3px 6px; font-size:12.5px; color:var(--muted-ink, var(--surface-muted)); }
 .all:hover { color:var(--ink, var(--surface-fg)); }
 </style>

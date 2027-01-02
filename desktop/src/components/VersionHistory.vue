@@ -189,7 +189,7 @@ onMounted(load);
       <p v-if="busy || said" role="status" class="note">{{ busy || said }}</p>
 
       <template v-if="!version">
-        <section v-for="group in days" :key="group.name" :aria-label="group.name" class="not-first:mt-5">
+        <section v-for="group in days" :key="group.name" :aria-label="group.name">
           <h3 class="group-label">{{ group.name }}</h3>
           <button v-for="v in group.versions" :key="v.created" class="tile version" @click="choose(v)">
             <span class="flex flex-wrap items-center gap-x-2">

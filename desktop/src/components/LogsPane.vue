@@ -89,7 +89,7 @@ onMounted(() => { if (asked) panel.value?.scroller?.focus({ preventScroll: true 
         <article v-if="state.compileError" class="tile text-danger">{{ state.compileError }}</article>
         <template v-else-if="state.result">
           <section v-for="group in groups" :key="group.label" :aria-label="group.label">
-            <h3 class="group-label" :class="{ 'text-danger': group.bad }">{{ group.label }} · {{ group.items.length }}</h3>
+            <h3 class="group-label" :class="{ 'text-danger!': group.bad }">{{ group.label }} · {{ group.items.length }}</h3>
             <article v-for="({ item, hint }, i) in group.items" :key="i" class="tile">
               <button class="block w-full text-left" :title="item.line ? 'Go to this line' : 'Open file'"
                 @click="gotoLocation(item.file, item.line)">
@@ -120,7 +120,6 @@ onMounted(() => { if (asked) panel.value?.scroller?.focus({ preventScroll: true 
 </template>
 
 <style scoped>
-.group-label { margin-top:16px; }
 .where { display:flex; align-items:center; margin-top:6px; color:var(--action-ink); font-size:12.5px; font-weight:500; overflow-wrap:anywhere; }
 .link { color:var(--action-ink); font-weight:600; font-size:12.5px; }
 .link:hover { text-decoration:underline; }

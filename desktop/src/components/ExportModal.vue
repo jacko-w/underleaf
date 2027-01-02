@@ -147,7 +147,7 @@ onMounted(() => { if (previewing.value) void preview(); });
 </template>
 
 <style scoped>
-.all { flex:none; margin:-4px 0 4px; border-radius:8px; padding:3px 6px; font-size:12.5px; color:var(--muted-ink, var(--surface-muted)); }
+.all { flex:none; margin:0 0 4px; border-radius:8px; padding:3px 6px; font-size:12.5px; color:var(--muted-ink, var(--surface-muted)); }
 .all:hover { color:var(--ink, var(--surface-fg)); }
 .sheet {
   padding:22px 24px; border-radius:15px; background:var(--tile); box-shadow:0 0 0 1px var(--tile-edge);
