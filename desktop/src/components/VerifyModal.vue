@@ -124,7 +124,7 @@ onMounted(async () => {
         </div>
         <p v-if="providers.error" role="alert" class="text-danger">{{ providers.error }}</p>
         <p v-if="failed" role="alert" class="text-danger">{{ failed }}</p>
-        <VerifyRun ref="request" place="paper" :sections="sections" :attachments="values" />
+        <VerifyRun ref="request" :sections="sections" :attachments="values" />
       </div>
     </div>
   </Panel>

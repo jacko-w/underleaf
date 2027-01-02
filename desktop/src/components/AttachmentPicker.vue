@@ -6,10 +6,17 @@ import { errorMessage } from "../lib/ipc";
 import { overleaf, type CommentThread } from "../lib/overleaf";
 import { editorBridge, notify, state } from "../lib/store";
 import Btn from "./Btn.vue";
+import Icon from "./Icon.vue";
 
-const props = defineProps<{ folders: Folder[] }>();
+const props = defineProps<{
+  folders: Folder[];
+  /** One under another with icons, not a row of buttons. */
+  list?: boolean;
+}>();
 const emit = defineEmits<{ attach: [label: string, value: Attachment]; folder: [id: string] }>();
 
+const button = computed(() => props.list ? "button" : Btn);
+const as = computed(() => props.list ? { type: "button", class: "add-row" } : {});
 const adding = ref<{ folder: string; contains: string; files: string[]; path: string; from: number; to: number }>();
 const threads = ref<CommentThread[]>();
 const usable = computed(() => props.folders.filter(f => f.available));
@@ -80,11 +87,17 @@ defineExpose({ close: () => { adding.value = undefined; } });
 
 <template>
   <div class="flex flex-col gap-2">
-    <div class="flex flex-wrap gap-1.5">
+    <div :class="list ? 'flex flex-col items-start' : 'flex flex-wrap gap-1.5'">
       <slot />
-      <Btn @click="addSelection">Add selection</Btn>
-      <Btn @click="addFile">Add file…</Btn>
-      <Btn v-if="state.info?.overleafName" @click="addThread">Add review thread</Btn>
+      <component :is="button" v-bind="as" @click="addSelection">
+        <Icon v-if="list" name="text_select_start" :size="16" />Add selection
+      </component>
+      <component :is="button" v-bind="as" @click="addFile">
+        <Icon v-if="list" name="note_add" :size="16" />Add file…
+      </component>
+      <component :is="button" v-if="state.info?.overleafName" v-bind="as" @click="addThread">
+        <Icon v-if="list" name="add_comment" :size="16" />Add review thread
+      </component>
     </div>
 
     <form v-if="adding" class="flex flex-col gap-1.5 rounded-xl bg-sidebar-hover p-2.5" @submit.prevent="attachExcerpt">

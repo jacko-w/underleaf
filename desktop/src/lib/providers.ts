@@ -42,7 +42,7 @@ export type Place = "grammar" | "verify" | "research";
 export type Choices = Record<Place, Choice>;
 
 const PLACES: Place[] = ["grammar", "verify", "research"];
-export const CHAT_ONLY_ELSEWHERE = "Grammar and Verify only";
+const CHAT_ONLY_ELSEWHERE = "Grammar and Verify only";
 
 function isChoice(value: unknown): value is Choice {
   const choice = value as Partial<Choice> | null;

@@ -325,9 +325,9 @@ const handlers = {
   },
   ai_cancel: () => null,
   chat_folders: () => [],
-  chat_prepare: ({ question, choice }) => ({
-    id: "question", choice, instructions: "Sample instructions.", input: `Question:\n${question}`,
-    sections: [{ id: "s1", title: "Introduction" }], folders: [], estimatedTokens: 12, withheld: 0, plain: false,
+  chat_sources: (args) => chatSources(args),
+  chat_prepare: ({ question, choice, fresh, ...args }) => ({
+    id: "question", choice, input: question, fresh, sources: chatSources(args),
   }),
   chat_reset: () => null,
   frontend_log: ({ level, message }) => {
@@ -335,6 +335,13 @@ const handlers = {
     console.log(`[frontend:${level}] ${message}`);
   },
 };
+
+function chatSources({ sections, attachments }) {
+  return {
+    sections: sections.map((id) => ({ id, title: "Introduction", text: sampleSection })),
+    folders: [], attached: attachments.map(() => ({ text: "Attached sample." })), withheld: 0,
+  };
+}
 
 const benchmark = process.env.BENCH;
 if (benchmark === "large") {
@@ -395,6 +402,7 @@ await page.addInitScript(() => {
       // The answer arrives on the channel, which cannot cross into the test process.
       if (cmd === "chat_send") {
         if (args.id !== "question" || !args.choice) throw new Error("sent something that was not previewed");
+        window.__asked = [...window.__asked ?? [], args.choice.provider];
         const send = (event) => args.onEvent.onmessage(event);
         send({ type: "text", text: "Reading. ", model: null });
         send({ type: "read", label: "Read section Introduction", refused: false, target: null });
@@ -1659,45 +1667,80 @@ if (!process.env.DOCS) {
   console.log("ok  verify paper previews, reports coverage and applies an approved number");
 }
 
-// Ask: a check only fills the question, and nothing is sent before Send.
+// Ask: nothing goes before Send, one click sends once, and only what is chosen.
 if (!process.env.DOCS) {
+  exportSelection.clear();
   await page.getByTitle("Ask", { exact: true }).click();
   const ask = page.getByRole("complementary", { name: "Ask" });
-  await ask.getByRole("button", { name: "Alternative explanations" }).click();
-  await ask.getByRole("button", { name: "Preview" }).click();
-  await ask.getByRole("group", { name: "Preview" }).waitFor();
-  if (await ask.getByText("Read section Introduction").count()) throw new Error("Ask sent before Send");
-  await ask.getByRole("button", { name: "Send to Claude" }).click();
-  await ask.getByText("Read section Introduction").waitFor();
-  await ask.getByText("(not verified)").waitFor();
-  await ask.getByRole("button", { name: "Numbers against linked results" }).click();
-  const numbers = ask.getByRole("group", { name: "Numbers against linked results" });
-  await numbers.getByRole("button", { name: "Send to Claude" }).click();
-  await numbers.getByText("1 of 2 sections checked.").waitFor();
-  if (await numbers.getByRole("button", { name: /Apply/ }).count()) throw new Error("Ask can apply numbers");
-  await ask.getByRole("button", { name: "Close Ask" }).click();
-  console.log("ok  Ask previews, then shows reads and checks citations");
-}
+  await ask.getByText("Ask about your paper or code").waitFor();
+  await ask.getByText("Answers can’t edit your files.").waitFor();
+  const asked = () => page.evaluate(() => window.__asked ?? []);
+  const send = ask.getByRole("button", { name: "Send" });
+  if (!(await send.isDisabled())) throw new Error("Ask can send nothing");
 
-// AI providers: only the author switches, and signing out asks first.
-if (!process.env.DOCS) {
+  await ask.getByRole("button", { name: "Sources · No sources" }).waitFor();
+  // One click shares the open file, and sends nothing.
+  await ask.getByRole("button", { name: "Include main.tex" }).click();
+  await ask.getByRole("button", { name: "Sources · 1 source" }).waitFor();
+  if ((await asked()).length) throw new Error("including a file sent something");
+  await ask.getByRole("button", { name: /^Sources/ }).click();
+  await ask.getByRole("button", { name: "Text of Introduction" }).waitFor();
+  const [file, section] = [
+    await ask.getByRole("checkbox", { name: "main.tex" }).boundingBox(),
+    await ask.getByRole("checkbox", { name: /^Introduction/ }).boundingBox(),
+  ];
+  if (section.x <= file.x) throw new Error("a section is not indented under its file");
+  await shot("ask-sources");
+  await ask.getByRole("button", { name: "Sources", exact: true }).click();
+
+  const question = ask.getByRole("textbox", { name: "Question" });
+  await question.fill("What does the introduction claim?");
+  await question.press("Enter");
+  if ((await asked()).length) throw new Error("Return sent the question");
+  await question.fill("What does the introduction claim?");
+  // A draft outlives the panel.
+  await ask.getByRole("button", { name: "Close Ask" }).click();
   await page.getByTitle("Ask", { exact: true }).click();
-  const ask = page.getByRole("complementary", { name: "Ask" });
-  const picker = ask.getByTitle("Provider, model and effort");
-  await picker.click();
+  if ((await question.inputValue()) !== "What does the introduction claim?") throw new Error("the draft was lost");
+  await send.dblclick();
+  await ask.getByText("(not verified)").waitFor();
+  await ask.getByText("Read 1 item").click();
+  await ask.getByRole("button", { name: "Read section Introduction" }).waitFor();
+  if ((await asked()).join() !== "claude") throw new Error(`one click sent ${await asked()}`);
+  if (await ask.getByText(/tokens|Instructions|Preview/).count()) throw new Error("Ask shows request details");
+
+  // A new model only says what the next Send will do.
+  await ask.getByRole("button", { name: /Change model$/ }).click();
   const choices = page.getByRole("menu");
-  await choices.getByText("Grammar and Verify only").waitFor();
-  if (!(await choices.getByRole("menuitem", { name: "Sample Flash" }).isDisabled())) {
+  await choices.getByRole("menuitem", { name: "GPT Sample" }).waitFor();
+  if (await choices.getByRole("menuitem", { name: "Sample Flash" }).count()) {
     throw new Error("Ask offered a provider without chat");
   }
   await shot("ai-picker");
+  const [list, field] = [await choices.boundingBox(), await question.boundingBox()];
+  if (list.y + list.height > field.y) throw new Error("the model list covers the message field");
+  await page.keyboard.press("Escape");
+  if (!(await ask.getByRole("button", { name: /Change model$/ }).evaluate((b) => b === document.activeElement))) {
+    throw new Error("Escape did not return to the model button");
+  }
+  await ask.getByRole("button", { name: /Change model$/ }).click();
   await choices.getByRole("menuitem", { name: "GPT Sample" }).click();
-  const confirm = page.getByRole("dialog", { name: "Start a new conversation?" });
-  await confirm.getByRole("button", { name: "Start new conversation" }).click();
-  await picker.filter({ hasText: "Codex · GPT Sample" }).waitFor();
-  if (await ask.getByText("Read section Introduction").count()) throw new Error("conversation survived a new model");
+  await question.fill("And the results?");
+  await ask.getByText("Starts a new chat with Codex.").waitFor();
+  if ((await asked()).length !== 1) throw new Error("choosing a model sent something");
+  await shot("ask-new-model");
+  await question.press("Meta+Enter");
+  await ask.getByText("(not verified)").waitFor();
+  if ((await asked()).join() !== "claude,codex") throw new Error("the new model was not asked once");
+  if (await ask.getByText("What does the introduction claim?").count()) throw new Error("the chat survived a new model");
+  await ask.getByRole("button", { name: "New chat" }).click();
+  await ask.getByText("Ask about your paper or code").waitFor();
   await ask.getByRole("button", { name: "Close Ask" }).click();
+  console.log("ok  Ask sends once on a click, keeps the draft and starts over for a new model");
+}
 
+// AI providers: signing out asks first, and Ask then offers to sign in again.
+if (!process.env.DOCS) {
   await menu("app.settings");
   await page.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: "AI providers" }).click();
   const settingsDialog = page.getByRole("dialog", { name: "AI providers" });
@@ -1710,7 +1753,12 @@ if (!process.env.DOCS) {
   await codex.getByRole("button", { name: "Sign in" }).waitFor();
   await shot("ai-providers");
   await settingsDialog.getByRole("button", { name: "Close", exact: true }).click();
-  console.log("ok  ai providers are chosen explicitly and sign-out warns first");
+  await page.getByTitle("Ask", { exact: true }).click();
+  const ask = page.getByRole("complementary", { name: "Ask" });
+  await ask.getByRole("button", { name: "Sign in to Codex" }).click();
+  await page.getByRole("dialog", { name: "AI providers" }).getByRole("button", { name: "Close", exact: true }).click();
+  await ask.getByRole("button", { name: "Close Ask" }).click();
+  console.log("ok  sign-out warns first and Ask offers to sign in");
 }
 
 // Back to the project dashboard and open a project's ⋮ menu.

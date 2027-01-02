@@ -1,78 +1,73 @@
 <script setup lang="ts">
-// A read-only research conversation with the chosen AI tool. Nothing is sent without a click, and nothing here
-// writes to the manuscript.
+// Ask: a read-only conversation with the chosen AI tool. Nothing is sent without a click, and nothing
+// here writes to the manuscript.
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import {
-  attach, chat, checks, detach, discardPreview, newConversation, prepare, research, send, stop, visibleSections,
-  type Excerpt, type Folder, type Target,
+  chat, include, newConversation, refresh, research, send, startsNew, stop, touch,
+  type Excerpt, type Row, type Target,
 } from "../lib/chat";
 import { closeTool, openSettings } from "../lib/desk";
 import { useHost } from "../lib/host";
 import { errorMessage } from "../lib/ipc";
-import { decide } from "../lib/overlay";
-import { choiceLabel, choiceProblem, PROVIDERS, providers, type Choice } from "../lib/providers";
+import { closePopover } from "../lib/overlay";
+import { choiceProblem, loadProviders, PROVIDERS, providers, type Choice } from "../lib/providers";
 import { settings } from "../lib/settings";
 import { flushSave, gotoLocation, state } from "../lib/store";
-import { verify } from "../lib/verify";
-import AttachmentPicker from "./AttachmentPicker.vue";
-import Btn from "./Btn.vue";
+import Answer from "./Answer.vue";
+import AskSources from "./AskSources.vue";
 import Icon from "./Icon.vue";
 import Panel from "./Panel.vue";
 import ProviderPicker from "./ProviderPicker.vue";
-import SectionPicker from "./SectionPicker.vue";
-import VerifyRun from "./VerifyRun.vue";
 
 const compact = useHost().kind === "panel";
+const panel = ref<InstanceType<typeof Panel>>();
+const composer = ref<HTMLElement>();
+const field = ref<HTMLTextAreaElement>();
+const step = ref<InstanceType<typeof AskSources>>();
 
 const choice = computed(() => settings.aiChoice.research);
 const provider = computed(() => PROVIDERS[choice.value.provider]);
 const problem = computed(() => providers.list ? choiceProblem(providers.list, choice.value, "research") : "");
-const scopeOpen = ref(false);
-const foldersOpen = ref(false);
-const folders = ref<Folder[]>([]);
-const picker = ref<InstanceType<typeof AttachmentPicker>>();
-const numbers = ref<InstanceType<typeof VerifyRun>>();
-const numbersOpen = ref(!!verify.research);
-const attached = computed(() => chat.attachments.map(a => a.value));
-const shown = ref<{ key: string; excerpt: Excerpt }>();
-const panel = ref<InstanceType<typeof Panel>>();
-const scroller = computed(() => panel.value?.scroller);
+const signedOut = computed(() => {
+  const info = providers.list?.find(p => p.provider === choice.value.provider);
+  return !!info?.installed && !info.signedIn;
+});
+const busy = computed(() => chat.running || chat.preparing);
+const ready = computed(() => !!providers.list && !problem.value && !!chat.shown && !!chat.question.trim());
+const sources = computed(() => {
+  const shown = chat.shown;
+  const n = (shown?.sections.length ?? 0) + (shown?.folders.length ?? 0) + chat.attachments.length;
+  return { count: n, label: n ? `${n} ${n === 1 ? "source" : "sources"}` : "No sources", names: [
+    ...shown?.sections.map(s => s.title) ?? [], ...shown?.folders.map(f => f.name) ?? [],
+    ...chat.attachments.map(a => a.label),
+  ].join(", ") };
+});
 
-const model = computed(() => (!chat.ended && chat.model) || choiceLabel(providers.list, choice.value));
-const goesStraight = computed(() => chat.turns.length > 0 && !chat.ended && !chat.attachments.length);
-const count = (n: number, one: string) => `${n} ${n === 1 ? one : one + "s"}`;
-const summary = computed(() => [
-  count(chat.sections.length, "section"),
-  count(chat.folders.length, "folder"),
-  count(chat.attachments.length, "attachment"),
-].join(" · "));
-
-async function attempt(work: () => Promise<void>) {
-  try {
-    await work();
-  } catch (error) {
-    chat.error = errorMessage(error);
-  }
-}
+/** The open file, while it is the obvious thing to ask about and nothing is chosen. */
+const offer = computed(() => {
+  const path = state.openPath;
+  const empty = !chat.turns.length && !!chat.shown && !sources.value.count;
+  return empty && path && chat.files.includes(path) ? path : null;
+});
 
 async function save() {
   await flushSave();
   if (state.saveState === "error" || state.conflict) throw new Error("Save your changes first.");
 }
 
-function submit() {
-  if (providers.list && !problem.value) void prepare(choice.value, save);
+function share(path: string) {
+  include(path, save).catch(error => { chat.error = errorMessage(error); });
+  field.value?.focus();
 }
 
-async function choose(picked: Choice) {
-  const ends = chat.turns.length && !chat.ended;
-  if (ends && !(await decide({
-    title: "Start a new conversation?",
-    message: "Changing the provider, model or effort ends this conversation.",
-    confirm: "Start new conversation",
-  }))) return;
-  settings.aiChoice.research = picked;
-  if (ends) reset();
+function submit(again?: string) {
+  if (providers.list && !problem.value) void send(choice.value, save, again);
+}
+
+/** A double click that sends must not then stop what it sent. */
+function press(event: MouseEvent) {
+  if (!busy.value) submit();
+  else if (event.detail < 2) stop();
 }
 
 function keys(event: KeyboardEvent) {
@@ -80,251 +75,252 @@ function keys(event: KeyboardEvent) {
   // The window's handler would recompile.
   event.preventDefault();
   event.stopPropagation();
-  if (event.repeat) return;
-  if (chat.preview) void send(choice.value);
-  else submit();
+  if (!event.repeat) submit();
 }
 
-function fill(text: string) {
-  chat.question = chat.question.trim() ? `${chat.question.trimEnd()}\n${text}` : text;
-  discardPreview();
+/** After an error: the sources could not be read, or the message did not go. */
+function retry() {
+  chat.error = "";
+  if (chat.shown) submit();
+  else void refresh();
 }
 
-function chooseSections(_: number, ids: string[]) {
-  if (ids.join() === chat.sections.join()) return;
-  chat.sections = ids;
-  discardPreview();
+function choose(picked: Choice) {
+  settings.aiChoice.research = picked;
 }
 
-function tick(id: string, on: boolean) {
-  chat.folders = chat.folders.filter(f => f !== id);
-  if (on) chat.folders.push(id);
-  discardPreview();
-}
+// --- The conversation -------------------------------------------------------
 
-function addFolder() {
-  return attempt(async () => {
-    const known = new Set(folders.value.map(f => f.id));
-    folders.value = await research.addFolder();
-    for (const folder of folders.value) if (!known.has(folder.id) && folder.available) tick(folder.id, true);
-  });
-}
-
-function removeFolder(id: string) {
-  return attempt(async () => {
-    folders.value = await research.removeFolder(id);
-    tick(id, false);
-    chat.attachments = chat.attachments.filter(a => a.value.kind !== "excerpt" || a.value.folder !== id);
-    picker.value?.close();
-  });
-}
-
-function useFolder(id: string) {
-  if (!chat.folders.includes(id)) tick(id, true);
-}
-
-/** Its own request, outside the conversation, on the sections in scope. */
-function checkNumbers() {
-  return attempt(async () => {
-    await save();
-    chat.sections = await visibleSections();
-    numbersOpen.value = true;
-    await nextTick();
-    await numbers.value?.preview();
-    await nextTick();
-    scroller.value?.scrollTo({ top: scroller.value.scrollHeight });
-  });
-}
+/** The cited lines being shown, under the answer that cited them. */
+const quoted = ref<{ key: string; excerpt: Excerpt }>();
 
 function open(target: Target | null, key: string) {
   if (!target) return;
   if (target.kind === "source") return void gotoLocation(target.path, target.line);
-  if (shown.value?.key === key) return void (shown.value = undefined);
-  void attempt(async () => {
-    const excerpt = await research.excerpt(target.folder, target.path, target.from, Math.min(target.to, target.from + 399));
-    shown.value = { key, excerpt };
-  });
+  if (quoted.value?.key === key) return void (quoted.value = undefined);
+  research.excerpt(target.folder, target.path, target.from, Math.min(target.to, target.from + 399))
+    .then(excerpt => { quoted.value = { key, excerpt }; })
+    .catch(error => { chat.error = errorMessage(error); });
 }
 
-function reset() {
-  newConversation();
-  shown.value = undefined;
-}
+type Read = Extract<Row, { kind: "read" }>;
+const reads = (rows: Row[]) => rows.filter((row): row is Read => row.kind === "read");
+const summary = (rows: Read[]) => {
+  const refused = rows.filter(r => r.refused).length;
+  return `Read ${rows.length} ${rows.length === 1 ? "item" : "items"}${refused ? ` · ${refused} refused` : ""}`;
+};
 
-// Follow the answer unless the author has scrolled back.
-watch(() => [chat.turns, chat.preview], async () => {
-  const box = scroller.value;
+// --- Layout -----------------------------------------------------------------
+
+function grow() {
+  const box = field.value;
   if (!box) return;
-  const follow = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+  box.style.height = "0";
+  // Eight lines, then it scrolls.
+  box.style.height = `${Math.min(box.scrollHeight, 182)}px`;
+}
+
+const scroller = () => panel.value?.scroller;
+const atEnd = (box: HTMLElement) => box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+async function toEnd() {
   await nextTick();
-  if (follow || chat.preview) box.scrollTop = box.scrollHeight;
+  const box = scroller();
+  if (box) box.scrollTop = box.scrollHeight;
+}
+
+// The conversation runs under the composer, and leaves room for as much of it as there is.
+watch(composer, (element, _, onCleanup) => {
+  const pinned = element?.closest<HTMLElement>(".panel-pinned");
+  const box = scroller();
+  if (!pinned || !box) return;
+  const observer = new ResizeObserver(() => {
+    const follow = atEnd(box);
+    box.style.setProperty("--composer", `${pinned.offsetHeight}px`);
+    if (follow) box.scrollTop = box.scrollHeight;
+  });
+  observer.observe(pinned);
+  onCleanup(() => {
+    observer.disconnect();
+    box.style.removeProperty("--composer");
+  });
+}, { flush: "post" });
+
+watch(() => chat.question, grow, { flush: "post" });
+watch(field, grow, { flush: "post" });
+watch(() => chat.turns[0], () => { quoted.value = undefined; });
+// A new question comes into view, and the answer is followed unless the author has scrolled back.
+watch(() => chat.turns.length, toEnd);
+watch(() => chat.turns, () => {
+  const box = scroller();
+  if (box && atEnd(box)) void toEnd();
 }, { deep: true });
-watch(choice, discardPreview);
+
+watch(choice, touch);
+watch(() => JSON.stringify([chat.sections, chat.folders, chat.attachments]), () => void refresh());
+// With the Sources step open, its text follows the paper. Otherwise the field's focus and the click are enough.
+watch(() => state.saveState, saved => { if (saved === "saved" && chat.choosing) void refresh(); });
 
 onMounted(() => {
-  void attempt(async () => { folders.value = await research.folders(); });
-  void attempt(async () => { chat.sections = await visibleSections(); });
+  void loadProviders();
+  void refresh();
+  // Panel has put back where the reader was; otherwise the newest is what matters.
+  if (!chat.choosing && !scroller()?.scrollTop) void toEnd();
 });
 </script>
 
 <template>
-  <Panel ref="panel" title="Ask" class="text-[13px]"
-    :class="{ 'w-[clamp(300px,26vw,410px)] shrink-0 border-r border-divider bg-toolbar text-surface-fg': !compact }">
-    <template #controls>
-    <header class="flex min-w-0 flex-1 items-center gap-1" :class="{ 'h-9 shrink-0 grow-0 border-b border-divider px-3': !compact }">
-      <h2 v-if="!compact" class="font-semibold">Ask</h2>
-      <span class="min-w-0 flex-1 truncate text-[11px] text-surface-muted">{{ model }}</span>
-      <button class="tool" title="New conversation" aria-label="New conversation" @click="reset">
-        <Icon name="add_comment" :size="17" />
+  <Panel ref="panel" title="Ask" :back="chat.choosing ? 'Sources' : undefined" @back="chat.choosing = false"
+    :class="compact ? 'flex min-h-full flex-col' : 'w-[clamp(300px,26vw,410px)] shrink-0 border-r border-divider bg-toolbar text-surface-fg'">
+    <template v-if="!compact || chat.choosing" #controls>
+      <button v-if="compact" class="all ml-auto" title="All manuscript sections" @click="step?.toggleAll()">
+        {{ step?.all ? "Clear" : "Select all" }}
       </button>
-      <button v-if="!compact" class="tool" title="Close Ask" aria-label="Close Ask" @click="closeTool('ask')">
-        <Icon name="close" :size="18" />
-      </button>
-    </header>
+      <header v-else class="flex h-9 shrink-0 items-center gap-2 border-b border-divider px-3 text-[13px]">
+        <button v-if="chat.choosing" class="panel-back" @click="chat.choosing = false">
+          <Icon name="chevron_left" :size="19" />Sources
+        </button>
+        <h2 v-else class="font-semibold">Ask</h2>
+        <button v-if="chat.choosing" class="all ml-auto" title="All manuscript sections" @click="step?.toggleAll()">
+          {{ step?.all ? "Clear" : "Select all" }}
+        </button>
+        <button :class="{ 'ml-auto': !chat.choosing }" title="Close Ask" aria-label="Close Ask" @click="closeTool('ask')">
+          <Icon name="close" :size="18" />
+        </button>
+      </header>
     </template>
 
-    <div :class="{ 'p-3': !compact }">
-      <button class="flex w-full items-center gap-1 text-left font-semibold" :aria-expanded="scopeOpen" @click="scopeOpen = !scopeOpen">
-        <Icon :name="scopeOpen ? 'expand_more' : 'chevron_right'" :size="16" />
-        {{ summary }}
-      </button>
-      <div v-if="scopeOpen" class="mt-2 flex flex-col gap-2">
-        <p class="text-surface-muted">{{ provider.name }} may read only the sections and folders chosen here.</p>
-        <SectionPicker use="ai" class="max-h-52 shrink-0" @change="chooseSections" />
+    <AskSources v-if="chat.choosing" ref="step" :class="{ 'p-3': !compact }" />
 
-        <AttachmentPicker ref="picker" :folders="folders" @attach="attach" @folder="useFolder">
-          <Btn :aria-expanded="foldersOpen" @click="foldersOpen = !foldersOpen">Folders…</Btn>
-        </AttachmentPicker>
-
-        <div v-if="foldersOpen" class="rounded-xl bg-sidebar-hover p-2.5">
-          <p v-if="!folders.length" class="text-surface-muted">No folders yet.</p>
-          <ul>
-            <li v-for="folder in folders" :key="folder.id" class="flex items-center gap-2 py-0.5">
-              <label class="flex min-w-0 flex-1 items-center gap-2" :title="folder.path">
-                <input type="checkbox" :disabled="!folder.available" :checked="chat.folders.includes(folder.id)"
-                  @change="tick(folder.id, ($event.target as HTMLInputElement).checked)" />
-                <span class="truncate">{{ folder.name }}</span>
-                <span class="shrink-0 text-surface-muted">{{ folder.available ? count(folder.files, "file") : "unavailable" }}</span>
-              </label>
-              <button class="underline" :aria-label="`Remove folder ${folder.name}`" @click="removeFolder(folder.id)">Remove</button>
-            </li>
-          </ul>
-          <Btn class="mt-2" @click="addFolder">Add folder…</Btn>
-        </div>
-
-        <ul v-if="chat.attachments.length" aria-label="Attachments" class="flex flex-col gap-1">
-          <li v-for="(item, i) in chat.attachments" :key="i" class="flex items-center gap-2">
-            <span class="min-w-0 flex-1 truncate font-mono text-[11px]">{{ item.label }}</span>
-            <button class="tool" :aria-label="`Remove ${item.label}`" @click="detach(i)"><Icon name="close" :size="14" /></button>
-          </li>
-        </ul>
-      </div>
-
-      <section v-for="(turn, t) in chat.turns" :key="t" class="mt-4 [overflow-wrap:anywhere]">
-        <p class="rounded-xl bg-sidebar-hover p-2.5 font-semibold whitespace-pre-wrap">{{ turn.question }}</p>
+    <div v-else class="flex min-h-full flex-1 flex-col justify-end px-2.5 pt-1.5 text-[13.5px] leading-[1.55] [overflow-wrap:anywhere]">
+      <section v-for="(turn, t) in chat.turns" :key="t" class="mt-7 first:mt-0">
+        <p class="font-semibold whitespace-pre-wrap">{{ turn.question }}</p>
         <template v-for="(row, r) in turn.rows" :key="r">
-          <p v-if="row.kind === 'text'" class="mt-2 whitespace-pre-wrap">
-            <template v-if="row.segments">
-              <template v-for="(part, s) in row.segments" :key="s">
-                <button v-if="part.cite" class="cite" :disabled="!part.cite.target"
-                  :title="part.cite.verified ? 'Open' : `${provider.name} did not read this`"
-                  @click="open(part.cite.target, `${t}:${r}:${s}`)">{{ part.text }}<span v-if="!part.cite.verified" class="text-danger"> (not verified)</span></button>
-                <span v-else>{{ part.text }}</span>
-              </template>
-            </template>
-            <template v-else>{{ row.text }}</template>
-          </p>
-          <button v-else class="mt-1.5 flex w-full items-center gap-1 text-left text-[12px] text-surface-muted"
-            :class="{ 'hover:underline': row.target }" :disabled="!row.target" @click="open(row.target, `${t}:${r}:row`)">
-            <Icon :name="row.refused ? 'block' : 'description'" :size="14" />
-            <span class="min-w-0">{{ row.label }}<span v-if="row.refused" class="text-danger"> · refused</span></span>
-          </button>
-          <pre v-if="shown?.key.startsWith(`${t}:${r}:`)" tabindex="0" aria-label="Excerpt" class="preview mt-1 max-h-52">{{
-            `${shown.excerpt.path}:${shown.excerpt.from}-${shown.excerpt.to}\n${shown.excerpt.lines.join("\n")}` }}</pre>
+          <Answer v-if="row.kind === 'text'" class="mt-3" :segments="row.segments ?? [{ text: row.text, cite: null }]"
+            :provider="provider.name" @open="(target, at) => open(target, `${t}:${r}:${at}`)" />
         </template>
-        <p v-if="!turn.done" role="status" class="mt-2 text-surface-muted">{{ provider.name }} is answering…</p>
-        <p v-if="turn.failed" role="alert" class="mt-2 text-danger">{{ turn.failed }}</p>
-        <p v-if="turn.tokens" class="mt-2 text-[11px] text-surface-muted">
-          {{ turn.tokens.input.toLocaleString() }} input and {{ turn.tokens.output.toLocaleString() }} output tokens
-        </p>
-      </section>
-
-      <div v-if="numbersOpen" role="group" aria-label="Numbers against linked results" class="mt-4 flex flex-col gap-2">
-        <div class="flex items-center gap-2">
-          <h3 class="min-w-0 flex-1 font-semibold">Numbers against linked results</h3>
-          <button class="tool" aria-label="Close the numbers check" @click="numbersOpen = false">
-            <Icon name="close" :size="16" />
+        <details v-if="turn.done && reads(turn.rows).length" class="mt-2 text-[12px] text-surface-muted">
+          <summary class="cursor-pointer">{{ summary(reads(turn.rows)) }}</summary>
+          <button v-for="(row, r) in reads(turn.rows)" :key="r" class="mt-1 block w-full text-left enabled:hover:underline"
+            :disabled="!row.target" @click="open(row.target, `${t}:read:${r}`)">
+            {{ row.label }}<span v-if="row.refused" class="text-danger"> · refused</span>
           </button>
-        </div>
-        <VerifyRun ref="numbers" place="research" :sections="chat.sections" :attachments="attached" />
-      </div>
-
-      <p v-if="chat.ended" role="status" class="mt-3 text-danger">{{ chat.ended }} The next question starts a new conversation.</p>
-
-      <div v-if="chat.preview" aria-label="Preview" role="group" class="mt-4 flex flex-col gap-2">
-        <h3 class="font-semibold">Instructions</h3>
-        <pre tabindex="0" aria-label="Instructions" class="preview max-h-24">{{ chat.preview.instructions }}</pre>
-        <h3 class="font-semibold">Text to send</h3>
-        <pre tabindex="0" aria-label="Text to send" class="preview max-h-44">{{ chat.preview.input }}</pre>
-        <p class="font-semibold">
-          {{ provider.name }} may also read: {{ count(chat.preview.sections.length, "section") }}, {{ count(chat.preview.folders.length, "folder") }}
+        </details>
+        <pre v-if="quoted?.key.startsWith(`${t}:`)" tabindex="0" aria-label="Excerpt" class="excerpt">{{
+          `${quoted.excerpt.path}:${quoted.excerpt.from}-${quoted.excerpt.to}\n${quoted.excerpt.lines.join("\n")}` }}</pre>
+        <p v-if="!turn.done" role="status" class="mt-3 text-[12.5px] text-surface-muted">
+          {{ reads(turn.rows).at(-1)?.label ?? `${provider.name} is answering…` }}
         </p>
-        <details v-if="chat.preview.sections.length">
-          <summary class="cursor-pointer">Sections</summary>
-          <ul class="pl-4"><li v-for="section in chat.preview.sections" :key="section.id">{{ section.title }}</li></ul>
-        </details>
-        <details v-for="folder in chat.preview.folders" :key="folder.id">
-          <summary class="cursor-pointer">{{ folder.name }} · {{ count(folder.files.length, "file") }}</summary>
-          <ul class="max-h-40 overflow-y-auto pl-4 font-mono text-[11px]"><li v-for="file in folder.files" :key="file">{{ file }}</li></ul>
-        </details>
-        <p v-if="chat.preview.withheld" class="text-surface-muted">Some selected sections changed or are only partly included.</p>
-        <p class="text-surface-muted">About {{ chat.preview.estimatedTokens.toLocaleString() }} tokens, before anything {{ provider.name }} reads · {{ choiceLabel(providers.list, chat.preview.choice) }}</p>
-        <div class="flex gap-2">
-          <Btn variant="primary" @click="send(choice)">Send to {{ provider.name }}</Btn>
-          <Btn @click="discardPreview">Cancel</Btn>
-        </div>
-        <p class="text-[12px] text-surface-muted">{{ provider.adds }}</p>
-      </div>
+        <p v-if="turn.failed" role="alert" class="mt-3" :class="turn.failed === 'Stopped.' ? 'text-surface-muted' : 'text-danger'">
+          {{ turn.failed }}
+        </p>
+        <button v-if="turn.failed && t === chat.turns.length - 1 && !busy" class="action" @click="submit(turn.question)">
+          Try again
+        </button>
+      </section>
+      <button v-if="chat.turns.length" class="mt-3 flex items-center gap-1 self-start text-[12.5px] text-surface-muted hover:underline"
+        @click="newConversation(); field?.focus()">
+        <Icon name="add" :size="15" />New chat
+      </button>
     </div>
 
-    <template #pinned><div class="flex shrink-0 flex-col gap-2" :class="{ 'border-t border-divider px-3 pt-3': !compact }">
-      <p v-if="chat.error" role="alert" class="text-danger">{{ chat.error }}</p>
-      <div><ProviderPicker :choice="choice" place="research" :disabled="chat.running" @choose="choose" /></div>
-      <p v-if="providers.error" role="alert" class="text-danger">{{ providers.error }}</p>
-      <template v-if="problem">
-        <p role="alert" class="text-danger">{{ problem }}</p>
-        <div><Btn @click="openSettings('ai')">Open Settings</Btn></div>
-      </template>
-      <template v-else>
-        <div class="flex flex-wrap gap-1">
-          <button v-for="(text, name) in checks" :key="name" class="rounded-full border border-surface-border px-2 py-0.5 text-[11px] hover:bg-surface-hover" @click="fill(text)">
-            {{ name }}
+    <template v-if="!chat.choosing" #pinned>
+      <!-- The model list opens above all of it, and hands the focus back to its button. -->
+      <div ref="composer" class="ask-composer" tabindex="-1" :class="{ 'px-3 pb-3': !compact }"
+        @focus.self="composer?.querySelector<HTMLElement>('[aria-haspopup=menu]')?.focus()">
+        <div class="flex flex-col gap-2 text-[12.5px] leading-snug">
+          <div v-if="!chat.turns.length && (!chat.question || offer)" class="px-1 pb-1.5">
+            <template v-if="!chat.question">
+              <p class="text-[19px] leading-[1.3] font-[550] tracking-[-.02em]">Ask about your paper or code</p>
+              <p class="mt-1 text-surface-muted">Answers can’t edit your files.</p>
+            </template>
+            <button v-if="offer" class="include" :title="`Share all sections of ${offer}`" @click="share(offer)">
+              <Icon name="add" :size="16" /><span class="truncate">Include {{ offer.split("/").at(-1) }}</span>
+            </button>
+          </div>
+          <p v-if="providers.error" role="alert" class="px-1 text-danger">
+            {{ providers.error }} <button class="action" @click="loadProviders(true)">Try again</button>
+          </p>
+          <button v-if="signedOut" class="action self-start px-1" @click="openSettings('ai')">
+            Sign in to {{ provider.name }}<Icon name="chevron_right" :size="15" />
           </button>
-          <button class="rounded-full border border-surface-border px-2 py-0.5 text-[11px] hover:bg-surface-hover"
-            :disabled="numbers?.preparing || numbers?.running" @click="checkNumbers">
-            Numbers against linked results
+          <p v-else-if="problem" role="alert" class="px-1 text-danger">
+            {{ problem }} <button class="action" @click="openSettings('ai')">Open Settings</button>
+          </p>
+          <p v-else-if="startsNew(choice)" role="status" class="px-1 text-surface-muted">
+            Starts a new chat with {{ provider.name }}.
+          </p>
+          <p v-if="chat.changed" role="status" class="px-1">
+            Sources changed. <button class="action" @click="chat.choosing = true; chat.changed = false">Check them</button>, then send again.
+          </p>
+          <p v-if="chat.error" role="alert" class="px-1 text-danger">
+            {{ chat.error }} <button v-if="(ready || !chat.shown) && !busy" class="action" @click="retry">Try again</button>
+          </p>
+        </div>
+        <div class="message">
+          <textarea ref="field" v-model="chat.question" aria-label="Question" rows="1" maxlength="4000"
+            :placeholder="chat.turns.length ? 'Ask a follow-up…' : 'Ask a question…'" @keydown="keys" @focus="closePopover(); refresh()" />
+          <button type="button" class="go" :aria-label="busy ? 'Stop' : 'Send'" :title="busy ? 'Stop' : 'Send (⌘↩)'"
+            :disabled="!busy && !ready" @click="press">
+            <Icon :name="busy ? 'stop' : 'arrow_upward'" :size="20" :fill="busy" />
           </button>
         </div>
-        <textarea v-model="chat.question" aria-label="Question" rows="3" maxlength="4000" placeholder="Ask about the chosen text and code"
-          class="resize-none" @input="discardPreview" @keydown="keys" />
-      </template>
-      </div>
-      <div v-if="!problem" class="flex shrink-0 items-center gap-2 pt-2" :class="{ 'px-3 pb-3': !compact }">
-          <Btn v-if="chat.running" @click="stop">Stop</Btn>
-          <Btn v-else variant="primary" :disabled="!providers.list || !chat.question.trim() || chat.preparing || !!chat.preview" @click="submit">
-            {{ goesStraight ? "Send" : "Preview" }}
-          </Btn>
-          <span class="text-[11px] text-surface-muted">Read only. Images are not sent.</span>
+        <div class="ask-context">
+          <button class="sources" :title="sources.names ? `Sources: ${sources.names}` : 'Sources'"
+            :aria-label="`Sources · ${sources.label}`" @click="chat.choosing = true">
+            <Icon name="attach_file" :size="15" />{{ sources.label }}
+          </button>
+          <ProviderPicker :choice="choice" place="research" :disabled="busy" :above="() => composer" @choose="choose" />
+        </div>
       </div>
     </template>
   </Panel>
 </template>
 
 <style scoped>
-.preview {
-  flex:none; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere;
-  border-radius:10px; padding:8px; background:var(--sidebar-hover); font:11.5px/1.5 Menlo, monospace;
+.excerpt {
+  flex:none; max-height:13rem; margin-top:8px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere;
+  border-radius:10px; padding:8px; background:var(--surface-hover); font:11.5px/1.5 Menlo, monospace;
 }
-.cite { display:inline; text-align:left; text-decoration:underline; font-family:Menlo, monospace; font-size:11.5px; }
-.cite:disabled { text-decoration-style:dotted; }
+.action { display:inline-flex; align-items:center; font-weight:600; color:var(--action-ink, var(--ol-green)); }
+.action:hover { text-decoration:underline; }
+.all { flex:none; border-radius:8px; padding:4px 6px; font-size:12.5px; color:var(--surface-muted); }
+.all:hover { color:var(--surface-fg); }
+.include {
+  display:inline-flex; max-width:100%; align-items:center; gap:5px; height:32px; margin-top:10px; padding:0 13px 0 10px;
+  border-radius:999px; background:var(--field); font-size:13px; font-weight:600; color:var(--action-ink, var(--ol-green));
+}
+.include:hover { background:var(--selected, var(--field)); }
+.ask-composer { outline:none; container-type:inline-size; }
+.message {
+  display:flex; align-items:flex-end; gap:4px; margin-top:8px; padding:6px; border-radius:20px;
+  background:var(--field);
+}
+.message:focus-within { outline:1.5px solid var(--focus); outline-offset:1px; }
+/* The field is the rounded shape around it, not the textarea. */
+.message textarea {
+  flex:1; min-width:0; min-height:35px; max-height:182px; resize:none; overflow-y:auto;
+  padding:7px 2px 7px 9px; border:0; border-radius:0; background:none; font-size:14px; line-height:21px;
+}
+.message textarea:focus-visible { outline:none; }
+.go {
+  display:grid; flex:none; place-items:center; width:31px; height:31px; margin:2px; border-radius:50%;
+  background:var(--primary); color:var(--on-primary, #fff);
+}
+.go:hover:enabled { background:var(--primary-hover); }
+.go:disabled { background:var(--disabled); color:var(--disabled-ink); }
+.ask-context { display:flex; align-items:center; gap:9px; min-width:0; min-height:42px; padding:8px 0 0 4px; }
+.sources {
+  display:inline-flex; flex:none; align-items:center; gap:3px; border-radius:8px; padding:4px 2px;
+  font-size:12px; color:var(--surface-muted); white-space:nowrap;
+}
+.sources:hover { color:var(--surface-fg); }
+.ask-context > :last-child { min-width:0; }
+/* Narrow panels keep both names beside the corner button. */
+@container (max-width:331px) {
+  .sources .material-symbols-outlined { display:none; }
+}
+@container (max-width:287px) {
+  .ask-context { gap:4px; padding-left:0; }
+  .ask-context .sources, .ask-context :deep(.quiet-picker) { font-size:11.5px; gap:1px; }
+}
 </style>

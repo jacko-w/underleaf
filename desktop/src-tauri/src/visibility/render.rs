@@ -192,6 +192,13 @@ impl Visible {
         })
     }
 
+    /// One section's text as it may be read, without its heading line.
+    pub(crate) fn section_text(&self, id: &str) -> String {
+        let (body, _) = self.render_where(|p| p.section == id);
+        let lines = body.lines().filter(|l| !l.starts_with("[Section: "));
+        lines.collect::<Vec<_>>().join("\n")
+    }
+
     /// Whether anything of the manuscript is left out.
     pub(crate) fn redacted(&self) -> bool {
         self.withheld > 0

@@ -306,6 +306,16 @@ pre {
 .panel > .panel-pinned > :last-child { min-height: 42px; }
 .panel.right > .panel-pinned > :last-child { margin-right: 107px; }
 .panel.left > .panel-pinned > :last-child { margin-left: 60px; }
+/* Ask's composer grows, so the conversation leaves as much room as there is of it. Its own last
+   row sits beside the corner button, which lets the model list open above the whole composer. */
+.panel > .panel-pinned > .ask-composer:last-child { margin-inline: 0; }
+.panel.right .ask-context { margin-right: 103px; }
+.panel.left .ask-context { margin-left: 60px; }
+.panel > .panel-scroll:has(~ .panel-pinned > .ask-composer) {
+  padding-bottom: calc(var(--composer, 150px) + 12px);
+  scroll-padding-bottom: calc(var(--composer, 150px) + 12px);
+  --bottom: black calc(100% - var(--composer, 150px) - 12px), transparent calc(100% - var(--composer, 150px));
+}
 .panel-title { margin-bottom: 10px; font-size: 15px; font-weight: 600; letter-spacing: -.01em; }
 .panel-back {
   display: inline-flex;
@@ -415,6 +425,30 @@ pre {
   color: var(--ink);
   background-color: var(--field);
 }
+/* An empty box reads as a field; a ticked one is filled. */
+:where(.layer, .popover, .decision, .classic-dialog, .classic-column) input[type=checkbox] {
+  appearance: none;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--panel-edge);
+  border-radius: 4px;
+  background: var(--field) center / 12px no-repeat;
+}
+:where(.layer, .popover, .decision, .classic-dialog, .classic-column) input[type=checkbox]:is(:checked, :indeterminate) {
+  border-color: #138654;
+  background-color: #138654;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='white' stroke-width='2'%3E%3Cpath d='M2.5 6.2 5 8.7 9.5 3.6'/%3E%3C/svg%3E");
+}
+:where(.layer, .popover, .decision, .classic-dialog, .classic-column) input[type=checkbox]:indeterminate {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' stroke='white' stroke-width='2'%3E%3Cpath d='M3 6h6'/%3E%3C/svg%3E");
+}
+:where(.layer, .popover, .decision, .classic-dialog, .classic-column) input[type=checkbox]:disabled { opacity: .45; }
+:is(.layer, .popover, .decision, .classic-dialog, .classic-column) input[type=checkbox]:focus-visible {
+  outline-offset: 1px;
+}
+.add-row { display: inline-flex; min-height: 30px; align-items: center; gap: 6px; border-radius: 8px; color: var(--muted-ink); }
+.add-row:hover { color: var(--ink); }
 :is(.layer, .popover, .decision, .classic-dialog, .classic-column) ::placeholder { color: var(--muted-ink); opacity: 1; }
 :is(.layer, .popover, .decision, .classic-dialog, .classic-column) :is(input, textarea, select):focus-visible {
   outline: 2px solid var(--focus);

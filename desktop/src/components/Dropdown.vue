@@ -3,7 +3,12 @@
 import { computed, onBeforeUnmount, ref, useId } from "vue";
 import { closePopover, backPopover, openPopover, popover } from "../lib/overlay";
 
-const props = withDefaults(defineProps<{ width?: number; label?: string }>(), { width: 240, label: "Menu" });
+const props = withDefaults(defineProps<{
+  width?: number;
+  label?: string;
+  /** What the menu opens beside, if not its button. */
+  anchor?: () => Element | null | undefined;
+}>(), { width: 240, label: "Menu" });
 const slots = defineSlots<{ default(): unknown; trigger(props: { toggle: () => void; open: boolean }): unknown }>();
 
 const id = useId();
@@ -17,7 +22,7 @@ function close(returnFocus = false) {
 }
 function toggle() {
   if (open.value) return close(true);
-  const anchor = root.value!.querySelector("button")!;
+  const anchor = props.anchor?.() ?? root.value!.querySelector("button")!;
   openPopover({ id, anchor, label: props.label, width: props.width, menu: true, body: () => slots.default() });
 }
 onBeforeUnmount(() => { if (open.value) closePopover(); });
